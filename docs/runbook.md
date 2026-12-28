@@ -122,8 +122,10 @@ SONYA_VERSION=0.3.0 ./build.sh
 5. Самопроверка пакета: `<runtime> --headless --main-pack game.pck --script
    res://checks/pack_check.gd` с `SONYA_SERVER_PATH=<пакет>/sonya-server`. Проверяет
    наличие всех JSON/текстур/шрифтов/звуков/кадров в PCK и реальную игру (меню → новая
-   игра → сбор монеты через упакованный sidecar → пауза). Ожидаемо: `PACK CHECK SUMMARY:
-   18 passed, 0 failed` и `PACK CHECK OK`.
+   игра → сбор монеты через упакованный sidecar → пауза; также проверяются все 6 палитр
+   кошки × 48 кадров в PCK и совпадение `content_fingerprint`/`app_build_id` из `hello` v2
+   с `content/build_info.json`). Ожидаемо: `PACK CHECK SUMMARY: 23 passed, 0 failed` и
+   `PACK CHECK OK`.
 6. Пакет переносится в `build/sonya-adventures-<version>-<os>-<arch>/`, создаётся
    `build/<пакет>.tar.gz`. Временные каталоги и логи удаляются (при ошибке — хвост лога
    в stderr, staging удаляется, `build/` не засоряется).
@@ -165,7 +167,7 @@ Export Templates, или `~/Library/Application Support/Godot/export_templates/4
 (для macOS — в `Contents/MacOS` .app).
 
 **Статус упаковки:** `./build.sh` проверен на macOS arm64 (пакет 135 МБ + архив 80 МБ,
-самопроверка 18/0, запуск через лаунчеры). Sidecar кросс-компилируется под linux/amd64
+самопроверка 23/0, запуск через лаунчеры). Sidecar кросс-компилируется под linux/amd64
 и windows/amd64 (проверено сборкой), но упаковка и запуск на Linux/Windows в этом
 окружении не выполнялись; нативный экспорт `tools/package.sh` не проверен — нет
 шаблонов экспорта 4.8. Перед релизом прогоните `./build.sh` на целевых ОС и ручной

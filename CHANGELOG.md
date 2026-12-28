@@ -134,7 +134,15 @@ LAN-кооператив по `plan-multiplayer.md` (ADR-004): хост сам �
 * Тест `run_core_checks.gd` при недоступном `user://` пишет временный shell-скрипт в
   игнорируемый `godot/.tmp_tests/` и удаляет его, поэтому core-набор зелёный и в
   ограниченной CI-песочнице (245/0).
-* Проверка упаковки `build.sh` включает новые ассеты: `PACK CHECK OK` (18/0), 321 ассет,
+* **Ассеты кошки в упаковке.** `godot/checks/pack_check.gd` проверял только
+  `player.sprite_prefix` (оранжевые кадры) и пропускал пять новых палитр. Теперь он
+  проверяет все 6 палитр × 48 кадров (`godot/assets/tilesets/cat/{orange,blue,violet,
+  green,pink,gold}`: `orange` использует исходные `cat_*`, остальные пять — по 48
+  сгенерированных PNG с `.import`-сайдкарами, всего 240 PNG + 240 `.import` в репозитории
+  и 288 загружаемых кадров в PCK), совпадение `sprite_prefix` оранжевой палитры с
+  `player.sprite_prefix`, наличие `content/build_info.json` в PCK и совпадение
+  `content_fingerprint`/`app_build_id` из `hello` v2 упакованного sidecar с
+  `build_info.json`. `build.sh` проходит: `PACK CHECK OK` (23/0), 321 ассет,
   `content/build_info.json` и встроенная Go-копия совпадают.
 
 ### Известные ограничения v1

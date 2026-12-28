@@ -225,7 +225,7 @@ godot --headless --path godot --export-release "Linux" ../build/linux/sonya-adve
 слоёв/миникарт, tilesets, шрифты, звуки, JSON-манифест/уровни/`gameplay.json`) в один
 `game.pck` через `--export-pack`; копирование портативного runtime Godot (на macOS —
 `Godot.app`, на Linux/Windows — исполняемый файл); лаунчеры; headless-самопроверку
-упакованного пакета (`checks/pack_check.gd`: наличие всех ассетов в PCK + реальная игра
+упакованного пакета (`checks/pack_check.gd`: наличие всех ассетов, включая 6 палитр кошки × 48 кадров, и `content/build_info.json` в PCK + реальная игра
 с упакованным sidecar); установку в `build/` и `.tar.gz`-архив.
 
 Состав пакета `build/sonya-adventures-<version>-<os>-<arch>/`:
@@ -251,7 +251,7 @@ Go/Python/Godot в системе не нужны; интернет не исп�
 копирование sidecar рядом с бинарником; для macOS — в `Contents/MacOS` .app).
 
 **Проверено в этом окружении:** macOS arm64: `./build.sh` (14 с) → пакет 135 МБ + архив
-80 МБ, самопроверка пакета 18/0, запуск `run.sh`/`run.command` (headless и оконный),
+80 МБ, самопроверка пакета 23/0, запуск `run.sh`/`run.command` (headless и оконный),
 все автотесты. **Не проверено:** упаковка/запуск на Linux и Windows и «чистая» машина —
 в окружении нет этих ОС и export templates; скрипт поддерживает их по `uname`, но
 прогон нужен на целевых платформах (см. parity-report).

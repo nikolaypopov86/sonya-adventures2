@@ -68,6 +68,18 @@ func _asset_exists(path: String) -> bool:
 	return load(path) != null
 
 
+func _is_sha256_hex(value) -> bool:
+	if typeof(value) != TYPE_STRING:
+		return false
+	var text := str(value)
+	if text.length() != 64:
+		return false
+	for c in text:
+		if "0123456789abcdefABCDEF".find(c) < 0:
+			return false
+	return true
+
+
 func _sprite_paths(entries) -> Array:
 	var paths: Array = []
 	if typeof(entries) != TYPE_ARRAY:
@@ -94,6 +106,16 @@ func _run() -> void:
 	if not _check(typeof(gameplay) == TYPE_DICTIONARY, "gameplay.json is present in the pack"):
 		await _finish(1)
 		return
+	var build_info = _read_json("res://content/build_info.json")
+	var build_info_ok := typeof(build_info) == TYPE_DICTIONARY
+	_check(build_info_ok, "content/build_info.json is present in the pack")
+	var pack_fingerprint := ""
+	var pack_build_id := ""
+	if build_info_ok:
+		pack_fingerprint = str(build_info.get("content_fingerprint", ""))
+		pack_build_id = str(build_info.get("app_build_id", ""))
+		_check(_is_sha256_hex(pack_fingerprint) and pack_build_id != "",
+			"build_info.json has a sha256 content_fingerprint and a non-empty app_build_id")
 
 	var levels: Array = manifest.get("levels", [])
 	_check(levels.size() == 23, "manifest lists 23 levels (got %d)" % levels.size())
@@ -130,6 +152,55 @@ func _run() -> void:
 		if not _asset_exists(p3):
 			missing.append(p3)
 	_check(missing.is_empty(), "fonts, sounds, cat frames and coin frames are in the pack; missing: %s" % str(missing.slice(0, 8)))
+
+	# --- cat palettes: every palette contributes all 48 frames to the pack ---
+	# The default player.sprite_prefix above only covers orange; the other five
+	# generated palettes live in their own asset directories and must be present
+	# too (plan §8.3: the pack includes the new cat PNGs and build_info.json).
+	var palette_issues: Array = []
+	var palette_count := 0
+	var palette_frames := 0
+	var palettes = player_cfg.get("palettes", null)
+	if typeof(palettes) != TYPE_ARRAY:
+		palette_issues.append("player.palettes is not an array")
+	else:
+		palette_count = palettes.size()
+		var expected_ids := ["orange", "blue", "violet", "green", "pink", "gold"]
+		var got_ids: Array = []
+		var orange_prefix := ""
+		for entry in palettes:
+			if typeof(entry) != TYPE_DICTIONARY:
+				palette_issues.append("palette entry is not an object")
+				continue
+			var palette_id := str(entry.get("id", ""))
+			got_ids.append(palette_id)
+			if palette_id == "orange":
+				orange_prefix = str(entry.get("sprite_prefix", ""))
+			if str(entry.get("title", "")) == "":
+				palette_issues.append("palette %s has no title" % palette_id)
+			var prefix := str(entry.get("sprite_prefix", ""))
+			if prefix == "":
+				palette_issues.append("palette %s has no sprite_prefix" % palette_id)
+				continue
+			for i in int(player_cfg.get("walk_frames", 0)):
+				var wp := "%s_walk%d.png" % [prefix, i]
+				if _asset_exists(wp):
+					palette_frames += 1
+				else:
+					palette_issues.append(wp)
+			for i in int(player_cfg.get("idle_frames", 0)):
+				var ip := "%s_idle%d.png" % [prefix, i]
+				if _asset_exists(ip):
+					palette_frames += 1
+				else:
+					palette_issues.append(ip)
+		if got_ids != expected_ids:
+			palette_issues.append("palette ids/order = %s" % str(got_ids))
+		if orange_prefix != sprite_prefix:
+			palette_issues.append("orange palette prefix differs from player.sprite_prefix")
+	_check(palette_issues.is_empty(), "all 6 cat palettes x 48 frames are in the pack; problems: %s" % str(palette_issues.slice(0, 8)))
+	_check(palette_count == 6 and palette_frames == 288,
+		"cat palette assets in the pack: %d palettes, %d frames" % [palette_count, palette_frames])
 
 	# --- every level: JSON, pickups, render layers, minimap, sprites ---
 	var missing_assets: Array = []
@@ -196,6 +267,9 @@ func _run() -> void:
 		_check(int(world.level_number) == 1, "world built for level 1 from packed content")
 		_check(int(hud.get("coins_total", -1)) == 63 and int(hud.get("fruits_total", -1)) == 17,
 			"HUD totals come from packed content (63/17)")
+		_check(app.session_client.content_fingerprint() == pack_fingerprint
+			and app.session_client.app_build_id() == pack_build_id,
+			"sidecar hello v2 reports the pack's content_fingerprint and app_build_id")
 		_check(app.audio.is_music_playing(), "packaged music stream plays")
 		var coin: Node = null
 		for c in world.coins:
@@ -231,7 +305,7 @@ func _run() -> void:
 
 	print("PACK CHECK SUMMARY: %d passed, %d failed" % [_passed, _failed])
 	if _failed == 0:
-		print("PACK CHECK OK: 23 levels, %d coins, %d fruits, %d hearts, sidecar=%s" % [total_coins, total_fruits, total_hearts, server_path])
+		print("PACK CHECK OK: 23 levels, %d coins, %d fruits, %d hearts, 6 cat palettes x 48 frames, sidecar=%s" % [total_coins, total_fruits, total_hearts, server_path])
 	else:
 		for msg in _fail_messages:
 			print("  - " + str(msg))
