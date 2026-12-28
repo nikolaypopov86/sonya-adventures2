@@ -16,18 +16,20 @@ import (
 func TestHelloAndPing(t *testing.T) {
 	svc := newTestService(lifecycleManifest())
 
-	hello := do(t, svc, `{"v":1,"id":1,"method":"hello","params":{}}`)
+	hello := do(t, svc, `{"v":2,"id":1,"method":"hello","params":{}}`)
 	if !hello.OK || hello.ID != 1 {
 		t.Fatalf("hello failed: %+v", hello)
 	}
 	assertJSONEqual(t, hello.Result, `{
-		"protocol": 1,
+		"protocol": 2,
 		"server_version": "0.2.0",
-		"methods": ["hello", "ping", "session.create", "session.command", "session.snapshot", "session.close"],
-		"content_format": 1
+		"methods": ["hello", "ping", "session.create", "session.command", "session.snapshot", "session.close", "coop.create", "coop.command", "coop.snapshot"],
+		"content_format": 1,
+		"content_fingerprint": "",
+		"app_build_id": ""
 	}`)
 
-	ping := do(t, svc, `{"v":1,"id":2,"method":"ping","params":{}}`)
+	ping := do(t, svc, `{"v":2,"id":2,"method":"ping","params":{}}`)
 	if !ping.OK || ping.ID != 2 {
 		t.Fatalf("ping failed: %+v", ping)
 	}
@@ -35,28 +37,36 @@ func TestHelloAndPing(t *testing.T) {
 
 	// params may be absent or null for methods that need none.
 	for i, line := range []string{
-		`{"v":1,"id":10,"method":"hello"}`,
-		`{"v":1,"id":11,"method":"hello","params":null}`,
-		`{"v":1,"id":12,"method":"ping"}`,
-		`{"v":1,"id":13,"method":"ping","params":null}`,
+		`{"v":2,"id":10,"method":"hello"}`,
+		`{"v":2,"id":11,"method":"hello","params":null}`,
+		`{"v":2,"id":12,"method":"ping"}`,
+		`{"v":2,"id":13,"method":"ping","params":null}`,
 	} {
 		if r := do(t, svc, line); !r.OK || r.ID != int64(10+i) {
 			t.Fatalf("%s -> id=%d ok=%v error=%+v", line, r.ID, r.OK, r.Error)
 		}
 	}
 
-	// server_version comes from Options.Version.
-	custom := New(Options{Manifest: lifecycleManifest(), Rules: testRules(), Version: "9.9.9"})
+	// server_version, fingerprint and build id come from Options.
+	custom := New(Options{
+		Manifest: lifecycleManifest(), Rules: testRules(), Version: "9.9.9",
+		ContentFingerprint: "fp-abc", AppBuildID: "0.2.0+p2+abc",
+	})
 	r := do(t, custom, wire(3, "hello", ""))
 	var h struct {
-		Protocol      int      `json:"protocol"`
-		ServerVersion string   `json:"server_version"`
-		Methods       []string `json:"methods"`
-		ContentFormat int      `json:"content_format"`
+		Protocol           int      `json:"protocol"`
+		ServerVersion      string   `json:"server_version"`
+		Methods            []string `json:"methods"`
+		ContentFormat      int      `json:"content_format"`
+		ContentFingerprint string   `json:"content_fingerprint"`
+		AppBuildID         string   `json:"app_build_id"`
 	}
 	decodeResult(t, r, &h)
-	if h.ServerVersion != "9.9.9" || h.Protocol != 1 || h.ContentFormat != 1 || !reflect.DeepEqual(h.Methods, protocol.Methods) {
+	if h.ServerVersion != "9.9.9" || h.Protocol != 2 || h.ContentFormat != 1 || !reflect.DeepEqual(h.Methods, protocol.Methods) {
 		t.Fatalf("custom hello = %+v", h)
+	}
+	if h.ContentFingerprint != "fp-abc" || h.AppBuildID != "0.2.0+p2+abc" {
+		t.Fatalf("hello build info = %q / %q", h.ContentFingerprint, h.AppBuildID)
 	}
 }
 
@@ -69,34 +79,34 @@ func TestEnvelopeErrors(t *testing.T) {
 	}{
 		{"empty line", ``, 0, protocol.CodeBadRequest},
 		{"whitespace line", " \t ", 0, protocol.CodeBadRequest},
-		{"truncated JSON", `{"v":1,"id":5,"method":"hello"`, 0, protocol.CodeBadRequest},
-		{"top-level array", `[{"v":1,"id":5,"method":"hello"}]`, 0, protocol.CodeBadRequest},
+		{"truncated JSON", `{"v":2,"id":5,"method":"hello"`, 0, protocol.CodeBadRequest},
+		{"top-level array", `[{"v":2,"id":5,"method":"hello"}]`, 0, protocol.CodeBadRequest},
 		{"top-level null", `null`, 0, protocol.CodeBadRequest},
 		{"top-level string", `"hello"`, 0, protocol.CodeBadRequest},
 		{"top-level number", `42`, 0, protocol.CodeBadRequest},
 		{"top-level bool", `true`, 0, protocol.CodeBadRequest},
-		{"trailing garbage", `{"v":1,"id":5,"method":"hello"} extra`, 0, protocol.CodeBadRequest},
+		{"trailing garbage", `{"v":2,"id":5,"method":"hello"} extra`, 0, protocol.CodeBadRequest},
 		{"missing version", `{"id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
-		{"version 2", `{"v":2,"id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
+		{"version 1", `{"v":1,"id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
 		{"version 0", `{"v":0,"id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
 		{"version string", `{"v":"1","id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
 		{"version float", `{"v":1.5,"id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
 		{"version null", `{"v":null,"id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
-		{"missing id", `{"v":1,"method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"zero id", `{"v":1,"id":0,"method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"negative id echoed", `{"v":1,"id":-7,"method":"hello"}`, -7, protocol.CodeBadRequest},
-		{"string id", `{"v":1,"id":"5","method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"float id", `{"v":1,"id":5.5,"method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"null id", `{"v":1,"id":null,"method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"huge id", `{"v":1,"id":99999999999999999999999999,"method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"bool id", `{"v":1,"id":true,"method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"missing method", `{"v":1,"id":5}`, 5, protocol.CodeBadRequest},
-		{"method wrong type", `{"v":1,"id":5,"method":7}`, 5, protocol.CodeBadRequest},
-		{"method null", `{"v":1,"id":5,"method":null}`, 5, protocol.CodeBadRequest},
-		{"method empty", `{"v":1,"id":5,"method":""}`, 5, protocol.CodeBadRequest},
-		{"unknown method", `{"v":1,"id":5,"method":"does.not.exist"}`, 5, protocol.CodeUnknownMethod},
-		{"bad version wins over unknown method", `{"v":2,"id":5,"method":"does.not.exist"}`, 5, protocol.CodeVersionUnsupported},
-		{"bad id wins over unknown method", `{"v":1,"id":0,"method":"does.not.exist"}`, 0, protocol.CodeBadRequest},
+		{"missing id", `{"v":2,"method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"zero id", `{"v":2,"id":0,"method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"negative id echoed", `{"v":2,"id":-7,"method":"hello"}`, -7, protocol.CodeBadRequest},
+		{"string id", `{"v":2,"id":"5","method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"float id", `{"v":2,"id":5.5,"method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"null id", `{"v":2,"id":null,"method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"huge id", `{"v":2,"id":99999999999999999999999999,"method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"bool id", `{"v":2,"id":true,"method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"missing method", `{"v":2,"id":5}`, 5, protocol.CodeBadRequest},
+		{"method wrong type", `{"v":2,"id":5,"method":7}`, 5, protocol.CodeBadRequest},
+		{"method null", `{"v":2,"id":5,"method":null}`, 5, protocol.CodeBadRequest},
+		{"method empty", `{"v":2,"id":5,"method":""}`, 5, protocol.CodeBadRequest},
+		{"unknown method", `{"v":2,"id":5,"method":"does.not.exist"}`, 5, protocol.CodeUnknownMethod},
+		{"bad version wins over unknown method", `{"v":1,"id":5,"method":"does.not.exist"}`, 5, protocol.CodeVersionUnsupported},
+		{"bad id wins over unknown method", `{"v":2,"id":0,"method":"does.not.exist"}`, 0, protocol.CodeBadRequest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

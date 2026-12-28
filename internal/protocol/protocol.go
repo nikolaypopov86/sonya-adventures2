@@ -1,13 +1,22 @@
-// Package protocol defines the fixed JSON Lines wire contract (protocol
-// version 1) between the Go sidecar and its client. It only holds constants
-// and envelope/error types; it must not import internal/server.
+// Package protocol defines the fixed JSON Lines wire contract between the Go
+// sidecar and its client. It only holds constants and envelope/error types; it
+// must not import internal/server.
+//
+// Version 2 adds the cooperative (LAN) rules methods coop.create,
+// coop.command and coop.snapshot and the compatibility fields of hello. Solo
+// methods keep their names and semantics; the sidecar is shipped together with
+// its Godot client, so version 1 is not supported alongside 2.
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/nikolaypopov86/sonya-adventures2/internal/buildinfo"
+)
 
 const (
 	// Version is the protocol version carried in the "v" field.
-	Version = 1
+	Version = buildinfo.ProtocolVersion
 	// ContentFormat is the content format version reported by hello.
 	ContentFormat = 1
 )
@@ -34,6 +43,9 @@ const (
 	MethodSessionCommand  = "session.command"
 	MethodSessionSnapshot = "session.snapshot"
 	MethodSessionClose    = "session.close"
+	MethodCoopCreate      = "coop.create"
+	MethodCoopCommand     = "coop.command"
+	MethodCoopSnapshot    = "coop.snapshot"
 )
 
 // Methods is the complete, ordered list reported by hello.
@@ -44,6 +56,9 @@ var Methods = []string{
 	MethodSessionCommand,
 	MethodSessionSnapshot,
 	MethodSessionClose,
+	MethodCoopCreate,
+	MethodCoopCommand,
+	MethodCoopSnapshot,
 }
 
 // Command types accepted inside session.command.
@@ -55,6 +70,9 @@ const (
 	CommandPickups         = "pickups"
 	CommandPlayerFell      = "player.fell"
 	CommandExitReached     = "exit.reached"
+	// CommandPlayerLeft is cooperative only: a guest disconnected. It is
+	// accepted in running, paused and waiting_level.
+	CommandPlayerLeft = "player.left"
 )
 
 // Request is a protocol request envelope. params is optional.

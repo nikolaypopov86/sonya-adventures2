@@ -60,6 +60,37 @@
 * Суммы по baseline: coins 2294, fruits 646, hearts 48, `timer_seconds` 8720.
 * Копия файла также лежит в `internal/content/embedded/manifest.json` (go:embed).
 
+### 2.1. `godot/content/build_info.json`
+
+Генерируемый совместимостный дескриптор (в `manifest.json` хеша нет):
+
+```json
+{
+  "schema": 1,
+  "content_version": "1",
+  "content_fingerprint": "<64 hex sha256>",
+  "app_build_id": "0.2.0+protocol.2+cea9def"
+}
+```
+
+* `content_fingerprint` — SHA-256 по **каноническому отсортированному** списку записей
+  `<логический путь> NUL <sha256 содержимого файла> LF`. Входят: `content/gameplay.json`,
+  `content/manifest.json`, все `content/levels/*.json` и все runtime-ассеты из
+  `Output.Assets` (`assets/**`: шрифты, звуки, тайлсеты, coins, сгенерированные PNG
+  палитр кошки). Не входят: PNG слоёв (`content/layers/**`), миникарты
+  (`content/minimap/**`), Godot `.import`/`.uid` и сам `build_info.json`. Пути
+  слаш-разделённые и не зависят от ОС; одно и то же содержимое на разных ОС даёт один
+  fingerprint.
+* `app_build_id` = `<AppVersion>+protocol.<ProtocolVersion>+<commit>` из
+  `internal/buildinfo` и `source.commit` (для текущего контента —
+  `0.2.0+protocol.2+cea9def`). Хеш платформенного бинарника не входит, поэтому
+  Windows/Linux/macOS одной поставки совпадают.
+* Копия пишется в `internal/content/embedded/build_info.json` (go:embed;
+  `content.EmbeddedBuildInfo()`), её же отдаёт `hello` v2 sidecar. `sonya-convert -check`
+  проверяет и `build_info.json` в обоих местах.
+* Изменение любого входящего файла (включая палитру/цвет кадра) меняет fingerprint;
+  повторная сборка из того же источника — нет.
+
 ## 3. `godot/content/gameplay.json`
 
 ```json
@@ -90,6 +121,16 @@
   },
   "player": {
     "sprite_prefix": "res://assets/tilesets/cat/cat",
+    "palettes": [
+      {"id": "orange", "title": "Рыжая", "sprite_prefix": "res://assets/tilesets/cat/cat",
+       "colors": {"shadow": [190, 93, 27], "main": [207, 101, 29], "light": [223, 113, 38]}},
+      {"id": "blue", "title": "Синяя", "sprite_prefix": "res://assets/tilesets/cat/blue/cat",
+       "colors": {"shadow": [45, 92, 168], "main": [62, 123, 214], "light": [98, 160, 242]}},
+      {"id": "violet", "title": "Фиолетовая", "sprite_prefix": "res://assets/tilesets/cat/violet/cat", "colors": {"…": "…"}},
+      {"id": "green", "title": "Зелёная", "sprite_prefix": "res://assets/tilesets/cat/green/cat", "colors": {"…": "…"}},
+      {"id": "pink", "title": "Розовая", "sprite_prefix": "res://assets/tilesets/cat/pink/cat", "colors": {"…": "…"}},
+      {"id": "gold", "title": "Золотая", "sprite_prefix": "res://assets/tilesets/cat/gold/cat", "colors": {"…": "…"}}
+    ],
     "walk_frames": 32, "idle_frames": 16,
     "idle_frame_seconds": 0.8333333333333334,
     "walk_distance": 7.0,
@@ -146,6 +187,22 @@ hit box» (bbox непрозрачных пикселей со срезанны�
 точки на `visual_scale`, зеркалит по X при взгляде влево и переключает коллайдер
 `ConvexPolygonShape2D` на полигон текущего кадра (idle/walk; кадры walk0/walk1 — прыжок и
 падение). `body_size` остаётся высотой видимой idle-позы (16 px × `visual_scale`).
+
+`player.palettes` — упорядоченный список шести выбираемых палитр (порядок:
+`orange`, `blue`, `violet`, `green`, `pink`, `gold`): `id` — стабильный ASCII-идентификатор
+для настроек и LAN-протокола, `title` — русское название для UI, `sprite_prefix` — префикс
+кадров `{prefix}_idleN.png` / `{prefix}_walkN.png` (у `orange` это прежний
+`res://assets/tilesets/cat/cat`), `colors.shadow/main/light` — три тона шерсти RGB 0..255
+(используются UI для образцов). Старый `player.sprite_prefix` сохранён для совместимости
+одиночного кода и равен префиксу `orange`. Палитры определяются в Go
+(`internal/content/palette.go`, `DefaultPalettes()`), а не дублируются константами в
+GDScript. Перекраска: из исходных 48 кадров точечно заменяются только три тона шерсти
+(`#BE5D1B`, `#CF651D`, `#DF7126` → shadow/main/light палитры); контур `#222034`, крем
+`#D8BBA7`, альфа-маска, размер 32×32 и силуэт не меняются. Выход — индексированный PNG
+(`image.Paletted`, color type 3, ровно 6 цветов в фиксированном порядке: transparent,
+outline, cream, shadow, main, light; bit depth ≤ 8), без полупрозрачных пикселей и без
+неизвестных непрозрачных цветов (иначе — ошибка сборки). `Player.configure` берёт префикс
+из `palettes` по `palette_id`; неизвестный id — `config_error`, а не тихий откат.
 
 `physics.jump_impulse_strong` / `jump_impulse_short` — скорости, которые даёт импульс
 исходника до ограничения `max_vertical_speed`: сильный `5400/2/3 = 900` px/s, короткий
@@ -295,14 +352,23 @@ Python/Arcade-оригинале: сильный прыжок 38.75 px, коро
 `godot/assets/` повторяет структуру `content-src/`:
 
 ```text
-assets/tilesets/**   (все png/tsx-изображения, cat/*.png, coins/coin_*.png, …)
-assets/fonts/**      (PixelOperator8*.ttf, seguiemj.ttf, Roboto/*)
-assets/sounds/**     (time_for_adventure.mp3, jump.wav)
-assets/misc/**       (empty.png, grey_check.png, paw.png)
+assets/tilesets/**             (все png из content-src: cat/cat_*.png, coins/coin_*.png, …)
+assets/tilesets/cat/blue/**    (сгенерировано: 16 idle + 32 walk = 48 PNG)
+assets/tilesets/cat/violet/**  (48 PNG)
+assets/tilesets/cat/green/**   (48 PNG)
+assets/tilesets/cat/pink/**    (48 PNG)
+assets/tilesets/cat/gold/**    (48 PNG)
+assets/fonts/**                (PixelOperator8*.ttf, seguiemj.ttf, Roboto/*)
+assets/sounds/**               (time_for_adventure.mp3, jump.wav)
+assets/misc/**                 (empty.png, grey_check.png, paw.png)
 ```
 
 Пути в JSON — `res://assets/...` или `res://content/...`. Файлы `.tsx`,
-`app.tiled-*`, шаблоны карт и `.tmx` в `godot/assets` не копируются.
+`app.tiled-*`, шаблоны карт и `.tmx` в `godot/assets` не копируются. Пять новых
+каталогов палитр (240 PNG) генерируются конвертером и входят в `Output.Assets` (321
+ассет: 81 исходный + 240 палитр); `orange` использует исходные `assets/tilesets/cat/cat_*`.
+Godot `*.import/*.uid` рядом с ассетами и контентом создаёт `godot --import`, и
+`sonya-convert -check`/синхронизация их не трогают.
 
 ## 6. `content-src/` и `source.lock`
 
@@ -320,6 +386,8 @@ assets/misc/**       (empty.png, grey_check.png, paw.png)
 ```
 
   `files` отсортированы по `path`. `--check` проверяет соответствие файлов lock-файлу.
+* `source.lock` описывает только исходный `content-src/` и не влияет на
+  `content_fingerprint` (тот считается по сгенерированным выходам и ассетам).
 
 ## 7. Конвертер `sonya-convert`
 
@@ -329,7 +397,7 @@ assets/misc/**       (empty.png, grey_check.png, paw.png)
 |---|---|---|
 | `-src` | `content-src` | каталог исходного контента |
 | `-out` | `godot` | корень Godot-проекта (сюда `content/`, `assets/`) |
-| `-go-out` | `internal/content/embedded` | куда положить `manifest.json` и `gameplay.json` для go:embed |
+| `-go-out` | `internal/content/embedded` | куда положить `manifest.json`, `gameplay.json` и `build_info.json` для go:embed |
 | `-check` | `false` | ничего не писать; перегенерировать в памяти/временный каталог и побайтно сравнить с существующими выходами + проверить `source.lock`; при расхождении/отсутствии файла — ошибка и exit 1 |
 | `-write-lock` | `false` | пересчитать `content-src/source.lock` по фактическим файлам (обычный запуск проверяет lock) |
 | `-sync-source` | `""` | путь к `data/` исходного проекта: скопировать разрешённые файлы в `-src` и пересчитать lock |
@@ -338,6 +406,8 @@ assets/misc/**       (empty.png, grey_check.png, paw.png)
 
 * Одинаковый вход → побайтно одинаковые выходы (без времени, случайностей, зависимости от
   cwd и порядка обхода map). JSON — `json.MarshalIndent(…, "", "  ")` + `\n`.
+  Сгенерированные PNG палитр детерминированы (одинаковые байты) и остаются
+  индексированными (`image.Paletted`).
 * Fail-fast с понятной ошибкой (имя карты/слоя/свойства): отсутствующий обязательный слой
   или свойство, неразрешённый tileset/картинка, GID вне диапазона/без tileset, некорректный
   спавн/цвет/секунды, ненулевая скорость без валидных границ, отсутствующая карта,
@@ -349,9 +419,13 @@ assets/misc/**       (empty.png, grey_check.png, paw.png)
   (`300` вместо `300.0`), это нормально для обоих читателей.
 * Служебные файлы Godot `*.import`/`*.uid` рядом с ассетами и контентом не считаются
   устаревшими: `-check` их игнорирует, синхронизация ассетов их сохраняет.
-* При обычном запуске каталоги `godot/content/levels`, `godot/content/layers`,
-  `godot/content/minimap` пересоздаются (без устаревших файлов); `godot/assets`
-  синхронизируется с `content-src` (лишние файлы в целевых подкаталогах удаляются).
+* При обычном запуске управляемые файлы в `godot/content/levels`,
+  `godot/content/layers`, `godot/content/minimap` синхронизируются с ожидаемыми (устаревшие
+  удаляются, `*.import`/`*.uid` сохраняются); `godot/assets` синхронизируется с выводом
+  (исходные ассеты + сгенерированные палитры; лишние не-служебные файлы удаляются).
+* Пишутся `godot/content/manifest.json`, `godot/content/gameplay.json`,
+  `godot/content/build_info.json`, а в `-go-out` — те же три JSON для go:embed. `-check`
+  сравнивает все из них побайтно и проверяет ассеты/PNG палитр.
 
 Код: `cmd/sonya-convert`, пакеты `internal/content/tmx.go`, `bake.go`, `convert.go`,
 `manifest.go`, `lock.go`, `embedded.go` (имена можно уточнять). `internal/content`
@@ -361,4 +435,11 @@ assets/misc/**       (empty.png, grey_check.png, paw.png)
 func EmbeddedManifest() (*Manifest, error) // *Manifest реализует game.Manifest
 func EmbeddedRules() (game.Rules, error)
 func LoadManifest(path string) (*Manifest, error)
+func EmbeddedBuildInfo() (BuildInfo, error) // Schema, ContentVersion, ContentFingerprint, AppBuildID
+func ValidateBuildInfo(BuildInfo) error
+func AppBuildID(source LockSource) string
 ```
+
+`internal/content/palette.go`: `DefaultPalettes() []CatPalette`, `PaletteOrange = "orange"`;
+`internal/content/buildinfo.go`: `BuildInfo`, `NewBuildInfo(fingerprint, source)`,
+`contentFingerprint(...)`. Тесты палитр — `internal/content/palette_test.go`.

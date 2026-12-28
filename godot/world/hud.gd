@@ -238,3 +238,162 @@ func _refresh(_force: bool) -> void:
 
 func get_snapshot() -> Dictionary:
 	return _snapshot.duplicate(true)
+
+
+# --- cooperative mode (LAN): shared top row + per-player list ---------------
+# Solo setup()/apply_view() keep working unchanged. In LAN mode the single
+# score/hearts row is hidden and a compact list under the top row shows each
+# player's colour swatch, label, personal lives/score and status. The local
+# player's row carries a "▶" marker as well as the palette colour, so rows are
+# distinguishable without relying on colour alone.
+
+var coop_mode := false
+var coop_panel: Control = null
+var _coop_rows: Dictionary = {}            # player_id -> {row, label, swatch}
+var _coop_palette_colors: Dictionary = {}  # palette id -> Color
+var _coop_local_id := 0
+
+
+func setup_coop(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> void:
+	setup(gameplay, level, defaults)
+	coop_mode = true
+	# The single-player score and heart icons move into the per-player list.
+	if score_label != null:
+		score_label.visible = false
+	for icon in heart_icons:
+		icon.visible = false
+	var pl = gameplay.get("player", {})
+	if typeof(pl) == TYPE_DICTIONARY:
+		var palettes = pl.get("palettes", [])
+		if typeof(palettes) == TYPE_ARRAY:
+			for entry in palettes:
+				if typeof(entry) != TYPE_DICTIONARY:
+					continue
+				var colors = entry.get("colors", {})
+				if typeof(colors) == TYPE_DICTIONARY:
+					var rgb = colors.get("main", null)
+					if typeof(rgb) == TYPE_ARRAY and rgb.size() >= 3:
+						_coop_palette_colors[str(entry.get("id", ""))] = Color(
+							float(rgb[0]) / 255.0, float(rgb[1]) / 255.0, float(rgb[2]) / 255.0, 1.0)
+	coop_panel = VBoxContainer.new()
+	coop_panel.name = "CoopPlayers"
+	coop_panel.position = Vector2(30.0, 92.0)
+	coop_panel.size = Vector2(620.0, 160.0)
+	coop_panel.add_theme_constant_override("separation", 4)
+	coop_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(coop_panel)
+
+
+func _coop_row_for(player_id: int) -> Dictionary:
+	if _coop_rows.has(player_id):
+		return _coop_rows[player_id]
+	var row := HBoxContainer.new()
+	row.name = "PlayerRow_%d" % player_id
+	row.add_theme_constant_override("separation", 8)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var swatch := ColorRect.new()
+	swatch.name = "Swatch"
+	swatch.custom_minimum_size = Vector2(16, 16)
+	swatch.size = Vector2(16, 16)
+	swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var label := Label.new()
+	label.name = "Label"
+	label.add_theme_font_override("font", _font)
+	label.add_theme_font_size_override("font_size", _font_size)
+	label.add_theme_color_override("font_color", _text_color)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(swatch)
+	row.add_child(label)
+	coop_panel.add_child(row)
+	var entry := {"row": row, "label": label, "swatch": swatch}
+	_coop_rows[player_id] = entry
+	return entry
+
+
+static func _coop_status_text(p: Dictionary) -> String:
+	if not bool(p.get("connected", true)):
+		return "отключился"
+	if bool(p.get("eliminated", false)):
+		return "выбыл до следующего уровня"
+	if bool(p.get("at_exit", false)):
+		return "на выходе"
+	return "в игре"
+
+
+static func _coop_timer_text(timer: Dictionary) -> String:
+	if not bool(timer.get("enabled", false)):
+		return "--:--"
+	var display := str(timer.get("display", ""))
+	if display != "":
+		return display
+	var ms := int(timer.get("remaining_ms", 0))
+	var seconds := int(ceil(float(maxi(ms, 0)) / 1000.0))
+	return "%02d:%02d" % [seconds / 60, seconds % 60]
+
+
+func apply_coop_view(view: Dictionary, local_player_id: int) -> void:
+	if typeof(view) != TYPE_DICTIONARY:
+		return
+	_coop_local_id = local_player_id
+	# Shared top row: level, timer, shared coins/fruits via the solo layout
+	# (personal score/hearts stay hidden).
+	var top := {}
+	if view.has("level"):
+		top["level"] = int(view.get("level", 1))
+	for key in ["coins", "fruits"]:
+		if view.has(key):
+			top[key] = view[key]
+	if view.has("timer"):
+		var timer = view.get("timer", {})
+		if typeof(timer) == TYPE_DICTIONARY:
+			top["timer_text"] = _coop_timer_text(timer)
+	apply_view(top)
+	var players = view.get("players", [])
+	if typeof(players) != TYPE_ARRAY:
+		return
+	var seen := {}
+	for p in players:
+		if typeof(p) != TYPE_DICTIONARY:
+			continue
+		var pid := int(p.get("id", 0))
+		if pid <= 0:
+			continue
+		seen[pid] = true
+		var entry := _coop_row_for(pid)
+		var color_id := str(p.get("palette", ""))
+		var swatch: ColorRect = entry["swatch"]
+		if _coop_palette_colors.has(color_id):
+			swatch.color = _coop_palette_colors[color_id]
+		else:
+			swatch.color = _COOP_FALLBACK_COLOR
+		var label: Label = entry["label"]
+		var marker := "▶ " if pid == local_player_id else "  "
+		var name := str(p.get("label", "Гость %d" % pid))
+		if name == "":
+			name = "Игрок %d" % pid
+		label.text = "%s%s   ♥ %d/%d   Очки: %d   %s" % [
+			marker, name, int(p.get("lives", 0)), int(p.get("max_lives", 0)),
+			int(p.get("score", 0)), _coop_status_text(p),
+		]
+	for pid in _coop_rows.keys():
+		if not seen.has(pid):
+			(_coop_rows[pid]["row"] as Control).visible = false
+
+
+const _COOP_FALLBACK_COLOR := Color(0.81, 0.39, 0.11, 1.0)
+
+
+func get_coop_row(player_id: int) -> Control:
+	if not _coop_rows.has(player_id):
+		return null
+	return _coop_rows[player_id]["row"]
+
+
+func get_coop_label_text(player_id: int) -> String:
+	if not _coop_rows.has(player_id):
+		return ""
+	return (_coop_rows[player_id]["label"] as Label).text
+
+
+func get_coop_local_id() -> int:
+	return _coop_local_id

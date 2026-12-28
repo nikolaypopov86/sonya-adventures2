@@ -174,8 +174,10 @@ func TestGeneratedCounts(t *testing.T) {
 	if len(o.Minimaps) != 23 {
 		t.Fatalf("minimaps = %d", len(o.Minimaps))
 	}
-	if len(o.Assets) != 81 {
-		t.Fatalf("assets = %d, want 81", len(o.Assets))
+	// 81 source assets (48 orange frames, coins, fonts, sounds, tilesets, misc)
+	// plus 5 recolored palettes x 48 frames = 240 generated PNGs.
+	if len(o.Assets) != 321 {
+		t.Fatalf("assets = %d, want 321", len(o.Assets))
 	}
 	if len(o.ManifestJSON) == 0 || len(o.GameplayJSON) == 0 {
 		t.Fatal("manifest/gameplay JSON is empty")

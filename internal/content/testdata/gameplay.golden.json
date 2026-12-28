@@ -1672,7 +1672,141 @@
           ]
         ]
       ]
-    }
+    },
+    "palettes": [
+      {
+        "id": "orange",
+        "title": "Рыжая",
+        "sprite_prefix": "res://assets/tilesets/cat/cat",
+        "colors": {
+          "shadow": [
+            190,
+            93,
+            27
+          ],
+          "main": [
+            207,
+            101,
+            29
+          ],
+          "light": [
+            223,
+            113,
+            38
+          ]
+        }
+      },
+      {
+        "id": "blue",
+        "title": "Синяя",
+        "sprite_prefix": "res://assets/tilesets/cat/blue/cat",
+        "colors": {
+          "shadow": [
+            45,
+            92,
+            168
+          ],
+          "main": [
+            62,
+            123,
+            214
+          ],
+          "light": [
+            98,
+            160,
+            242
+          ]
+        }
+      },
+      {
+        "id": "violet",
+        "title": "Фиолетовая",
+        "sprite_prefix": "res://assets/tilesets/cat/violet/cat",
+        "colors": {
+          "shadow": [
+            104,
+            64,
+            172
+          ],
+          "main": [
+            138,
+            92,
+            214
+          ],
+          "light": [
+            170,
+            126,
+            242
+          ]
+        }
+      },
+      {
+        "id": "green",
+        "title": "Зелёная",
+        "sprite_prefix": "res://assets/tilesets/cat/green/cat",
+        "colors": {
+          "shadow": [
+            52,
+            126,
+            70
+          ],
+          "main": [
+            79,
+            174,
+            98
+          ],
+          "light": [
+            117,
+            208,
+            136
+          ]
+        }
+      },
+      {
+        "id": "pink",
+        "title": "Розовая",
+        "sprite_prefix": "res://assets/tilesets/cat/pink/cat",
+        "colors": {
+          "shadow": [
+            181,
+            76,
+            119
+          ],
+          "main": [
+            226,
+            108,
+            155
+          ],
+          "light": [
+            245,
+            141,
+            184
+          ]
+        }
+      },
+      {
+        "id": "gold",
+        "title": "Золотая",
+        "sprite_prefix": "res://assets/tilesets/cat/gold/cat",
+        "colors": {
+          "shadow": [
+            181,
+            138,
+            33
+          ],
+          "main": [
+            224,
+            178,
+            58
+          ],
+          "light": [
+            244,
+            207,
+            101
+          ]
+        }
+      }
+    ]
   },
   "coins": {
     "frames": 12,

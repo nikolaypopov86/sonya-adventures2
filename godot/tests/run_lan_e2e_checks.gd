@@ -1,0 +1,306 @@
+extends SceneTree
+## End-to-end LAN integration: two App instances in one headless process, real
+## ENet sockets on localhost, real Go sidecars (coop.* protocol v2), real
+## NetworkWorld host simulation and guest replica, real screens.
+##
+## Flow: host creates lobby -> guest joins manually -> guest ready -> host
+## starts -> both reach RUNNING with snapshots -> host pauses, guests see the
+## overlay and snapshots stop -> host resumes -> both cats reach the exit ->
+## next level loads on both sides -> host pauses and aborts the match ->
+## both result screens arrive (cancelled, not a victory/defeat) -> guest acks
+## -> host closes ENet but keeps the result table -> both return to the menu
+## and the network flows are cleaned up.
+##
+## Run: godot --headless --path godot --script res://tests/run_lan_e2e_checks.gd
+
+const PORT := 45917
+const WATCHDOG_SECONDS := 120.0
+
+var _passed := 0
+var _failed := 0
+var _fail_messages: Array = []
+var _host_app = null
+var _guest_app = null
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _on_watchdog() -> void:
+	print("FAIL: LAN e2e checks timed out after %.0f s" % WATCHDOG_SECONDS)
+	_cleanup()
+	quit(1)
+
+
+func _check(cond: bool, message: String) -> void:
+	if cond:
+		_passed += 1
+	else:
+		_failed += 1
+		_fail_messages.append(message)
+		print("  FAILED: " + message)
+
+
+func _check_eq(got, want, message: String) -> void:
+	if typeof(got) == typeof(want) and got == want:
+		_passed += 1
+	else:
+		_failed += 1
+		_fail_messages.append("%s (got %s, want %s)" % [message, str(got), str(want)])
+		print("  FAILED: %s (got %s, want %s)" % [message, str(got), str(want)])
+
+
+func _wait_until(cond: Callable, timeout_sec: float = 5.0) -> bool:
+	var deadline := Time.get_ticks_msec() + int(timeout_sec * 1000.0)
+	while Time.get_ticks_msec() < deadline:
+		if bool(cond.call()):
+			return true
+		await create_timer(0.02).timeout
+	return bool(cond.call())
+
+
+func _cleanup() -> void:
+	for a in [_host_app, _guest_app]:
+		if a != null and is_instance_valid(a):
+			a.queue_free()
+	_host_app = null
+	_guest_app = null
+
+
+func _run() -> void:
+	var watchdog := create_timer(WATCHDOG_SECONDS, true, false, true)
+	watchdog.timeout.connect(_on_watchdog)
+	await process_frame
+	var scene: PackedScene = load("res://main.tscn")
+	_host_app = scene.instantiate()
+	_host_app.name = "HostE2EApp"
+	root.add_child(_host_app)
+	_guest_app = scene.instantiate()
+	_guest_app.name = "GuestE2EApp"
+	root.add_child(_guest_app)
+	await process_frame
+	await process_frame
+
+	# --- host creates the lobby through the real navigation path -----------
+	_host_app.preferences["network_port"] = PORT
+	_host_app.preferences["timer_enabled"] = false
+	_host_app.request_network_create()
+	var ok: bool = await _wait_until(func() -> bool: return _host_app.get_screen_kind() == "lobby", 5.0)
+	_check(ok, "e2e: host creates a lobby and sees the lobby screen")
+	var host_flow = _host_app.network_flow
+	_check(host_flow != null and host_flow.get_mode() == "host", "e2e: host owns a NetworkFlow in host mode")
+	if host_flow == null:
+		await _finish()
+		return
+	_check_eq(host_flow.get_phase(), "LOBBY", "e2e: host starts in LOBBY")
+	_check_eq(host_flow.get_session().get_connected_count(), 1, "e2e: host alone in the lobby")
+	var host_initial = _host_app.get_current_screen()
+	_check(host_initial != null and host_initial.has_method("get_start_button"), "e2e: lobby screen is shown to the host")
+	_check(host_initial.get_start_button().disabled, "e2e: host cannot start alone")
+	_check(str(host_initial.get_address_text()).find(":%d" % PORT) >= 0, "e2e: host sees the port for manual connection")
+
+	# --- guest opens the join screen and connects manually -----------------
+	_guest_app.request_network_join()
+	ok = await _wait_until(func() -> bool: return _guest_app.get_screen_kind() == "network_join", 5.0)
+	_check(ok, "e2e: guest opens the join screen")
+	var guest_flow = _guest_app.network_flow
+	_check(guest_flow != null, "e2e: guest owns a NetworkFlow")
+	if guest_flow == null:
+		await _finish()
+		return
+	var join_res: Dictionary = guest_flow.join_game("127.0.0.1", PORT, "blue")
+	_check(guest_flow.get_mode() == "guest", "e2e: guest flow switches to guest mode on join_game")
+	_check_eq(bool(join_res.get("ok", false)), true, "e2e: guest starts the connection to 127.0.0.1")
+	ok = await _wait_until(func() -> bool:
+		return _guest_app.get_screen_kind() == "lobby" and guest_flow.get_session() != null \
+			and guest_flow.get_session().get_local_player_id() == 2, 6.0)
+	_check(ok, "e2e: guest completes the handshake and sees the lobby")
+	_check_eq(host_flow.get_session().get_connected_count(), 2, "e2e: host sees two connected players")
+	_check_eq(guest_flow.get_session().get_local_color(), "blue", "e2e: guest's preferred free colour is assigned")
+	var host_lobby = _host_app.get_current_screen()
+	ok = await _wait_until(func() -> bool: return host_lobby.get_player_count() == 2, 3.0)
+	_check(ok, "e2e: host lobby screen lists the guest")
+	_check(str(host_lobby.get_player_row_text(2)).find("Гость 2") >= 0, "e2e: guest row uses the deterministic label")
+	_check(str(host_lobby.get_player_row_text(2)).find("Синяя") >= 0, "e2e: guest row shows the palette title")
+	var guest_lobby = _guest_app.get_current_screen()
+	_check(guest_lobby != null and guest_lobby.has_method("get_ready_button"), "e2e: guest sees the shared lobby screen")
+	_check(str(guest_lobby.get_player_row_text(2)).find("▶") >= 0, "e2e: guest's own lobby row is marked")
+	_check(host_lobby.get_color_button("blue").disabled, "e2e: host cannot take the guest's palette")
+	_check(not host_lobby.get_color_button("gold").disabled, "e2e: host can still pick a free palette")
+
+	# --- ready + start through the lobby buttons ---------------------------
+	guest_lobby.get_ready_button().pressed.emit()
+	ok = await _wait_until(func() -> bool:
+		for p in host_flow.get_lobby_state().get("players", []):
+			if int(p.get("player_id", 0)) == 2:
+				return bool(p.get("ready", false))
+		return false, 3.0)
+	_check(ok, "e2e: guest readiness reaches the host")
+	ok = await _wait_until(func() -> bool: return not host_lobby.get_start_button().disabled, 3.0)
+	_check(ok, "e2e: start button enables when both players are ready")
+	host_lobby.get_start_button().pressed.emit()
+	ok = await _wait_until(func() -> bool:
+		return host_flow.get_phase() == "RUNNING" and guest_flow.get_phase() == "RUNNING" \
+			and host_flow.get_world() != null and guest_flow.get_world() != null, 15.0)
+	_check(ok, "e2e: both sides reach RUNNING (Go level.ready + load barrier)")
+	if not ok:
+		await _finish()
+		return
+	await create_timer(1.0).timeout
+	var host_world = host_flow.get_world()
+	var guest_world = guest_flow.get_world()
+	_check_eq(host_world.level_number, 1, "e2e: host world is on level 1")
+	_check_eq(guest_world.level_number, 1, "e2e: guest replica is on level 1")
+	_check_eq(host_world.players.size(), 2, "e2e: host simulates two cats")
+	_check_eq(guest_world.players.size(), 2, "e2e: guest replica has two cats")
+	_check(_guest_app.get_screen_kind() == "" and _guest_app.get_game_screen() != null and _guest_app.get_game_screen().get_world() == guest_world, "e2e: guest game screen shows the network world")
+	_check(_host_app.get_game_screen() != null and _host_app.get_game_screen().get_world() == host_world, "e2e: host game screen shows the network world")
+	_check(not guest_world._last_applied_snapshot.is_empty(), "e2e: guest receives snapshots")
+	var gstats: Dictionary = guest_world.get_replica_stats()
+	_check(int(gstats.get("latest_tick", 0)) > 0, "e2e: guest snapshot ticks advance")
+	_check_eq(guest_world.hud.coop_mode, true, "e2e: guest HUD is cooperative")
+	_check(guest_world.hud.get_coop_label_text(2).find("▶") >= 0, "e2e: guest HUD marks the local player")
+	_check(guest_world.hud.get_coop_label_text(1).find("Хозяин") >= 0, "e2e: guest HUD lists the host cat")
+	# The guest replica approaches the authoritative host pose (the cats have
+	# settled on the floor after 1 s). Own cat has no interpolation delay, the
+	# remote one has a small playout delay.
+	var host_pos2: Vector2 = host_world.get_player_position(2)
+	var guest_pos2: Vector2 = guest_world.get_player_position(2)
+	_check(host_pos2.distance_to(guest_pos2) < 3.0, "e2e: guest local cat tracks the host-authoritative position (host %s guest %s)" % [str(host_pos2), str(guest_pos2)])
+
+	# --- host pause: both overlays, snapshot stream stops -------------------
+	var arrivals_before: int = int(guest_world.get_replica_stats().get("arrivals", 0))
+	host_flow.host_pause()
+	ok = await _wait_until(func() -> bool: return host_flow.get_phase() == "PAUSED" and guest_flow.get_phase() == "PAUSED", 4.0)
+	_check(ok, "e2e: pause is confirmed by Go and reaches the guest")
+	await process_frame
+	await process_frame
+	_check_eq(_host_app.get_screen_kind(), "network_pause", "e2e: host sees the pause overlay")
+	_check_eq(_guest_app.get_screen_kind(), "network_pause", "e2e: guest sees the pause overlay")
+	var host_pause = _host_app.get_current_screen()
+	var guest_pause = _guest_app.get_current_screen()
+	_check_eq(host_pause.get_title_text(), "Пауза", "e2e: host pause title")
+	_check_eq(guest_pause.get_title_text(), "Игра приостановлена хозяином", "e2e: guest pause title")
+	_check(guest_pause.get_resume_button() == null and guest_pause.get_abort_button() == null, "e2e: guest cannot control the shared pause")
+	_check_eq(guest_world.get_overlay_text(), "Игра приостановлена хозяином", "e2e: world overlay shows the host pause")
+	await create_timer(0.4).timeout
+	var arrivals_paused: int = int(guest_world.get_replica_stats().get("arrivals", 0))
+	_check(arrivals_paused - arrivals_before <= 3, "e2e: snapshot stream stops while paused (%d new)" % (arrivals_paused - arrivals_before))
+	# Keepalive: pausing for longer than the 5 s silence timeout must not drop
+	# the guest (pings continue on the control channel).
+	await create_timer(5.5).timeout
+	_check_eq(host_flow.get_session().get_connected_count(), 2, "e2e: keepalive pings preserve the session during a long pause")
+	_check_eq(guest_flow.get_phase(), "PAUSED", "e2e: guest stays paused after >5 s")
+	# --- resume through the host overlay button ----------------------------
+	host_pause.get_resume_button().pressed.emit()
+	ok = await _wait_until(func() -> bool:
+		return host_flow.get_phase() == "RUNNING" and guest_flow.get_phase() == "RUNNING" \
+			and _host_app.get_screen_kind() == "" and _guest_app.get_screen_kind() == "", 4.0)
+	_check(ok, "e2e: resume clears both pause overlays")
+	await create_timer(0.4).timeout
+	_check(int(guest_world.get_replica_stats().get("arrivals", 0)) > arrivals_paused, "e2e: snapshots resume after resume")
+
+	# --- both cats reach the exit: next level loads through the barrier -----
+	for pid in [1, 2]:
+		var node = host_world.get_player_node(pid)
+		node.position = Vector2(host_world._end_x + 1.0, host_world.spawn.y)
+	ok = await _wait_until(func() -> bool:
+		return host_flow.get_world() != null and host_flow.get_world().level_number == 2 \
+			and host_flow.get_phase() == "RUNNING" \
+			and guest_flow.get_world() != null and guest_flow.get_world().level_number == 2 \
+			and guest_flow.get_phase() == "RUNNING", 15.0)
+	_check(ok, "e2e: exit quorum loads level 2 on both sides")
+	if ok:
+		await create_timer(0.6).timeout
+		var hw2 = host_flow.get_world()
+		var gw2 = guest_flow.get_world()
+		_check_eq(hw2.level_number, 2, "e2e: host rebuilt the world for level 2")
+		_check_eq(gw2.level_number, 2, "e2e: guest rebuilt the replica for level 2")
+		_check_eq(hw2.players.size(), 2, "e2e: level 2 has both cats on the host")
+		_check_eq(gw2.players.size(), 2, "e2e: level 2 has both cats on the guest")
+		_check(int(host_flow.get_generation()) > 1, "e2e: generation incremented for the new level")
+		_check(int(guest_flow.get_generation()) == int(host_flow.get_generation()), "e2e: both sides share the new generation")
+		_check(guest_flow.get_world().hud.get_coop_row(1) != null, "e2e: guest HUD rebuilt for level 2")
+		_check(not guest_flow.get_world()._last_applied_snapshot.is_empty(), "e2e: guest receives level 2 snapshots")
+		_check(_guest_app.get_game_screen() != null and _guest_app.get_game_screen().get_world() == gw2, "e2e: guest game screen re-attached the level 2 world")
+		_check(_host_app.get_game_screen() != null and _host_app.get_game_screen().get_world() == hw2, "e2e: host game screen re-attached the level 2 world")
+
+	# --- pause + abort: cancelled result on both, acks, host keeps the table
+	host_flow.host_pause()
+	ok = await _wait_until(func() -> bool: return host_flow.get_phase() == "PAUSED" and guest_flow.get_phase() == "PAUSED", 4.0)
+	_check(ok, "e2e: second pause before abort")
+	await process_frame
+	await process_frame
+	var pause2 = _host_app.get_current_screen()
+	_check(pause2 != null and pause2.has_method("get_abort_button"), "e2e: host pause overlay has the abort button")
+	if pause2 != null and pause2.has_method("get_abort_button"):
+		pause2.get_abort_button().pressed.emit()
+	ok = await _wait_until(func() -> bool: return _guest_app.get_screen_kind() == "result" and _host_app.get_screen_kind() == "result", 6.0)
+	_check(ok, "e2e: match_cancelled shows the result screen on both sides")
+	if ok:
+		var guest_result = _guest_app.get_current_screen()
+		var host_result = _host_app.get_current_screen()
+		_check_eq(guest_result.get_heading_text(), "Матч прерван хозяином", "e2e: guest cancelled heading")
+		_check_eq(host_result.get_heading_text(), "Матч прерван хозяином", "e2e: host cancelled heading")
+		_check_eq(guest_result.get_coop_rows().size(), 2, "e2e: guest result table lists all players")
+		_check_eq(host_result.get_coop_rows().size(), 2, "e2e: host result table lists all players")
+		_check(not str(guest_result.get_heading_text()).find("Ура") >= 0, "e2e: cancellation is not a victory")
+		_check(str(guest_result.get_reason_text()).find("жизн") < 0, "e2e: cancellation is not a defeat")
+		# Host waits for the guest's result_ack, then closes ENet while the
+		# result screen stays.
+		ok = await _wait_until(func() -> bool: return host_flow.get_phase() == "CLOSED" or host_flow.get_transport() == null, 5.0)
+		_check(ok, "e2e: host closes ENet after the result ack")
+		await create_timer(0.3).timeout
+		_check_eq(_host_app.get_screen_kind(), "result", "e2e: host keeps the result table after closing ENet")
+		_check_eq(_guest_app.get_screen_kind(), "result", "e2e: guest keeps the result after host closes ENet")
+		_check_eq(guest_flow.get_phase(), "FINISHED", "e2e: guest stays in the absorbing finished state")
+		# Return to the menu from the result screens.
+		guest_result.get_menu_button().pressed.emit()
+		await process_frame
+		await process_frame
+		_check_eq(_guest_app.get_screen_kind(), "menu", "e2e: guest returns to the menu from the result")
+		_check(_guest_app.network_flow == null, "e2e: guest network flow is cleaned up on leaving")
+		host_result.get_menu_button().pressed.emit()
+		await process_frame
+		await process_frame
+		_check_eq(_host_app.get_screen_kind(), "menu", "e2e: host returns to the menu from the result")
+		_check(_host_app.network_flow == null, "e2e: host network flow is cleaned up on leaving")
+		# The same host port can be bound again: no listener or sidecar leaks
+		# after the match/lobby was closed.
+		_host_app.request_network_create()
+		ok = await _wait_until(func() -> bool: return _host_app.get_screen_kind() == "lobby", 4.0)
+		_check(ok, "e2e: the same port can be reused for a new lobby (sockets released)")
+		if ok:
+			_host_app.open_main_menu()
+			await process_frame
+			await process_frame
+			_check_eq(_host_app.get_screen_kind(), "menu", "e2e: abandoning the fresh lobby returns to the menu")
+			_check(_host_app.network_flow == null, "e2e: the fresh lobby is cleaned up on leaving")
+		# Solo mode still starts after the network game (sidecar restart path).
+		_host_app.start_new_game()
+		ok = await _wait_until(func() -> bool:
+			return _host_app.get_active_world() != null and _host_app.get_last_status() == "running", 10.0)
+		_check(ok, "e2e: solo game starts after a network match (Go sidecar restart)")
+		_host_app.open_main_menu()
+		await process_frame
+	await _finish()
+
+
+func _finish() -> void:
+	var hf = _host_app.network_flow if _host_app != null and is_instance_valid(_host_app) else null
+	var gf = _guest_app.network_flow if _guest_app != null and is_instance_valid(_guest_app) else null
+	if hf != null and is_instance_valid(hf):
+		hf.shutdown()
+	if gf != null and is_instance_valid(gf):
+		gf.shutdown()
+	_cleanup()
+	await process_frame
+	await process_frame
+	print("=== LAN e2e checks: %d passed, %d failed ===" % [_passed, _failed])
+	if _failed > 0:
+		for m in _fail_messages:
+			print("  FAILED: " + m)
+		quit(1)
+	else:
+		quit(0)

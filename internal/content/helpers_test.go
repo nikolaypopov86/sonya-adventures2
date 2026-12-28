@@ -44,6 +44,25 @@ func writeTestPNG(t *testing.T, path string, w, h int) {
 	writeTestFile(t, path, buf.Bytes())
 }
 
+// writeCatSourcePNG writes a valid opaque cat source frame: the recolor
+// pipeline only accepts the five documented source colors, so synthetic
+// content uses the main fur tone. Being fully opaque it yields a full-frame
+// square hit box, which is what the synthetic-source tests rely on.
+func writeCatSourcePNG(t *testing.T, path string) {
+	t.Helper()
+	img := image.NewPaletted(image.Rect(0, 0, 32, 32), color.Palette{
+		color.NRGBA{}, color.NRGBA{R: 0xCF, G: 0x65, B: 0x1D, A: 255},
+	})
+	for i := 1; i < len(img.Pix); i++ {
+		img.Pix[i] = 1
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode cat test png: %v", err)
+	}
+	writeTestFile(t, path, buf.Bytes())
+}
+
 func writeMiniTileset(t *testing.T, root string) {
 	t.Helper()
 	writeTestFile(t, filepath.Join(root, "tilesets", "mini.tsx"), []byte(miniTSX))
@@ -227,10 +246,10 @@ func writeFakeSource(t *testing.T) string {
 	// Cat frames are decoded for their visible-pixel hit boxes, so they must
 	// be real 32x32 PNGs (fully opaque here -> a full-frame square hit box).
 	for i := 0; i < 32; i++ {
-		writeTestPNG(t, filepath.Join(root, "tilesets", "cat", fmt.Sprintf("cat_walk%d.png", i)), 32, 32)
+		writeCatSourcePNG(t, filepath.Join(root, "tilesets", "cat", fmt.Sprintf("cat_walk%d.png", i)))
 	}
 	for i := 0; i < 16; i++ {
-		writeTestPNG(t, filepath.Join(root, "tilesets", "cat", fmt.Sprintf("cat_idle%d.png", i)), 32, 32)
+		writeCatSourcePNG(t, filepath.Join(root, "tilesets", "cat", fmt.Sprintf("cat_idle%d.png", i)))
 	}
 	for i := 0; i < 12; i++ {
 		writeTestFile(t, filepath.Join(root, "tilesets", "coins", fmt.Sprintf("coin_%d.png", i)), []byte("coin"))

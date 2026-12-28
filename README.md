@@ -9,12 +9,26 @@
 
 * **Go sidecar** (`cmd/sonya-server`) — локальный авторитетный сервис партии: очки, жизни,
   таймер 60 Гц, сбор предметов, снятие стены, переходы уровней, поражение и победа.
-  Общается с Godot по JSON Lines через stdin/stdout. Протокол: [docs/protocol.md](docs/protocol.md).
+  Общается с Godot по JSON Lines через stdin/stdout (протокол **v2**): одиночные
+  `session.*` и кооперативные `coop.*` правила (`CoopSession`). Протокол:
+  [docs/protocol.md](docs/protocol.md).
 * **Go конвертер** (`cmd/sonya-convert`) — офлайн-перевод Tiled `.tmx/.tsx` в JSON + PNG
   для Godot; Godot не читает `.tmx`. Формат: [docs/content-format.md](docs/content-format.md).
 * **Godot-клиент** (`godot/`) — сцены, ввод, мир (`CharacterBody2D`, `AnimatableBody2D`,
   `RigidBody2D`), камера, HUD, миникарта, звук, экраны меню/настроек/результата.
   GDScript, Compatibility renderer, без autoload-синглтонов.
+* **LAN-кооператив 2–4 игроков (v1)** — хост сам играет, физика мира остаётся в Godot
+  на хосте, Go-процесс хоста считает правила; гости отправляют только ввод и рисуют
+  снимки. Транспорт — ENet/UDP (порт 45454) + автопоиск в LAN (UDP 45455). Сетевой слой,
+  сетевой мир (`godot/world/network_world.gd`) и оркестратор
+  (`godot/app/network_flow.gd`), экраны лобби/подключения/паузы и кооперативные HUD
+  и итоговая таблица реализованы; кнопки «Создать игру»/«Подключиться» в настройках
+  подключены к оркестратору.
+  Инструкция: [docs/lan-multiplayer.md](docs/lan-multiplayer.md); ADR:
+  [docs/adr/ADR-004-lan-host-authority.md](docs/adr/ADR-004-lan-host-authority.md).
+* **Цвет кошки** — шесть палитр (`orange`, `blue`, `violet`, `green`, `pink`, `gold`),
+  сгенерированных конвертером из исходных 48 кадров; выбор с предпросмотром в
+  «Настройках» применяется к новой одиночной и сетевой игре (в памяти до выхода).
 
 ```
 ┌────────────────────────── Godot 4.8 (GDScript) ──────────────────────────┐
@@ -22,15 +36,18 @@
 │  screens/: main_menu, preferences, game_screen, result_screen, error     │
 │  app/: ProcessSupervisor → SessionClient, InputRouter, AudioService,     │
 │        ContentCatalog                                                    │
+│  net/: net_protocol, net_transport, enet_transport, loopback_transport,  │
+│        network_session, host_rules, lan_discovery (LAN-кооператив)       │
 │  world/: GameWorld → LevelLoader, Player, Pickup, MovingPlatform,        │
 │         DynamicItem, Camera2D, HUD, MiniMap                              │
 └───────────────┬──────────────────────────────────────────────────────────┘
-                │ stdin/stdout: JSON Lines, protocol v1
+                │ stdin/stdout: JSON Lines, protocol v2 (session.* + coop.*)
                 ▼
 ┌────────────────────────── Go sidecar ────────────────────────────────────┐
-│ cmd/sonya-server → internal/server (1 сессия, seq-кэш, тикер 60 Гц)      │
-│                  → internal/game (Session, RunState, правила, таймер)    │
-│                  → internal/content (embedded manifest + gameplay.json)  │
+│ cmd/sonya-server → internal/server (1 активная сессия solo/coop, seq-кэш,│
+│                  → internal/game (Session, CoopSession, правила, таймер) │
+│                  → internal/content (embedded manifest + gameplay.json + │
+│                                     build_info.json)                     │
 └──────────────────────────────────────────────────────────────────────────┘
         ▲
         │ офлайн
@@ -98,7 +115,8 @@ plan.md                         исходный план миграции
 go.mod                          модуль github.com/nikolaypopov86/sonya-adventures2 (без зависимостей)
 cmd/sonya-server/               JSONL sidecar (stdin/stdout, логи в stderr)
 cmd/sonya-convert/              Tiled → Godot конвертер (--check, --write-lock, --sync-source)
-internal/game/                  Session, RunState, правила, CountdownTimer, FixedStepClock
+internal/buildinfo/             AppVersion, ProtocolVersion (общие для sidecar и контента)
+internal/game/                  Session, CoopSession, правила, CountdownTimer, FixedStepClock
 internal/protocol/              конверт JSON-RPC-подобных сообщений, коды ошибок
 internal/server/                Service (HandleLine/Tick) и Run (EOF, тикер 60 Гц)
 internal/content/               парсер TMX/TSX, запекание слоёв, манифест, go:embed ассеты
@@ -106,16 +124,20 @@ content-src/                    снимок data/ исходника + source.l
 godot/
   project.godot, main.tscn      проект 1440×960, окно, физика 60 Гц, Compatibility
   app/                          App, ProcessSupervisor, SessionClient, InputRouter,
-                                InputSetup, AudioService, ContentCatalog
-  screens/                      главное меню, настройки, игровой экран, результат, ошибка
-  world/                        GameWorld, LevelLoader, Player, Pickup, MovingPlatform,
-                                DynamicItem, HUD, MiniMap, текстуры/слои
+                                InputSetup, AudioService, ContentCatalog, NetworkFlow
+  screens/                      главное меню, настройки, лобби, подключение, игровой экран,
+                                результат, ошибка
+  world/                        GameWorld, NetworkWorld, LevelLoader, Player, Pickup,
+                                MovingPlatform, DynamicItem, HUD, MiniMap, текстуры/слои
   content/                      сгенерированные JSON, PNG слоёв и миникарт
   assets/                       шрифты, звуки, tilesets (копии из content-src)
   bin/sonya-server              собранный sidecar для dev-запуска (darwin/arm64)
+  net/                          LAN-протокол, транспорт (ENet/Loopback), сессия лобби/матча,
+                                адаптер правил хоста, LAN discovery
   tests/                        headless-проверки и e2e-сценарий
-docs/                           protocol.md, content-format.md, parity-report.md, runbook.md,
-                                migration-matrix.md, ADR-001..003, screenshots/
+docs/                           protocol.md, content-format.md, lan-multiplayer.md,
+                                parity-report.md, runbook.md, migration-matrix.md,
+                                ADR-001..004, screenshots/
 build.sh                        сборка + упаковка всего в build/ (без export templates)
 tools/                          build-server.sh, sync-content.sh, test.sh, package.sh
 build/                          результат ./build.sh: переносимый пакет + .tar.gz
@@ -136,7 +158,9 @@ bash tools/sync-content.sh        # или: go run ./cmd/sonya-convert -sync-sou
 
 Конвертер детерминирован: одинаковый вход даёт побайтно одинаковые выходы; `-check`
 работает из любой рабочей директории. Генерируются 23 JSON уровней, 182 PNG слоёв,
-23 миникарты, 81 ассет, `manifest.json`, `gameplay.json` и их go:embed-копии.
+23 миникарты, 321 ассет (81 исходный + 240 PNG пяти новых палитр кошки по 48 кадров),
+`manifest.json`, `gameplay.json` (с `player.palettes`) и их go:embed-копии, а также
+`content/build_info.json` (`content_fingerprint` и `app_build_id`) и его go:embed-копия.
 Итоги сверены с baseline: 2294 монеты, 646 фруктов, 48 сердец, суммарно 8720 с таймеров,
 37 объектов `Moving Sprites` (14 с ненулевой скоростью), 280 ячеек `Dynamic Items`,
 лёд на картах 2, 9, 16; песок на 6, 15, 17.
@@ -148,14 +172,25 @@ bash tools/test.sh
 ```
 
 Скрипт последовательно запускает: `gofmt`-контроль, `go vet ./...`, `go test -race ./...`,
-`sonya-convert -check`, сборку sidecar, `godot --headless --import` и три headless-набора:
+`sonya-convert -check`, сборку sidecar, `godot --headless --import` и headless-наборы
+`run_core_checks.gd`, `run_world_checks.gd`, `run_net_checks.gd`, `run_all.gd`:
 
 | Набор | Команда | Что проверяет |
 |---|---|---|
-| Go unit/race | `go test -race ./...` | правила, таймер/фикстед-шаг, состояния, `seq`-кэш, EOF/тикер, парсер/конвертер/`--check`, загрузчик манифеста |
-| Godot core | `godot --headless --path godot --script res://tests/run_core_checks.gd` | InputSetup/InputRouter, ContentCatalog, AudioService, SessionClient с реальным sidecar (очередь, таймауты, отказ), App-сценарии: меню, PausedRun, result, ошибки, восстановление |
-| Godot world | `godot --headless --path godot --script res://tests/run_world_checks.gd` | загрузка всех 23 карт, коллизии/слои, предметы, HUD/миникарта, контроллер игрока, платформы, dynamic items, unlock/respawn/detach |
+| Go unit/race | `go test -race ./...` | соло-правила, `CoopSession` (все правила, кворум/отложенный кворум, гонки с тикером, 23 уровня на реальном манифесте, рандомизированные инварианты), `coop.*` через `HandleLine` (seq-кэш/replay, валидация, конкурентность), конвертер/палитры/`build_info`/`--check` |
+| Godot core | `godot --headless --path godot --script res://tests/run_core_checks.gd` | InputSetup/InputRouter, ContentCatalog, AudioService, SessionClient v2 с реальным sidecar (очередь, таймауты, отказ), App-сценарии: меню, PausedRun, result, ошибки, восстановление, настройки/цвет |
+| Godot world | `godot --headless --path godot --script res://tests/run_world_checks.gd` | загрузка всех 23 карт, коллизии/слои, предметы, HUD/миникарта, контроллер игрока, палитры, платформы, dynamic items, unlock/respawn/detach |
+| Godot net | `godot --headless --path godot --script res://tests/run_net_checks.gd` | LAN-протокол (encode/decode/схема снимка/совместимость), Loopback с потерями/джиттером/дублями, ENet smoke на localhost, LAN discovery (TTL/дедупликация/сокеты) |
+| Godot LAN-сессия, мир и UI | `godot --headless --path godot --script res://tests/run_multiplayer_checks.gd` | `NetworkSession` (лобби, цвета, совместимость, готовность/барьер, поколения и фильтрация снимков/событий, ввод/прыжки, пауза, уходы/таймауты, загрузка следующего уровня, финал с `result_ack`, fault injection), `NetworkWorld` (хост-симуляция N кошек и клиентская реплика с интерполяцией/адаптивной задержкой), экраны настроек/лобби/подключения/итогов/паузы |
+| Godot LAN-правила | `godot --headless --path godot --script res://tests/run_rules_checks.gd` | `HostRulesAdapter` против фейкового `SessionClient` (FIFO, один запрос в полёте, приоритетный `coop.snapshot`, очистка очереди, гонки `invalid_state`/`invalid_params`, desync), `SessionClient` v2 (hello/`coop.*`/seq/приоритет/busy), короткий прогон с реальным Go sidecar |
+| Godot LAN e2e | `godot --headless --path godot --script res://tests/run_lan_e2e_checks.gd` | два экземпляра App в одном headless-процессе, реальный ENet на `127.0.0.1` и реальные Go sidecar'ы: создание лобби, ручное подключение гостя, готовность/старт, снимки/реплика, пауза с keepalive >5 с, возобновление, кворум выхода и загрузка 2-го уровня, отмена матча с `result_ack`, сохранение итоговой таблицы у хоста, возврат в меню и очистка, повторный запуск соло |
+| Godot LAN 23 уровня | `godot --headless --path godot --script res://tests/run_lan_23levels_checks.gd` | test-only ускоритель (только в тестах): все 23 уровня через реальный сетевой цикл — `exit.reached` → кворум Go → `generation++` → барьер загрузки → пересборка миров хоста/гостя → снапшоты; финал — победа и итоговые таблицы у обоих; ручной прогон 23 уровней остаётся в M7 |
 | Godot e2e | `godot --headless --path godot --script res://tests/run_all.gd` | реальный App + GameWorld + sidecar: сбор монет/сердец/фруктов, стена, падение, пауза/продолжение, таймер, переход уровня, поражение, победа на всех 23 уровнях, краш sidecar и восстановление |
+
+Все перечисленные наборы, включая `run_rules_checks.gd`, `run_multiplayer_checks.gd`,
+`run_lan_e2e_checks.gd` и `run_lan_23levels_checks.gd`, входят в цикл `tools/test.sh`. Детерминированные LAN-тесты
+используют Loopback и не зависят от реальной сети; ENet smoke и e2e проверяют сокетную
+пару на `127.0.0.1` (без внешней сети).
 
 Скриншоты (реальный рендер, 1440×960): `godot --windowed --resolution 1440x960 --path godot
 --script res://tests/capture_screens.gd` → `docs/screenshots/`.
@@ -237,4 +272,7 @@ Go/Python/Godot в системе не нужны; интернет не исп�
   при взгляде влево.
 * При падении sidecar/ошибке транспорта мир встаёт, показывается экран ошибки; продолжить
   такую партию нельзя — только новая игра.
-* Сохранение на диск, мультиплеер, авторитарная физика в Go — вне объёма (ADR-002).
+* LAN-кооператив v1 (2–4 игрока, IPv4, ENet/UDP) разрешён ADR-004: физика остаётся в
+  Godot на хосте, Go считает правила; интернет-мультиплеер, античит, хост-миграция и
+  вход в идущий матч — вне объёма. Сохранение на диск, авторитарная физика в Go для
+  выделенного сервера — вне объёма (ADR-002).

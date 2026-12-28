@@ -50,6 +50,7 @@ var floor_material := "normal"
 var facing := 1            # 1 = right, -1 = left
 var config_error := ""
 var jump_count := 0
+var palette_id := "orange"     # resolved palette from gameplay.player.palettes
 
 var _configured := false
 var _sprite: Sprite2D = null
@@ -72,7 +73,7 @@ var _hitbox_pending := false
 var _hitbox_rect := Rect2()
 
 
-func configure(gameplay: Dictionary, spawn_pos: Vector2) -> bool:
+func configure(gameplay: Dictionary, spawn_pos: Vector2, selected_palette: String = "orange") -> bool:
 	config_error = ""
 	_configured = false
 	if typeof(gameplay) != TYPE_DICTIONARY:
@@ -98,7 +99,10 @@ func configure(gameplay: Dictionary, spawn_pos: Vector2) -> bool:
 	var pl = gameplay.get("player", {})
 	if typeof(pl) != TYPE_DICTIONARY:
 		pl = {}
-	var prefix := str(pl.get("sprite_prefix", "res://assets/tilesets/cat/cat"))
+	var prefix := _resolve_palette_prefix(pl, selected_palette)
+	if prefix == "":
+		config_error = "unknown player palette: %s" % selected_palette
+		return false
 	walk_frames = int(pl.get("walk_frames", 32))
 	idle_frames = int(pl.get("idle_frames", 16))
 	idle_frame_seconds = float(pl.get("idle_frame_seconds", 0.8333333333333334))
@@ -189,6 +193,35 @@ func configure(gameplay: Dictionary, spawn_pos: Vector2) -> bool:
 	_apply_hitbox(true)
 	_configured = true
 	return true
+
+
+# Resolves the sprite prefix of a palette from gameplay.player.palettes. The
+# orange palette keeps the legacy prefix ("res://assets/tilesets/cat/cat") and
+# is also the default of configure(). Content without a palette list keeps
+# supporting orange-only callers. Unknown palettes are a configuration error,
+# never a silent fallback (plan-multiplayer §6.2).
+func _resolve_palette_prefix(pl: Dictionary, wanted: String) -> String:
+	var want := wanted
+	if want == "":
+		want = "orange"
+	var palettes = pl.get("palettes", [])
+	if typeof(palettes) == TYPE_ARRAY and not palettes.is_empty():
+		for entry in palettes:
+			if typeof(entry) != TYPE_DICTIONARY:
+				continue
+			if str(entry.get("id", "")) != want:
+				continue
+			var prefix := str(entry.get("sprite_prefix", ""))
+			if prefix == "":
+				return ""
+			palette_id = want
+			return prefix
+		return ""
+	# Legacy content without palettes: only orange is representable.
+	if want != "orange":
+		return ""
+	palette_id = "orange"
+	return str(pl.get("sprite_prefix", "res://assets/tilesets/cat/cat"))
 
 
 # Builds the per-frame collider tables from the content hit boxes. Each polygon
@@ -468,3 +501,33 @@ func respawn(pos: Vector2) -> void:
 	on_floor = false
 	floor_material = "normal"
 	# Animation state (facing, idle/walk counters) intentionally persists, like the source.
+
+
+## Network presentation API (godot/net/network_world.gd):
+## the LAN guest never ticks the local Player physics (the host is the
+## authority), it only applies the pose/animation from the authoritative
+## snapshot. Solo and host paths keep using tick() unchanged.
+func get_anim_state() -> Dictionary:
+	return {"facing": facing, "anim": _current_kind, "frame": _current_frame}
+
+
+func apply_network_state(state: Dictionary) -> void:
+	if not _configured or _sprite == null:
+		return
+	var new_facing := int(state.get("facing", facing))
+	if new_facing != 0:
+		facing = 1 if new_facing > 0 else -1
+		_sprite.flip_h = facing == -1
+	var kind := str(state.get("anim", "idle"))
+	if kind != "walk":
+		kind = "idle"
+	var textures: Array = _walk_textures if kind == "walk" else _idle_textures
+	if textures.is_empty():
+		return
+	var idx := posmod(int(state.get("frame", 0)), textures.size())
+	_sprite.texture = textures[idx]
+	_current_kind = kind
+	_current_frame = idx
+	_applied_kind = kind
+	_applied_frame = idx
+	_applied_facing = facing

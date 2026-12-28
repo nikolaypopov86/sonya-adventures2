@@ -417,18 +417,28 @@ func _test_audio() -> void:
 ## A fake sidecar that reads nothing and never answers, so the client's
 ## request timeout can be exercised. Writes its own pid next to the script.
 func _make_silent_server() -> String:
-	var dir := OS.get_user_data_dir().path_join("sonya_core_checks_tmp")
-	DirAccess.make_dir_recursive_absolute(dir)
-	var path := dir.path_join("silent-server.sh")
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null:
-		return ""
-	f.store_line("#!/bin/sh")
-	f.store_line("echo $$ > \"$0.pid\"")
-	f.store_line("exec sleep 30")
-	f.close()
-	OS.execute("chmod", ["+x", path])
-	return path
+	# The user data directory is the normal location; when it is not writable
+	# (restricted CI sandboxes) fall back to a project-local ignored temp dir.
+	var dirs := [
+		OS.get_user_data_dir().path_join("sonya_core_checks_tmp"),
+		ProjectSettings.globalize_path("res://.tmp_tests/silent"),
+	]
+	for dir in dirs:
+		DirAccess.make_dir_recursive_absolute(dir)
+		var path: String = dir.path_join("silent-server.sh")
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+			DirAccess.remove_absolute(path + ".pid")
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		if f == null:
+			continue
+		f.store_line("#!/bin/sh")
+		f.store_line("echo $$ > \"$0.pid\"")
+		f.store_line("exec sleep 30")
+		f.close()
+		OS.execute("chmod", ["+x", path])
+		return path
+	return ""
 
 
 func _new_client() -> Dictionary:
@@ -460,7 +470,7 @@ func _test_session_client() -> void:
 
 	var r: Array = await _request(client.initialize, 8.0)
 	_check(r[1].is_empty(), "client: initialize (hello) succeeds against the real sidecar")
-	_check_eq(int(r[0].get("protocol", 0)), 1, "client: hello protocol == 1")
+	_check_eq(int(r[0].get("protocol", 0)), 2, "client: hello protocol == 2")
 	_check(str(r[0].get("server_version", "")) != "", "client: hello reports server_version")
 	_check(client.is_initialized() and client.is_idle(), "client: initialized and idle after hello")
 	_check(not client.has_session(), "client: no session before create")
@@ -684,6 +694,8 @@ func _test_session_client_failures() -> void:
 		_check(silent_pid > 0, "client: fake sidecar reported its pid")
 		var silent_gone: bool = await _wait_until(func() -> bool: return silent_pid > 0 and not _pid_exists(silent_pid), 2.0)
 		_check(silent_gone, "client: a timeout stops the unresponsive child process")
+		DirAccess.remove_absolute(silent_path)
+		DirAccess.remove_absolute(silent_path + ".pid")
 		client2.shutdown()
 		client2.queue_free()
 		sup2.queue_free()

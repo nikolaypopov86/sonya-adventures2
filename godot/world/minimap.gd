@@ -148,3 +148,78 @@ func is_open() -> bool:
 
 func has_texture() -> bool:
 	return _has_texture
+
+
+# --- cooperative mode: markers for every living cat -------------------------
+# Each marker has its palette colour, the local player's marker is larger and
+# carries a "▶" label; every marker also shows the slot number, so the minimap
+# does not depend on colour alone.
+
+var coop_mode := false
+var _coop_markers: Dictionary = {}   # player_id -> {marker: ColorRect, label: Label}
+var _coop_local_id := 0
+
+
+func setup_coop_markers(local_player_id: int) -> void:
+	coop_mode = true
+	_coop_local_id = local_player_id
+	if player_marker != null:
+		player_marker.visible = false
+
+
+func _coop_marker_for(player_id: int, color: Color) -> Dictionary:
+	if _coop_markers.has(player_id):
+		var existing: Dictionary = _coop_markers[player_id]
+		(existing["marker"] as ColorRect).color = color
+		return existing
+	var is_local := player_id == _coop_local_id
+	var size := 8.0 if is_local else 5.0
+	var marker := ColorRect.new()
+	marker.name = "CoopMarker_%d" % player_id
+	marker.color = color
+	marker.size = Vector2(size, size)
+	marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(marker)
+	var label := Label.new()
+	label.name = "CoopLabel_%d" % player_id
+	label.text = ("▶%d" if is_local else "%d") % player_id
+	label.add_theme_font_size_override("font_size", 10)
+	label.add_theme_color_override("font_color", Color.WHITE)
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 2)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(label)
+	var entry := {"marker": marker, "label": label}
+	_coop_markers[player_id] = entry
+	return entry
+
+
+## players: [{id:int, pos:Vector2, color:Color, alive:bool}]
+func update_coop_players(players: Array) -> void:
+	for entry in players:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var pid := int(entry.get("id", 0))
+		if pid <= 0:
+			continue
+		var color: Color = entry.get("color", _marker_color) if typeof(entry.get("color", _marker_color)) == TYPE_COLOR else _marker_color
+		var m := _coop_marker_for(pid, color)
+		var marker: ColorRect = m["marker"]
+		var label: Label = m["label"]
+		var alive := bool(entry.get("alive", true))
+		marker.visible = alive
+		label.visible = alive
+		if not alive:
+			continue
+		var p := _map_point(entry.get("pos", Vector2.ZERO))
+		var sz := marker.size.x
+		marker.position = p - Vector2(sz, sz) * 0.5
+		label.position = p + Vector2(sz * 0.5 + 1.0, -sz * 0.5 - 2.0)
+
+
+func get_coop_marker_count() -> int:
+	return _coop_markers.size()
+
+
+func is_coop_mode() -> bool:
+	return coop_mode

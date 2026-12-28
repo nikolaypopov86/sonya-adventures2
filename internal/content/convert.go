@@ -713,13 +713,18 @@ func buildDynamicItems(m *TileMap, layer *MapLayer, cache map[string]*image.NRGB
 // Output is the complete set of generated content, built in memory before
 // anything is written to disk.
 type Output struct {
-	Levels       map[string][]byte // "levels/map_01.json" -> bytes
-	Layers       map[string][]byte // "layers/map_01/01_Background.png" -> PNG
-	Minimaps     map[string][]byte // "minimap/map_01.png" -> PNG
-	ManifestJSON []byte
-	GameplayJSON []byte
-	Assets       map[string][]byte // "tilesets/fruit.png" -> bytes
-	Manifest     Manifest
+	Levels        map[string][]byte // "levels/map_01.json" -> bytes
+	Layers        map[string][]byte // "layers/map_01/01_Background.png" -> PNG
+	Minimaps      map[string][]byte // "minimap/map_01.png" -> PNG
+	ManifestJSON  []byte
+	GameplayJSON  []byte
+	BuildInfoJSON []byte // content/build_info.json (+ embedded copy)
+	BuildInfo     BuildInfo
+	// ContentFingerprint is the canonical sha256 over gameplay/manifest/levels
+	// and managed runtime assets (see buildinfo.go).
+	ContentFingerprint string
+	Assets             map[string][]byte // "tilesets/fruit.png" -> bytes
+	Manifest           Manifest
 }
 
 var mapFilePattern = regexp.MustCompile(`^map_([0-9]+)\.tmx$`)
@@ -866,8 +871,18 @@ func requiredAssets(gp Gameplay) ([]string, error) {
 }
 
 // BuildOutputs parses and validates the whole content source and returns all
-// generated files in memory. It never writes to disk.
+// generated files in memory. It never writes to disk. The cat palettes are the
+// default six from palette.go.
 func BuildOutputs(srcDir string, source LockSource) (*Output, error) {
+	return buildOutputsWithPalettes(srcDir, source, DefaultPalettes())
+}
+
+// buildOutputsWithPalettes is BuildOutputs with an explicit palette list. Tests
+// use it to prove that changing a palette changes the content fingerprint.
+func buildOutputsWithPalettes(srcDir string, source LockSource, palettes []CatPalette) (*Output, error) {
+	if err := validateCatPalettes(palettes); err != nil {
+		return nil, err
+	}
 	srcRoot, err := filepath.Abs(srcDir)
 	if err != nil {
 		return nil, err
@@ -877,6 +892,7 @@ func BuildOutputs(srcDir string, source LockSource) (*Output, error) {
 		return nil, fmt.Errorf("content source directory %q is not accessible", srcDir)
 	}
 	gp := defaultGameplay()
+	gp.Player.Palettes = gameplayPalettes(palettes)
 	assetRels, err := collectAssetRels(srcRoot)
 	if err != nil {
 		return nil, err
@@ -915,6 +931,15 @@ func BuildOutputs(srcDir string, source LockSource) (*Output, error) {
 			return nil, fmt.Errorf("asset %s: %w", rel, err)
 		}
 		out.Assets[rel] = data
+	}
+	// Recolored palettes are derived assets: generated in every palette except
+	// orange (which keeps the source frames) and merged into Output.Assets so
+	// WriteOutputs/syncAssets/-check manage them like every other asset.
+	if err := generatePaletteAssets(out.Assets, palettes, gp.Player.IdleFrames, gp.Player.WalkFrames); err != nil {
+		return nil, err
+	}
+	if err := validatePaletteAssets(gp, out.Assets); err != nil {
+		return nil, err
 	}
 	cache := make(map[string]*image.NRGBA)
 	playerHitboxes, err := buildPlayerHitboxes(srcRoot, gp.Player, cache)
@@ -976,6 +1001,11 @@ func BuildOutputs(srcDir string, source LockSource) (*Output, error) {
 	}
 	if out.GameplayJSON, err = marshalJSON(gp); err != nil {
 		return nil, fmt.Errorf("encode gameplay JSON: %w", err)
+	}
+	out.ContentFingerprint = contentFingerprint(out.GameplayJSON, out.ManifestJSON, out.Levels, out.Assets)
+	out.BuildInfo = NewBuildInfo(out.ContentFingerprint, source)
+	if out.BuildInfoJSON, err = marshalJSON(out.BuildInfo); err != nil {
+		return nil, fmt.Errorf("encode build_info JSON: %w", err)
 	}
 	return out, nil
 }

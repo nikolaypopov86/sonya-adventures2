@@ -74,6 +74,25 @@ type GameplayPlayer struct {
 	// centre, Y down. The Godot player collider switches to the polygon of the
 	// currently displayed frame and mirrors it when facing left.
 	Hitboxes *GameplayPlayerHitboxes `json:"hitboxes,omitempty"`
+	// Palettes is the ordered list of selectable cat colors. Each entry names
+	// the sprite prefix of its 48 frames; Colors carries the three fur tones so
+	// the UI never duplicates palette constants from the Go content pipeline.
+	Palettes []GameplayPalette `json:"palettes,omitempty"`
+}
+
+// GameplayPalette is one selectable cat color in gameplay.json.
+type GameplayPalette struct {
+	ID           string                `json:"id"`
+	Title        string                `json:"title"`
+	SpritePrefix string                `json:"sprite_prefix"`
+	Colors       GameplayPaletteColors `json:"colors"`
+}
+
+// GameplayPaletteColors are the RGB fur tones of a palette (0..255).
+type GameplayPaletteColors struct {
+	Shadow [3]int `json:"shadow"`
+	Main   [3]int `json:"main"`
+	Light  [3]int `json:"light"`
 }
 
 // GameplayPlayerHitboxes is the per-frame hit box table of the cat sprite.
@@ -161,6 +180,7 @@ func defaultGameplay() Gameplay {
 			DeadZone:         0.1,
 			VisualScale:      0.8666666666666667,
 			BodySize:         13.866666666666667,
+			Palettes:         gameplayPalettes(DefaultPalettes()),
 		},
 		Coins: GameplayCoins{
 			Frames:         12,

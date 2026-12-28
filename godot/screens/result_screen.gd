@@ -21,6 +21,15 @@ var _reason_label: Label = null
 var _score_label: Label = null
 var _menu_button: Button = null
 
+# Cooperative result table (LAN): all players that started the match, sorted
+# by score; solo configure() keeps the single "Ваш результат" view unchanged.
+var _coop_mode := false
+var _coop_players: Array = []
+var _coop_local_id := 0
+var _coop_box: VBoxContainer = null
+var _coop_labels: Array = []
+var _palette_titles: Dictionary = {}
+
 
 func _ready() -> void:
 	_build()
@@ -39,6 +48,30 @@ func configure(p_heading: String, p_reason: String, p_score: int) -> void:
 		_reason_label.visible = reason != ""
 	if _score_label != null and is_instance_valid(_score_label):
 		_score_label.text = "Ваш результат: %d" % score
+
+
+## Cooperative result: heading/reason plus a table of all players sorted by
+## score. configure() (solo) remains the default and is not affected.
+func configure_coop(p_heading: String, p_reason: String, p_players: Array, p_local_player_id: int = 0) -> void:
+	_coop_mode = true
+	heading = p_heading
+	reason = p_reason
+	_coop_local_id = p_local_player_id
+	_coop_players = []
+	for p in p_players:
+		if typeof(p) == TYPE_DICTIONARY:
+			_coop_players.append(p.duplicate(true))
+	_coop_players.sort_custom(func(a, b) -> bool:
+		if int(a.get("score", 0)) == int(b.get("score", 0)):
+			return int(a.get("player_id", 0)) < int(b.get("player_id", 0))
+		return int(a.get("score", 0)) > int(b.get("score", 0)))
+	if _heading_label != null and is_instance_valid(_heading_label):
+		_heading_label.text = heading
+	if _reason_label != null and is_instance_valid(_reason_label):
+		_reason_label.text = reason
+		_reason_label.visible = reason != ""
+	if _coop_box != null and is_instance_valid(_coop_box):
+		_fill_coop_table()
 
 
 func _build() -> void:
@@ -73,7 +106,77 @@ func _build() -> void:
 	_menu_button.size = BUTTON_SIZE
 	_menu_button.pressed.connect(_on_menu_pressed)
 	add_child(_menu_button)
+	if _coop_mode:
+		_build_coop_table(gameplay)
+		_menu_button.position = Vector2((LOGICAL_WIDTH - BUTTON_SIZE.x) / 2.0, 800.0)
 	call_deferred("_safe_grab_focus", _menu_button)
+
+
+func _load_palette_titles(gameplay: Dictionary) -> void:
+	var pl = gameplay.get("player", {})
+	if typeof(pl) != TYPE_DICTIONARY:
+		return
+	var palettes = pl.get("palettes", [])
+	if typeof(palettes) != TYPE_ARRAY:
+		return
+	for entry in palettes:
+		if typeof(entry) == TYPE_DICTIONARY:
+			_palette_titles[str(entry.get("id", ""))] = str(entry.get("title", entry.get("id", "")))
+
+
+func _build_coop_table(gameplay: Dictionary) -> void:
+	_load_palette_titles(gameplay)
+	if _score_label != null:
+		_score_label.visible = false
+	_coop_box = VBoxContainer.new()
+	_coop_box.name = "CoopTable"
+	_coop_box.position = Vector2(220.0, SCORE_CENTER_Y - 90.0)
+	_coop_box.size = Vector2(1000.0, 360.0)
+	_coop_box.add_theme_constant_override("separation", 8)
+	add_child(_coop_box)
+	var header := UiKit.make_label("Цвет  —  Игрок  —  Очки  —  Статус", 24)
+	header.name = "CoopHeader"
+	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_coop_box.add_child(header)
+	_fill_coop_table()
+
+
+func _fill_coop_table() -> void:
+	if _coop_box == null or not is_instance_valid(_coop_box):
+		return
+	for label in _coop_labels:
+		if is_instance_valid(label):
+			label.queue_free()
+	_coop_labels.clear()
+	for p in _coop_players:
+		var pid := int(p.get("player_id", p.get("id", 0)))
+		var color_id := str(p.get("color", ""))
+		var color_title := str(_palette_titles.get(color_id, color_id))
+		var status := str(p.get("status", ""))
+		if status == "":
+			status = "выбыл" if bool(p.get("eliminated", false)) else "в игре"
+		var marker := "▶ " if pid == _coop_local_id else "  "
+		var text := "%s%s  —  %s  —  %d  —  %s" % [
+			marker, color_title, str(p.get("label", "Игрок %d" % pid)),
+			int(p.get("score", 0)), status,
+		]
+		var label := UiKit.make_label(text, 26)
+		label.name = "CoopRow_%d" % pid
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_coop_box.add_child(label)
+		_coop_labels.append(label)
+
+
+func get_coop_rows() -> Array:
+	var out: Array = []
+	for label in _coop_labels:
+		if is_instance_valid(label):
+			out.append((label as Label).text)
+	return out
+
+
+func is_coop_mode() -> bool:
+	return _coop_mode
 
 
 func _on_menu_pressed() -> void:

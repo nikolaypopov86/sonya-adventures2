@@ -4,6 +4,7 @@ godot/.godot/
 # Spike/temp
 .spike/
 *.tmp
+godot/.tmp_tests/
 # OS
 .DS_Store
 

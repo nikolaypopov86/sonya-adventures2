@@ -45,6 +45,7 @@ var _audio = null
 var _configured := false
 var _built := false
 var _initial_view: Dictionary = {}
+var _palette_id := "orange"
 
 # --- runtime state ---
 var _active := true
@@ -74,12 +75,13 @@ var _coin_elapsed := 0.0
 var _coin_frame := 0
 
 
-func configure(catalog, p_level_number: int, session, input_router, audio, initial_view: Dictionary) -> void:
+func configure(catalog, p_level_number: int, session, input_router, audio, initial_view: Dictionary, palette_id: String = "orange") -> void:
 	_catalog = catalog
 	level_number = p_level_number
 	_session = session
 	_input_router = input_router
 	_audio = audio
+	_palette_id = palette_id if palette_id != "" else "orange"
 	_initial_view = initial_view.duplicate(true) if typeof(initial_view) == TYPE_DICTIONARY else {}
 	_configured = true
 	# configure() may be called before or after add_child().
@@ -133,7 +135,7 @@ func _build() -> void:
 		return
 
 	var loader = LevelLoaderScript.new()
-	if not loader.build(lvl, gp):
+	if not loader.build(lvl, gp, _palette_id):
 		var msg: String = loader.error_message if loader.error_message != "" else "level %d could not be built" % level_number
 		loader.dispose()
 		_fail_build(msg)
