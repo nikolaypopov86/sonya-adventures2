@@ -5,7 +5,7 @@
 | Инструмент | Версия | Примечание |
 |---|---|---|
 | Go | 1.27.5 | внешних модулей нет; `CGO_ENABLED=0` для sidecar |
-| Godot | 4.8.stable | `godot` в PATH или `GODOT_BIN`; в этом окружении `/Users/beta86/Downloads/Godot.app/Contents/MacOS/Godot` |
+| Godot | 4.8.stable | `godot` в PATH или `GODOT_BIN` с полным путём к бинарнику |
 | Python | не требуется | исходный проект остаётся отдельно для rollback |
 
 Переменные: `SONYA_SERVER_PATH` — путь к бинарнику sidecar (переопределяет поиск);
