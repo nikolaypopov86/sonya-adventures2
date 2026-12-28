@@ -10,8 +10,8 @@
 |---|---|---|
 | Правила партии, таймер, состояния, переходы | ✅ | Go unit-тесты (включая матрицу «состояние × команда»), `-race`, e2e через реальный sidecar |
 | Контент: 23 карты, счётчики, свойства, слои | ✅ | Golden-тесты конвертера, `sonya-convert -check`, Godot world-checks по всем картам |
-| Полный игровой цикл в Godot с Go sidecar | ✅ | `run_all.gd` (74 проверки), `run_core_checks.gd` (245), `run_world_checks.gd` (1210) |
-| UI: меню, настройки, HUD, миникарта, результат | ✅ (визуально проверено скриншотами) | `docs/screenshots/*.png`, core/world checks |
+| Полный игровой цикл в Godot с Go sidecar | ✅ | `run_all.gd` (74 проверки), `run_core_checks.gd` (245), `run_world_checks.gd` (1217) |
+| UI: меню, настройки, HUD, миникарта, результат | ✅ (визуально проверено скриншотами) | `run_ui_checks.gd` (55 проверок), core/world checks, 18 эталонных скриншотов |
 | «Продолжить» (PausedRun) без потери состояния мира | ✅ | e2e: та же инстанция `GameWorld`, позиция/жизни/очки/предметы/стена/таймер сохраняются |
 | Отказ sidecar: пауза мира, ошибка, восстановление | ✅ | core checks (таймаут, очередь, kill), e2e (kill → overlay → новая игра на новом PID) |
 | Паритет физических метрик с Pymunk ±5–10% | ⚠️ не измерен на живом Python-эталоне | Контроллер выведен из констант исходника и проверен unit-сценой; см. §5 |
@@ -29,15 +29,16 @@ go test -race -count=1 ./...                    OK  (~45 s)
 go run ./cmd/sonya-convert -check               check OK (23 levels, 182 layer PNGs, 23 minimaps, 81 assets)
 bash tools/build-server.sh                      godot/bin/sonya-server (darwin/arm64), linux/amd64, windows/amd64
 godot --headless --path godot --import          OK
+run_ui_checks.gd                                55 passed, 0 failed
 run_core_checks.gd                              245 passed, 0 failed
-run_world_checks.gd                             1210 assertions, 0 failures, ~11.6 s
+run_world_checks.gd                             1217 assertions, 0 failures, ~11.5 s
 run_net_checks.gd                               317 passed, 0 failed, 0 skipped
 run_rules_checks.gd                             1082 passed, 0 failed
-run_multiplayer_checks.gd                       1016 passed, 0 failed
+run_multiplayer_checks.gd                       1017 passed, 0 failed
 run_lan_e2e_checks.gd                           95 passed, 0 failed
 run_lan_23levels_checks.gd                      225 passed, 0 failed
 run_all.gd                                      74 passed, 0 failed
-capture_screens.gd (windowed 1440x960)          13 screenshots
+capture_screens.gd (windowed 1440x960)          18 screenshots
 ```
 
 Покрытие Go: `internal/game` 96.6%, `internal/server` 94.0%. Единственные ERROR-строки в
@@ -91,7 +92,9 @@ E2E через реальный `App` (не только API): «Новая иг
 падение (−1 жизнь, возврат на спавн, очки/фрукты сохранены); переключение миникарты;
 Esc → `pause` → `PausedRun` → меню с «Продолжить» → `resume` того же мира; включение
 таймера на паузе → отсчёт после продолжения → выключение; `exit.reached` → новый мир
-уровня 2 и `level.ready` → `running`; поражение по жизням → экран результата с причиной;
+уровня 2 и `level.ready` → `running`; поражение по жизням → экран результата с
+заголовком и счётом (без дополнительной строки причины для `no_lives`; для `time_up`
+выводится «Закончилось время»);
 цепочка выходов через все 23 уровня → `victory`; убийство sidecar → экран ошибки без
 возможности продолжить → меню → новая игра на новом процессе с чистыми очками/жизнями.
 
@@ -261,13 +264,18 @@ Pymunk-тело игрока создавалось один раз по кад�
 | [01_main_menu.png](screenshots/01_main_menu.png) | главное меню (Новая игра / Настройки / Выход) |
 | [02_gameplay_level1.png](screenshots/02_gameplay_level1.png) | уровень 1: мир, HUD сверху, сердца справа |
 | [03_gameplay_minimap.png](screenshots/03_gameplay_minimap.png) | миникарта по N (сверху справа) |
-| [04_gameplay_score.png](screenshots/04_gameplay_score.png) | HUD после сбора монет |
+| [04_gameplay_score.png](screenshots/04_gameplay_score.png) | HUD после сбора монет: увеличенные иконки, счётчики у правого края плашек |
 | [05_main_menu_continue.png](screenshots/05_main_menu_continue.png) | меню с «Продолжить» после паузы |
-| [06_preferences.png](screenshots/06_preferences.png) | настройки: громкости, таймер, fullscreen, VSync, цвет кошки и сетевой раздел |
-| [07_game_over.png](screenshots/07_game_over.png) | поражение с причиной и счётом |
+| [06_preferences.png](screenshots/06_preferences.png) | настройки: две бумажные карточки, палитра с круглыми образцами, переключатели и сетевой раздел |
+| [07_game_over.png](screenshots/07_game_over.png) | поражение: заголовок и счёт без дополнительной строки «Закончились жизни» |
 | [08_gameplay_level2.png](screenshots/08_gameplay_level2.png) | уровень 2 (зимний tileset), HUD |
 | [09_player_name_dialog.png](screenshots/09_player_name_dialog.png) | модальный диалог «Имя персонажа» поверх настроек |
 | [10_lobby_named_host.png](screenshots/10_lobby_named_host.png) | лобби хоста с выбранным именем до подключения гостя |
 | [11_lobby_named_guest.png](screenshots/11_lobby_named_guest.png) | лобби гостя: имена обоих игроков, цвета и готовность |
 | [12_gameplay_network_guest.png](screenshots/12_gameplay_network_guest.png) | сетевой матч глазами гостя: HUD с именами и теги над кошками |
 | [13_result_network_guest.png](screenshots/13_result_network_guest.png) | итоговая таблица сетевого матча с именами игроков |
+| [14_join_screen.png](screenshots/14_join_screen.png) | подключение: найденные лобби и ручной ввод адреса в двух колонках |
+| [15_network_pause_guest.png](screenshots/15_network_pause_guest.png) | пауза глазами гостя: «Остаться» / «Покинуть игру» |
+| [16_network_pause_host.png](screenshots/16_network_pause_host.png) | пауза хоста: «Продолжить» / «Завершить игру для всех» |
+| [17_error_overlay.png](screenshots/17_error_overlay.png) | карточка ошибки на затемнённом бумажном фоне |
+| [18_preferences_toggle_focus.png](screenshots/18_preferences_toggle_focus.png) | фокус на переключателе настроек: капсульное кольцо без квадратной рамки |

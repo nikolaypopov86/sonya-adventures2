@@ -732,8 +732,13 @@ func _test_app_smoke() -> void:
 		_check(not buttons.is_empty() and root.gui_get_focus_owner() == buttons[0], "app: first main-menu button has keyboard focus")
 		_check(not buttons.is_empty() and buttons[0].size == Vector2(360, 64), "app: menu buttons are 360x64")
 		if buttons.size() == 3:
-			# Centered column: total height 3*64 + 2*20 = 232, centre at 560.
-			_check(absf(buttons[0].global_position.x - 540.0) < 0.5 and absf(buttons[1].global_position.y - buttons[0].global_position.y - 84.0) < 0.5, "app: menu buttons are centred in a 360x64 column with 20 px spacing")
+			# Travel Diary: one paper card on the right holds a 360 px action
+			# column with 12 px between rows, and the divider before "Выход".
+			var card_rect: Rect2 = menu.get_menu_card().get_global_rect() if menu.has_method("get_menu_card") else Rect2()
+			_check(buttons[0].global_position.x > 900.0 and card_rect.encloses(buttons[0].get_global_rect()) \
+				and absf(buttons[1].global_position.y - buttons[0].global_position.y \
+					- (buttons[0].size.y + 12.0)) < 0.5,
+				"app: menu actions sit in the right-hand paper card with 12 px spacing")
 
 	# --- preferences ----------------------------------------------------
 	app.open_preferences()
@@ -858,7 +863,7 @@ func _test_app_smoke() -> void:
 	_check(app.get_active_world() == null and app.get_paused_world() == null, "app: both worlds are freed at game over")
 	var rs = app.get_current_screen()
 	_check(rs != null and rs.has_method("get_heading_text") and rs.get_heading_text() == "Кошечка Соня устала и ушла спать", "app: game over heading matches the source")
-	_check(rs != null and rs.has_method("get_reason_text") and rs.get_reason_text() == "Закончились жизни", "app: game over reason for no_lives")
+	_check(rs != null and rs.has_method("get_reason_text") and rs.get_reason_text() == "", "app: no_lives game over has no extra reason line")
 	_check(rs != null and rs.has_method("get_score_text") and rs.get_score_text().begins_with("Ваш результат: "), "app: result screen shows 'Ваш результат: N'")
 	_check(app.get_last_status() == "game_over", "app: last status is game_over")
 	_check(not app.audio.is_music_playing(), "app: music stops on the result screen")

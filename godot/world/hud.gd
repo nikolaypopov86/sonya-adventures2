@@ -4,10 +4,21 @@
 extends CanvasLayer
 
 const Tex = preload("res://world/texture_util.gd")
+const UiKit = preload("res://screens/ui_kit.gd")
 
 const LOGICAL_W := 1440.0
 const LOGICAL_H := 960.0
 const MAX_HEARTS := 7
+## Pickup plates share one geometry in solo and coop. The counter labels end at
+## the same right edge, `PICKUP_RIGHT_PADDING` px before the plate border.
+const PICKUP_PLATE_X := 12.0
+const PICKUP_PLATE_WIDTH := 212.0
+const PICKUP_RIGHT_PADDING := 14.0
+const PICKUP_LABEL_X := 74.0
+const PICKUP_LABEL_WIDTH := PICKUP_PLATE_X + PICKUP_PLATE_WIDTH - PICKUP_RIGHT_PADDING - PICKUP_LABEL_X
+const PICKUP_ICON_CENTER_X := 44.0
+const COIN_ICON_SIZE := 40.0
+const FRUIT_ICON_SIZE := 46.0
 
 var root: Control = null
 var score_label: Label = null
@@ -22,8 +33,14 @@ var update_count := 0
 
 var _snapshot: Dictionary = {}
 var _font: Font = null
-var _font_size := 19
-var _text_color := Color.BLACK
+var _font_size := 20
+var _text_color := UiKit.HUD_INK
+var _plate_pickups: Panel = null
+var _plate_fruits: Panel = null
+var _plate_score: Panel = null
+var _plate_level: Panel = null
+var _plate_timer: Panel = null
+var _plate_hearts: Panel = null
 
 
 func setup(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> void:
@@ -40,11 +57,18 @@ func setup(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> voi
 	if typeof(rules) != TYPE_DICTIONARY:
 		rules = {}
 
-	_font_size = maxi(1, int(height) * 2 / 100)
-	_font = Tex.load_font(str(ui.get("font_hud", "")))
+	_font_size = maxi(20, int(height) * 2 / 100)
+	# The HUD role in the Travel Diary system is PixelOperator8-Bold. Keep
+	# respecting a custom font_hud value, but treat the legacy bundled regular
+	# path as the role default so existing content needs no regeneration.
+	var configured_font := str(ui.get("font_hud", ""))
+	if configured_font == "" or configured_font == "res://assets/fonts/PixelOperator8.ttf":
+		_font = Tex.load_font(UiKit.HUD_FONT)
+	else:
+		_font = Tex.load_font(configured_font)
 	if _font == null:
 		_font = ThemeDB.fallback_font
-	_text_color = Tex.color_from_rgba(level.get("text_color", ui.get("default_text_color", [0, 0, 0, 255])), Color.BLACK)
+	_text_color = UiKit.HUD_INK
 
 	_snapshot = {
 		"score": 0,
@@ -70,34 +94,54 @@ func setup(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> voi
 	# Source ui/hud.py uses Arcade's Y-up screen coordinates (baselines measured
 	# from the bottom). Godot is Y-down, so convert every baseline:
 	#   godot_baseline = height - source_y
-	# top_y=892 -> 68, fruit symbol 816 -> 144, fruit text 825 -> 135.
+	# top_y=892 -> 68, fruit symbol 816 -> 144. Pickup counters are placed from
+	# the shared plate geometry below instead of the legacy text baseline.
 	var top_y := height - float(int(height) * 93 / 100)
 	var fruit_symbol_y := height - float(int(height) * 85 / 100)
-	var fruit_text_y := height - float(int(height) * 86 / 100)
 	var score_x := width * 10.0 / 40.0                # 360
-	var coins_x := width * 4.0 / 42.0                 # 137
 	var level_x := width * 19.0 / 40.0                # 684
 	var timer_x := width * 24.0 / 40.0                # 864
 	var lives_right := width - width / 200.0          # 1433
-	var coin_symbol_x := width / 48.0                 # 30
-	var fruit_symbol_x := width / 66.0                # 21.8
 	var ascent := 15.0
 	if _font != null:
 		ascent = _font.get_ascent(_font_size)
 
 	var pickups: Dictionary = level.get("pickups", {}) if typeof(level.get("pickups", {})) == TYPE_DICTIONARY else {}
-	var coin_rect_size := 26.0
-	var fruit_rect_size := 32.0
 	var heart_rect_size := 28.0
+	var pickup_plate_height := 58.0
+	var fruit_plate_height := 54.0
+	var pickup_plate_y := top_y - 34.0
+	var fruit_plate_y := fruit_symbol_y - 38.0
+	var label_height := float(_font_size) + 8.0
+
+	# Dark glass plates sit behind the HUD values, so the HUD stays readable on
+	# every biome and never depends on the level's old default_text_color.
+	# Score/level/timer/hearts keep their established slots; pickup plates use
+	# a larger icon + right-aligned counter layout defined by the constants.
+	_plate_pickups = _make_plate("HudPlatePickups",
+		Rect2(PICKUP_PLATE_X, pickup_plate_y, PICKUP_PLATE_WIDTH, pickup_plate_height))
+	_plate_fruits = _make_plate("HudPlateFruits",
+		Rect2(PICKUP_PLATE_X, fruit_plate_y, PICKUP_PLATE_WIDTH, fruit_plate_height))
+	_plate_score = _make_plate("HudPlateScore",
+		Rect2(width * 10.0 / 40.0 - 16.0, top_y - 34.0, 246.0, 58.0))
+	_plate_level = _make_plate("HudPlateLevel",
+		Rect2(width * 19.0 / 40.0 - 62.0, top_y - 34.0, 124.0, 58.0))
+	_plate_timer = _make_plate("HudPlateTimer",
+		Rect2(width * 24.0 / 40.0 - 68.0, top_y - 34.0, 136.0, 58.0))
+	_plate_hearts = _make_plate("HudPlateHearts",
+		Rect2(width - 242.0, top_y - 36.0, 238.0, 60.0))
 
 	# --- coin icon + "collected/total" ---
 	var coin_sprite := _first_sprite(pickups.get("coins", []))
-	coin_icon = _make_icon(coin_sprite, "res://assets/tilesets/coins/coin_0.png", [0, 0, 16, 16], coin_rect_size)
+	coin_icon = _make_icon(coin_sprite, "res://assets/tilesets/coins/coin_0.png", [0, 0, 16, 16], COIN_ICON_SIZE)
 	coin_icon.name = "CoinIcon"
-	coin_icon.position = Vector2(coin_symbol_x, top_y - coin_rect_size)
+	coin_icon.position = Vector2(PICKUP_ICON_CENTER_X - COIN_ICON_SIZE * 0.5,
+		pickup_plate_y + (pickup_plate_height - COIN_ICON_SIZE) * 0.5)
 	root.add_child(coin_icon)
 
-	coins_label = _make_label("0/0", Vector2(coins_x, top_y - ascent), 220.0, HORIZONTAL_ALIGNMENT_LEFT)
+	coins_label = _make_label("0/0",
+		Vector2(PICKUP_LABEL_X, pickup_plate_y + (pickup_plate_height - label_height) * 0.5),
+		PICKUP_LABEL_WIDTH, HORIZONTAL_ALIGNMENT_RIGHT)
 	coins_label.name = "CoinsLabel"
 	root.add_child(coins_label)
 
@@ -118,12 +162,15 @@ func setup(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> voi
 
 	# --- fruit icon + "collected/total" ---
 	var fruit_sprite := _first_sprite(pickups.get("fruits", []))
-	fruit_icon = _make_icon(fruit_sprite, "res://assets/tilesets/fruit.png", [0, 0, 16, 16], fruit_rect_size)
+	fruit_icon = _make_icon(fruit_sprite, "res://assets/tilesets/fruit.png", [0, 0, 16, 16], FRUIT_ICON_SIZE)
 	fruit_icon.name = "FruitIcon"
-	fruit_icon.position = Vector2(fruit_symbol_x, fruit_symbol_y - fruit_rect_size)
+	fruit_icon.position = Vector2(PICKUP_ICON_CENTER_X - FRUIT_ICON_SIZE * 0.5,
+		fruit_plate_y + (fruit_plate_height - FRUIT_ICON_SIZE) * 0.5)
 	root.add_child(fruit_icon)
 
-	fruits_label = _make_label("0/0", Vector2(coins_x, fruit_text_y - ascent), 220.0, HORIZONTAL_ALIGNMENT_LEFT)
+	fruits_label = _make_label("0/0",
+		Vector2(PICKUP_LABEL_X, fruit_plate_y + (fruit_plate_height - label_height) * 0.5),
+		PICKUP_LABEL_WIDTH, HORIZONTAL_ALIGNMENT_RIGHT)
 	fruits_label.name = "FruitsLabel"
 	root.add_child(fruits_label)
 
@@ -139,6 +186,17 @@ func setup(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> voi
 		heart_icons.append(icon)
 
 	_refresh(true)
+
+
+func _make_plate(node_name: String, rect: Rect2) -> Panel:
+	var plate := Panel.new()
+	plate.name = node_name
+	plate.position = rect.position
+	plate.size = rect.size
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plate.add_theme_stylebox_override("panel", UiKit.hud_panel_style())
+	root.add_child(plate)
+	return plate
 
 
 func _first_sprite(entries) -> Dictionary:
@@ -249,9 +307,15 @@ func get_snapshot() -> Dictionary:
 
 var coop_mode := false
 var coop_panel: Control = null
+var _coop_backdrop: Panel = null
 var _coop_rows: Dictionary = {}            # player_id -> {row, label, swatch}
 var _coop_palette_colors: Dictionary = {}  # palette id -> Color
 var _coop_local_id := 0
+const COOP_PANEL_X := 20.0
+const COOP_PANEL_TOP := 172.0
+const COOP_PANEL_WIDTH := 560.0
+const COOP_ROW_HEIGHT := 28.0
+const COOP_ROW_SEPARATION := 6.0
 
 
 func setup_coop(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> void:
@@ -260,6 +324,10 @@ func setup_coop(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -
 	# The single-player score and heart icons move into the per-player list.
 	if score_label != null:
 		score_label.visible = false
+	if _plate_score != null:
+		_plate_score.visible = false
+	if _plate_hearts != null:
+		_plate_hearts.visible = false
 	for icon in heart_icons:
 		icon.visible = false
 	var pl = gameplay.get("player", {})
@@ -276,19 +344,20 @@ func setup_coop(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -
 						_coop_palette_colors[str(entry.get("id", ""))] = Color(
 							float(rgb[0]) / 255.0, float(rgb[1]) / 255.0, float(rgb[2]) / 255.0, 1.0)
 	# Keep names and personal stats readable over bright world tiles and moving
-	# pickups; the rest of the HUD stays transparent.
-	var coop_backdrop := ColorRect.new()
-	coop_backdrop.name = "CoopBackdrop"
-	coop_backdrop.position = Vector2(20.0, 82.0)
-	coop_backdrop.size = Vector2(640.0, 172.0)
-	coop_backdrop.color = Color(0.04, 0.10, 0.11, 0.86)
-	coop_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(coop_backdrop)
+	# pickups: one compact dark glass panel, at most 560 px wide, grows with the
+	# roster instead of leaving a large empty block.
+	_coop_backdrop = Panel.new()
+	_coop_backdrop.name = "CoopBackdrop"
+	_coop_backdrop.position = Vector2(COOP_PANEL_X, COOP_PANEL_TOP)
+	_coop_backdrop.size = Vector2(COOP_PANEL_WIDTH, 86.0)
+	_coop_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_coop_backdrop.add_theme_stylebox_override("panel", UiKit.hud_panel_style())
+	root.add_child(_coop_backdrop)
 	coop_panel = VBoxContainer.new()
 	coop_panel.name = "CoopPlayers"
-	coop_panel.position = Vector2(30.0, 92.0)
-	coop_panel.size = Vector2(620.0, 160.0)
-	coop_panel.add_theme_constant_override("separation", 4)
+	coop_panel.position = Vector2(COOP_PANEL_X + 12.0, COOP_PANEL_TOP + 12.0)
+	coop_panel.size = Vector2(COOP_PANEL_WIDTH - 24.0, 62.0)
+	coop_panel.add_theme_constant_override("separation", int(COOP_ROW_SEPARATION))
 	coop_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(coop_panel)
 
@@ -299,6 +368,7 @@ func _coop_row_for(player_id: int) -> Dictionary:
 	var row := HBoxContainer.new()
 	row.name = "PlayerRow_%d" % player_id
 	row.add_theme_constant_override("separation", 8)
+	row.custom_minimum_size = Vector2(0.0, COOP_ROW_HEIGHT)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var swatch := ColorRect.new()
 	swatch.name = "Swatch"
@@ -311,7 +381,12 @@ func _coop_row_for(player_id: int) -> Dictionary:
 	label.add_theme_font_size_override("font_size", _font_size)
 	# The cooperative rows sit on the dark CoopBackdrop, so use light ink
 	# instead of the solo HUD's level-dependent (usually black) text colour.
-	label.add_theme_color_override("font_color", Color(0.96, 0.98, 0.98, 1.0))
+	label.add_theme_color_override("font_color", UiKit.HUD_INK)
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	label.clip_text = true
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(swatch)
 	row.add_child(label)
@@ -325,7 +400,7 @@ static func _coop_status_text(p: Dictionary) -> String:
 	if not bool(p.get("connected", true)):
 		return "отключился"
 	if bool(p.get("eliminated", false)):
-		return "выбыл до следующего уровня"
+		return "выбыл"
 	if bool(p.get("at_exit", false)):
 		return "на выходе"
 	return "в игре"
@@ -389,6 +464,19 @@ func apply_coop_view(view: Dictionary, local_player_id: int) -> void:
 	for pid in _coop_rows.keys():
 		if not seen.has(pid):
 			(_coop_rows[pid]["row"] as Control).visible = false
+	var visible_count := 0
+	for pid in _coop_rows.keys():
+		if (_coop_rows[pid]["row"] as Control).visible:
+			visible_count += 1
+	_resize_coop_panel(maxi(visible_count, 1))
+
+
+func _resize_coop_panel(count: int) -> void:
+	var rows_height := float(count) * COOP_ROW_HEIGHT \
+		+ float(maxi(count - 1, 0)) * COOP_ROW_SEPARATION
+	coop_panel.size = Vector2(COOP_PANEL_WIDTH - 24.0, rows_height)
+	if _coop_backdrop != null:
+		_coop_backdrop.size = Vector2(COOP_PANEL_WIDTH, rows_height + 24.0)
 
 
 const _COOP_FALLBACK_COLOR := Color(0.81, 0.39, 0.11, 1.0)

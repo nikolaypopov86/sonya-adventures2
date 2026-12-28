@@ -1606,9 +1606,14 @@ func _test_network_world_guest() -> void:
 	_check(w.hud.get_coop_label_text(1).find("Хозяин") >= 0, "world-guest: HUD row names the host")
 	var coop_row_label = w.hud.get_coop_row(1).get_node_or_null("Label")
 	var coop_backdrop = w.hud.root.get_node_or_null("CoopBackdrop")
-	_check(coop_backdrop != null and coop_backdrop.color.a >= 0.8 \
+	var coop_backdrop_box: StyleBoxFlat = null
+	if coop_backdrop is Panel:
+		coop_backdrop_box = coop_backdrop.get_theme_stylebox("panel") as StyleBoxFlat
+	_check(coop_backdrop is Panel and coop_backdrop_box != null \
+		and coop_backdrop_box.bg_color.a >= 0.8 and coop_backdrop_box.bg_color.get_luminance() < 0.1 \
+		and coop_backdrop_box.corner_radius_top_left == 10 \
 		and coop_row_label != null and coop_row_label.get_theme_color("font_color").get_luminance() > 0.8,
-		"world-guest: cooperative HUD has a dark backdrop and light label ink for readable names")
+		"world-guest: cooperative HUD has a dark rounded plate and light label ink for readable names")
 	_check(w.hud.get_coop_label_text(2).find("▶") >= 0, "world-guest: HUD marks the local player row")
 	_check(w.hud.get_coop_label_text(1).find("▶") < 0, "world-guest: remote row has no local marker")
 	_check(w.hud.get_coop_label_text(1).find("Очки: 10") >= 0, "world-guest: HUD shows personal score")
@@ -2436,10 +2441,11 @@ func _test_result_and_pause_ui() -> void:
 	# Solo result path still works as before.
 	screen = ResultScreenScript.new()
 	screen.app = fake_app
-	screen.configure("Кошечка Соня устала и ушла спать", "Закончились жизни", 42)
+	screen.configure("Кошечка Соня устала и ушла спать", "", 42)
 	root.add_child(screen)
 	await process_frame
 	_check_eq(screen.get_score_text(), "Ваш результат: 42", "result-ui: solo score text is unchanged")
+	_check_eq(screen.get_reason_text(), "", "result-ui: solo no_lives result has no extra reason line")
 	_check_eq(screen.get_coop_rows(), [], "result-ui: solo mode has no coop rows")
 	root.remove_child(screen)
 	screen.free()

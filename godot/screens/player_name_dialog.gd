@@ -12,13 +12,6 @@ const UiKit := preload("res://screens/ui_kit.gd")
 signal submitted(name: String)
 signal cancelled()
 
-const OVERLAY_COLOR := Color(0.02, 0.06, 0.07, 0.72)
-const PANEL_BG := Color(0.12, 0.21, 0.21, 0.99)
-const PANEL_BORDER := Color(0.95, 0.95, 0.95, 0.9)
-const FIELD_BG := Color(0.07, 0.12, 0.12, 1.0)
-const FIELD_BORDER := Color(0.55, 0.75, 0.75, 1.0)
-const ERROR_COLOR := Color(1.0, 0.72, 0.62, 1.0)
-const HINT_COLOR := Color(0.9, 0.95, 0.95, 0.92)
 const PANEL_MIN_WIDTH := 820.0
 const BUTTON_SIZE := Vector2(260, 56)
 const FIELD_HEIGHT := 56.0
@@ -34,6 +27,7 @@ var _title_label: Label = null
 var _prompt_label: Label = null
 var _field: LineEdit = null
 var _hint_label: Label = null
+var _error_bar: PanelContainer = null
 var _error_label: Label = null
 var _privacy_label: Label = null
 var _continue_button: Button = null
@@ -64,6 +58,7 @@ func open_dialog(initial_name: String, gameplay: Dictionary) -> void:
 		_previous_focus = focus_owner
 	_field.text = initial_name
 	_error_label.text = ""
+	_error_bar.visible = false
 	visible = true
 	_dialog_open = true
 	set_process_input(true)
@@ -88,10 +83,8 @@ func close_dialog(restore_focus: bool = true) -> void:
 func _build() -> void:
 	_built = true
 	theme = UiKit.make_theme(_gameplay)
-	var backdrop := ColorRect.new()
-	backdrop.name = "Dimmer"
-	backdrop.color = OVERLAY_COLOR
-	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+
+	var backdrop := UiKit.make_modal("Dimmer")
 	add_child(backdrop)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -104,34 +97,36 @@ func _build() -> void:
 	_panel = PanelContainer.new()
 	_panel.name = "PlayerNamePanel"
 	_panel.custom_minimum_size = Vector2(PANEL_MIN_WIDTH, 0.0)
-	var panel_style := StyleBoxFlat.new()
-	panel_style.bg_color = PANEL_BG
-	panel_style.border_color = PANEL_BORDER
-	panel_style.set_border_width_all(2)
-	panel_style.set_corner_radius_all(0)
-	panel_style.content_margin_left = 36.0
-	panel_style.content_margin_right = 36.0
-	panel_style.content_margin_top = 28.0
-	panel_style.content_margin_bottom = 28.0
+	var panel_style := UiKit.card_style(36.0)
+	panel_style.content_margin_left = 40.0
+	panel_style.content_margin_right = 40.0
 	_panel.add_theme_stylebox_override("panel", panel_style)
 	center.add_child(_panel)
 
 	var content := VBoxContainer.new()
 	content.name = "Content"
-	content.add_theme_constant_override("separation", 14)
+	content.add_theme_constant_override("separation", 0)
 	_panel.add_child(content)
 
-	var base_size := UiKit.menu_font_size(_gameplay)
-	_title_label = UiKit.make_label("Имя персонажа", base_size + 12)
-	_title_label.name = "DialogTitle"
-	content.add_child(_title_label)
+	var eyebrow := UiKit.make_text("ЗНАКОМСТВО", "caption_label", UiKit.SECONDARY)
+	eyebrow.name = "DialogEyebrow"
+	eyebrow.custom_minimum_size = Vector2(0.0, 24.0)
+	content.add_child(eyebrow)
+	content.add_child(UiKit.make_space(4.0))
 
-	_prompt_label = UiKit.make_label("Под каким именем вас увидят другие игроки?", base_size + 2)
+	_title_label = UiKit.make_text("Имя персонажа", "display", UiKit.INK)
+	_title_label.name = "DialogTitle"
+	_title_label.add_theme_font_size_override("font_size", 48)
+	_title_label.custom_minimum_size = Vector2(0.0, 60.0)
+	content.add_child(_title_label)
+	content.add_child(UiKit.make_space(8.0))
+
+	_prompt_label = UiKit.make_text("Под каким именем вас увидят другие игроки?", "body", UiKit.INK)
 	_prompt_label.name = "PromptLabel"
-	_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_prompt_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_prompt_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_child(_prompt_label)
+	content.add_child(UiKit.make_space(18.0))
 
 	_field = LineEdit.new()
 	_field.name = "NameField"
@@ -140,55 +135,46 @@ func _build() -> void:
 	_field.custom_minimum_size = Vector2(0.0, FIELD_HEIGHT)
 	_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_field.focus_mode = Control.FOCUS_ALL
-	_field.add_theme_font_size_override("font_size", base_size + 4)
-	_field.add_theme_color_override("font_color", Color.WHITE)
-	_field.add_theme_color_override("font_placeholder_color", Color(1, 1, 1, 0.45))
-	_field.add_theme_color_override("caret_color", Color.WHITE)
-	var field_normal := _field_style(FIELD_BG, FIELD_BORDER)
-	var field_focus := _field_style(FIELD_BG, Color.WHITE)
-	field_focus.set_border_width_all(2)
-	_field.add_theme_stylebox_override("normal", field_normal)
-	_field.add_theme_stylebox_override("focus", field_focus)
-	_field.add_theme_stylebox_override("read_only", field_normal)
+	_field.mouse_default_cursor_shape = Control.CURSOR_IBEAM
+	UiKit.make_field_theme_ready(_field, 24)
 	content.add_child(_field)
+	content.add_child(UiKit.make_space(8.0))
 
-	_hint_label = UiKit.make_label(
-		"1–16 символов: кириллица, латиница, цифры, пробел, дефис или апостроф", base_size - 2
+	_hint_label = UiKit.make_text(
+		"1–16 символов: кириллица, латиница, цифры, пробел, дефис или апостроф",
+		"caption", UiKit.MUTED
 	)
 	_hint_label.name = "NameHint"
-	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_hint_label.add_theme_color_override("font_color", HINT_COLOR)
 	content.add_child(_hint_label)
+	content.add_child(UiKit.make_space(10.0))
 
-	_error_label = UiKit.make_label("", base_size - 2)
+	_error_bar = UiKit.make_banner("", "error", "ErrorBanner")
+	content.add_child(_error_bar)
+	_error_label = _error_bar.get_node("Content/Message") as Label
 	_error_label.name = "ErrorLabel"
-	_error_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_error_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_error_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_error_label.custom_minimum_size = Vector2(0.0, 26.0)
-	_error_label.add_theme_color_override("font_color", ERROR_COLOR)
-	content.add_child(_error_label)
+	_error_bar.visible = false
 
-	_privacy_label = UiKit.make_label("Имя увидят только игроки вашей локальной сети.", base_size - 4)
+	content.add_child(UiKit.make_space(12.0))
+	_privacy_label = UiKit.make_text("Имя увидят только игроки вашей локальной сети.",
+		"caption", UiKit.MUTED)
 	_privacy_label.name = "PrivacyLabel"
-	_privacy_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_privacy_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_privacy_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_privacy_label.add_theme_color_override("font_color", HINT_COLOR)
 	content.add_child(_privacy_label)
+	content.add_child(UiKit.make_space(24.0))
 
 	var buttons := HBoxContainer.new()
 	buttons.name = "Buttons"
-	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
-	buttons.add_theme_constant_override("separation", 16)
+	buttons.alignment = BoxContainer.ALIGNMENT_END
+	buttons.add_theme_constant_override("separation", 12)
 	content.add_child(buttons)
 
-	_continue_button = UiKit.make_button("Продолжить", _gameplay, BUTTON_SIZE)
+	_continue_button = UiKit.make_button("Продолжить", _gameplay, BUTTON_SIZE, "primary")
 	_continue_button.name = "ContinueButton"
 	buttons.add_child(_continue_button)
-	_cancel_button = UiKit.make_button("Отмена", _gameplay, BUTTON_SIZE)
+	_cancel_button = UiKit.make_button("Отмена", _gameplay, BUTTON_SIZE, "secondary")
 	_cancel_button.name = "CancelButton"
 	buttons.add_child(_cancel_button)
 
@@ -197,19 +183,6 @@ func _build() -> void:
 	_field.text_changed.connect(_on_field_text_changed)
 	_field.text_submitted.connect(_on_field_text_submitted)
 	_wire_focus()
-
-
-func _field_style(bg: Color, border: Color) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = bg
-	style.border_color = border
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(0)
-	style.content_margin_left = 14.0
-	style.content_margin_right = 14.0
-	style.content_margin_top = 10.0
-	style.content_margin_bottom = 10.0
-	return style
 
 
 func _wire_focus() -> void:
@@ -268,6 +241,8 @@ func _is_enter_key(event: InputEventKey) -> bool:
 func _on_field_text_changed(_text: String) -> void:
 	if _error_label != null:
 		_error_label.text = ""
+	if _error_bar != null:
+		_error_bar.visible = false
 
 
 func _on_field_text_submitted(_text: String) -> void:
@@ -291,6 +266,7 @@ func _submit() -> void:
 	var result: Dictionary = PlayerName.validate(_field.text)
 	if not bool(result.get("ok", false)):
 		_error_label.text = str(result.get("message", ""))
+		_error_bar.visible = true
 		_field.grab_focus()
 		return
 	var accepted := str(result.get("name", ""))

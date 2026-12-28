@@ -27,7 +27,7 @@
 | `SAND_FRICTION` | 0.17 | `gameplay.physics.friction_sand` | `world/player.gd` (замедление на песке) |
 | `BASE_LVL` | 1 | `gameplay.rules.start_level` | Go `game.Rules.StartLevel` (через embedded `gameplay.json`) |
 | `BASE_LIFE_POINTS` | 5 | `gameplay.rules.start_lives` | Go `game.Rules.StartLives` |
-| `MENU_BACKGROUND_COLOR` | 135,206,235 | `gameplay.ui.menu_background_color`, clear color в `project.godot` | `App`, экраны меню/настроек/результата |
+| `MENU_BACKGROUND_COLOR` | 135,206,235 | `gameplay.ui.menu_background_color` (ключ сохранён для совместимости), clear color в `project.godot` | бумажную тему меню рисуют `screens/ui_kit.gd` и `screens/paper_backdrop.gd` |
 | `MINIMAP_BACKGROUND_COLOR` | 239,222,205 | `gameplay.ui.minimap.background_color` | конвертер (фон `content/minimap/*.png`) |
 | `MINIMAP_WIDTH_PART` | 0.3 | `gameplay.ui.minimap.width_part` | `world/minimap.gd` |
 | `MINIMAP_SPRITE_LISTS` | Background,Platforms,Water,Moving Sprites,Foreground,Sand,Ice | `gameplay.ui.minimap.layers` (без `Moving Sprites`) | конвертер запекает перечисленные tile-слои; `Moving Sprites` рисуются маркерами в `world/minimap.gd` |

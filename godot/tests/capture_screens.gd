@@ -9,6 +9,7 @@ extends SceneTree
 const MAIN_SCENE := "res://main.tscn"
 const WATCHDOG_SECONDS := 180.0
 const NETWORK_PORT := 45918
+const CAPTURE_SIZE := Vector2i(1440, 960)
 
 var _app: Node = null
 var _guest_app: Node = null
@@ -37,6 +38,10 @@ func _capture(file_name: String) -> void:
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var image: Image = root.get_texture().get_image()
+	# HiDPI displays can render the same logical 1440x960 viewport at 2x.
+	# Reference screenshots are always stored at the logical canvas size.
+	if image.get_size() != CAPTURE_SIZE:
+		image.resize(CAPTURE_SIZE.x, CAPTURE_SIZE.y, Image.INTERPOLATE_LANCZOS)
 	var path := _out_dir.path_join(file_name)
 	var err := image.save_png(path)
 	print("capture %s -> %s (%dx%d) err=%d" % [file_name, path, image.get_width(), image.get_height(), err])
@@ -110,6 +115,13 @@ func _run() -> void:
 	await _wait_until(func() -> bool: return _app.get_screen_kind() == "preferences", 3.0)
 	await _wait(0.2)
 	await _capture("06_preferences.png")
+	# Focused switch: the focus ring must follow the capsule, not draw a square
+	# frame around the control.
+	var prefs_for_focus = _app.get_current_screen()
+	if prefs_for_focus != null and prefs_for_focus.has_method("get_timer_toggle"):
+		prefs_for_focus.get_timer_toggle().grab_focus()
+		await _wait(0.2)
+		await _capture("18_preferences_toggle_focus.png")
 	_app.get_current_screen().get_back_button().pressed.emit()
 	await _wait_until(func() -> bool: return _app.get_screen_kind() == "menu", 3.0)
 
@@ -201,6 +213,8 @@ func _run() -> void:
 		await _finish(1)
 		return
 	var join_screen = _guest_app.get_current_screen()
+	await _wait(0.3)
+	await _capture("14_join_screen.png")
 	join_screen.get_ip_field().text = "127.0.0.1"
 	join_screen.get_port_field().text = str(NETWORK_PORT)
 	join_screen.get_connect_button().pressed.emit()
@@ -252,6 +266,30 @@ func _run() -> void:
 		host_flow.host_pause()
 		await _wait_until(func() -> bool:
 			return host_flow.get_phase() == "PAUSED" and guest_flow.get_phase() == "PAUSED", 4.0)
+		await _wait(0.3)
+		# Guest pause modal is on top (guest App was added last).
+		await _capture("15_network_pause_guest.png")
+		# For the host pause modal, hide the guest App's UI/world and bring the
+		# host world back for this one reference shot.
+		var guest_ui_layer := _guest_app.get_node_or_null("UILayer") as CanvasLayer
+		if guest_ui_layer != null:
+			guest_ui_layer.visible = false
+		var guest_world_for_capture = guest_flow.get_world()
+		if guest_world_for_capture != null and is_instance_valid(guest_world_for_capture):
+			guest_world_for_capture.visible = false
+		var host_world_paused = host_flow.get_world()
+		if host_world_paused != null and is_instance_valid(host_world_paused):
+			host_world_paused.visible = true
+			if host_world_paused.camera != null:
+				host_world_paused.camera.enabled = true
+			if host_world_paused.hud != null:
+				host_world_paused.hud.visible = true
+		await _wait(0.3)
+		await _capture("16_network_pause_host.png")
+		if guest_ui_layer != null:
+			guest_ui_layer.visible = true
+		if guest_world_for_capture != null and is_instance_valid(guest_world_for_capture):
+			guest_world_for_capture.visible = true
 		host_flow.host_abort_match("host_aborted")
 		var result_ok := await _wait_until(func() -> bool:
 			return _guest_app.get_screen_kind() == "result", 6.0)
@@ -260,6 +298,13 @@ func _run() -> void:
 			await _capture("13_result_network_guest.png")
 		else:
 			print("FAIL: guest result screen did not appear")
+		# Final state: the paper error card on the host App. Hide the guest UI
+		# layer so the host overlay is the visible one.
+		if guest_ui_layer != null:
+			guest_ui_layer.visible = false
+		_app._show_error_overlay("Не удалось продолжить игру: сервер не отвечает")
+		await _wait(0.3)
+		await _capture("17_error_overlay.png")
 	else:
 		print("FAIL: network match did not reach RUNNING")
 

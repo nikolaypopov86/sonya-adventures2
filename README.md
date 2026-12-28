@@ -38,6 +38,15 @@
   Хост повторно проверяет `player_name` из `join_request` и при невалидном значении
   назначает «Гость N». Имя хранится в `App.preferences["player_name"]` в памяти процесса;
   одинаковые имена разрешены. Это отображаемая строка, а не аккаунт.
+* **Интерфейс «Дневник путешественницы»** — единый визуальный язык меню: тёплая бумага,
+  тёмные чернила, терракотовый primary и бирюзовый secondary. Токены, роли шрифтов,
+  кнопки, карточки, поля, бейджи, баннеры, слайдеры/тумблеры и двойное фокусное кольцо
+  собраны в `godot/screens/ui_kit.gd`; бумажный фон с пунктирным маршрутом, лапками и
+  листьями рисует `godot/screens/paper_backdrop.gd`. Главное меню — разворот с
+  «полароидом» Сони и карточкой действий, настройки и LAN-экраны — на бумажных карточках,
+  HUD — на тёмных стеклянных плашках. Логика, сеть и протокол не менялись; публичные
+  getters экранов сохранены. Палитра, компоненты, описание экранов и эталонные кадры —
+  в [docs/ui-travel-diary.md](docs/ui-travel-diary.md).
 
 ```
 ┌────────────────────────── Godot 4.8 (GDScript) ──────────────────────────┐
@@ -135,7 +144,8 @@ godot/
   app/                          App, ProcessSupervisor, SessionClient, InputRouter,
                                 InputSetup, AudioService, ContentCatalog, NetworkFlow
   screens/                      главное меню, настройки, диалог имени персонажа, лобби,
-                                подключение, игровой экран, результат, ошибка
+                                подключение, игровой экран, результат, ошибка,
+                                ui_kit.gd и paper_backdrop.gd
   world/                        GameWorld, NetworkWorld, LevelLoader, Player, Pickup,
                                 MovingPlatform, DynamicItem, HUD, MiniMap, текстуры/слои
   content/                      сгенерированные JSON, PNG слоёв и миникарт
@@ -146,7 +156,7 @@ godot/
   tests/                        headless-проверки и e2e-сценарий
 docs/                           protocol.md, content-format.md, lan-multiplayer.md,
                                 parity-report.md, runbook.md, migration-matrix.md,
-                                ADR-001..004, screenshots/
+                                ui-travel-diary.md, ADR-001..004, screenshots/
 build.sh                        сборка + упаковка всего в build/ (без export templates)
 tools/                          build-server.sh, sync-content.sh, test.sh, package.sh
 build/                          результат ./build.sh: переносимый пакет + .tar.gz
@@ -182,11 +192,13 @@ bash tools/test.sh
 
 Скрипт последовательно запускает: `gofmt`-контроль, `go vet ./...`, `go test -race ./...`,
 `sonya-convert -check`, сборку sidecar, `godot --headless --import` и headless-наборы
-`run_core_checks.gd`, `run_world_checks.gd`, `run_net_checks.gd`, `run_all.gd` и LAN-наборы:
+`run_ui_checks.gd`, `run_core_checks.gd`, `run_world_checks.gd`, `run_net_checks.gd`,
+`run_all.gd` и LAN-наборы:
 
 | Набор | Команда | Что проверяет |
 |---|---|---|
 | Go unit/race | `go test -race ./...` | соло-правила, `CoopSession` (все правила, кворум/отложенный кворум, гонки с тикером, 23 уровня на реальном манифесте, рандомизированные инварианты), `coop.*` через `HandleLine` (seq-кэш/replay, валидация, конкурентность), конвертер/палитры/`build_info`/`--check` |
+| Godot UI | `godot --headless --path godot --script res://tests/run_ui_checks.gd` | WCAG-контраст бумажных токенов, действий и HUD-стекла поверх белого; роли шрифтов; иерархия primary/secondary/danger/quiet; двойное фокусное кольцо; карточки, бейджи, баннеры, поля, переключатели и композиция главного меню |
 | Godot core | `godot --headless --path godot --script res://tests/run_core_checks.gd` | InputSetup/InputRouter, ContentCatalog, AudioService, SessionClient v2 с реальным sidecar (очередь, таймауты, отказ), App-сценарии: меню, PausedRun, result, ошибки, восстановление, настройки/цвет |
 | Godot world | `godot --headless --path godot --script res://tests/run_world_checks.gd` | загрузка всех 23 карт, коллизии/слои, предметы, HUD/миникарта, контроллер игрока, палитры, платформы, dynamic items, unlock/respawn/detach |
 | Godot net | `godot --headless --path godot --script res://tests/run_net_checks.gd` | LAN-протокол (encode/decode/схема снимка/совместимость, `player_name` в `join_request`), политика имени (нормализация, алфавит, лимиты, fallback), Loopback с потерями/джиттером/дублями, ENet smoke на localhost, LAN discovery (TTL/дедупликация/сокеты) |
@@ -196,15 +208,18 @@ bash tools/test.sh
 | Godot LAN 23 уровня | `godot --headless --path godot --script res://tests/run_lan_23levels_checks.gd` | test-only ускоритель (только в тестах): все 23 уровня через реальный сетевой цикл — `exit.reached` → кворум Go → `generation++` → барьер загрузки → пересборка миров хоста/гостя → снапшоты; финал — победа и итоговые таблицы у обоих; ручной прогон 23 уровней остаётся в M7 |
 | Godot e2e | `godot --headless --path godot --script res://tests/run_all.gd` | реальный App + GameWorld + sidecar: сбор монет/сердец/фруктов, стена, падение, пауза/продолжение, таймер, переход уровня, поражение, победа на всех 23 уровнях, краш sidecar и восстановление |
 
-Все перечисленные наборы, включая `run_rules_checks.gd`, `run_multiplayer_checks.gd`,
+Все перечисленные наборы, включая `run_ui_checks.gd`, `run_rules_checks.gd`, `run_multiplayer_checks.gd`,
 `run_lan_e2e_checks.gd` и `run_lan_23levels_checks.gd`, входят в цикл `tools/test.sh`. Детерминированные LAN-тесты
 используют Loopback и не зависят от реальной сети; ENet smoke и e2e проверяют сокетную
 пару на `127.0.0.1` (без внешней сети).
 
 Скриншоты (реальный рендер, 1440×960): `godot --windowed --resolution 1440x960 --path godot
 --script res://tests/capture_screens.gd` → `docs/screenshots/`. Скрипт также снимает
-диалог имени, лобби с именами, сетевой HUD и итоговую таблицу (`09_player_name_dialog.png`–
-`13_result_network_guest.png`), используя два экземпляра App и реальный ENet на localhost.
+диалог имени, лобби с именами, экран подключения, сетевой HUD, паузу гостя и хоста,
+итоговую таблицу, карточку ошибки и фокус на переключателе настроек
+(`09_player_name_dialog.png`–`18_preferences_toggle_focus.png`), используя два
+экземпляра App и реальный ENet на localhost.
+HiDPI-кадр перед сохранением приводится к логическому размеру 1440×960.
 
 Результаты последнего прогона и известные расхождения — в
 [docs/parity-report.md](docs/parity-report.md). Запуск, упаковка и диагностика —

@@ -501,8 +501,6 @@ func _handle_terminal(view: Dictionary, status: String) -> void:
 		heading = "Кошечка Соня устала и ушла спать"
 		if str(view.get("reason", "")) == "time_up":
 			reason = "Закончилось время"
-		else:
-			reason = "Закончились жизни"
 	else:
 		heading = "Ура! Соня прошла все приключения!"
 		reason = ""
@@ -1076,7 +1074,6 @@ func _on_network_result(kind: String, reason: String, players: Array) -> void:
 				reason_text = "Закончилось время"
 			else:
 				heading = "Все кошки выбыли"
-				reason_text = "Закончились жизни"
 		"cancelled":
 			heading = "Матч прерван хозяином"
 			match reason:

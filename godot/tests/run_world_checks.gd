@@ -1163,13 +1163,57 @@ func _test_hud_minimap(catalog) -> void:
 	_expect(hud.coin_icon.texture != null and hud.fruit_icon.texture != null and hud.heart_icons.size() > 0 and hud.heart_icons[0].texture != null, "HUD coin/fruit/heart icons use textures (no emoji)")
 	_expect(hud.root.size.is_equal_approx(Vector2(1440, 960)), "HUD logical Control size is 1440x960")
 	_expect(hud.score_label.position.x == 360.0, "HUD score label x = 360 (width*10/40)")
-	_expect(absf(hud.coins_label.position.x - 1440.0 * 4.0 / 42.0) < 0.01, "HUD coins label x = width*4/42")
 	_expect(hud.level_label.position.x + hud.level_label.size.x * 0.5 == 684.0, "HUD level label centered at x = 684")
 	_expect(hud.timer_label.position.x + hud.timer_label.size.x * 0.5 == 864.0, "HUD timer label centered at x = 864")
-	_expect(hud.coin_icon.position.x == 30.0, "HUD coin icon x = width/48")
+	_expect(hud.coin_icon.size.is_equal_approx(Vector2(40.0, 40.0)) \
+		and hud.fruit_icon.size.is_equal_approx(Vector2(46.0, 46.0)),
+		"HUD coin and fruit icons are enlarged (40 px and 46 px)")
 	_expect(hud.score_label.position.y < 80.0 and hud.score_label.position.y > 30.0, "HUD top row placed near the top (Godot Y-down of source top_y=892)")
 	_expect(hud.fruits_label.position.y < 150.0 and hud.fruits_label.position.y > 90.0, "HUD fruit row placed under the top row (Godot Y-down of source y=825)")
 	_expect(hud.heart_icons[0].position.y < 60.0, "HUD hearts placed at the top-right")
+	# Travel Diary HUD: independent dark-glass plates with light ink, so the
+	# HUD no longer depends on the old per-level default_text_color.
+	var score_plate := hud.root.get_node_or_null("HudPlateScore") as Panel
+	var pickups_plate := hud.root.get_node_or_null("HudPlatePickups") as Panel
+	var fruits_plate := hud.root.get_node_or_null("HudPlateFruits") as Panel
+	var hearts_plate := hud.root.get_node_or_null("HudPlateHearts") as Panel
+	var score_plate_style: StyleBoxFlat = null
+	if score_plate != null:
+		score_plate_style = score_plate.get_theme_stylebox("panel") as StyleBoxFlat
+	_expect(score_plate != null and pickups_plate != null and fruits_plate != null and hearts_plate != null,
+		"HUD top values each sit on a named HUD plate (score, coins, fruits, hearts)")
+	_expect(score_plate_style != null and score_plate_style.bg_color.a >= 0.85 \
+		and score_plate_style.bg_color.get_luminance() < 0.1 \
+		and score_plate_style.corner_radius_top_left == 10,
+		"HUD plates are dark glass with a 10 px radius")
+	_expect(hud.score_label.get_theme_color("font_color").get_luminance() > 0.8 \
+		and hud.coins_label.get_theme_color("font_color").get_luminance() > 0.8 \
+		and hud.fruits_label.get_theme_color("font_color").get_luminance() > 0.8,
+		"HUD labels use light ink on the dark plates")
+	_expect(hud._font != null and hud._font.resource_path.ends_with("PixelOperator8-Bold.ttf"),
+		"HUD numbers use the bold pixel type role")
+	# Pickup counters: right-aligned with the same small inset from each plate,
+	# and the enlarged icons stay inside their plate without touching the text.
+	var pickup_right: float = pickups_plate.position.x + pickups_plate.size.x
+	var fruit_plate_right: float = fruits_plate.position.x + fruits_plate.size.x
+	var coins_right: float = hud.coins_label.position.x + hud.coins_label.size.x
+	var fruits_right: float = hud.fruits_label.position.x + hud.fruits_label.size.x
+	_expect(absf(coins_right - (pickup_right - 14.0)) < 0.01 \
+		and absf(fruits_right - (fruit_plate_right - 14.0)) < 0.01,
+		"HUD pickup counters end 14 px before the right edge of their plates")
+	_expect(hud.coins_label.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT \
+		and hud.fruits_label.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT,
+		"HUD pickup counters are right-aligned inside their fixed-width slots")
+	_expect(hud.coin_icon.position.x >= pickups_plate.position.x + 8.0 \
+		and hud.coin_icon.position.x + hud.coin_icon.size.x <= hud.coins_label.position.x - 6.0 \
+		and hud.coin_icon.position.y >= pickups_plate.position.y + 4.0 \
+		and hud.coin_icon.position.y + hud.coin_icon.size.y <= pickups_plate.position.y + pickups_plate.size.y - 4.0,
+		"HUD enlarged coin icon fits its plate and clears the counter slot")
+	_expect(hud.fruit_icon.position.x >= fruits_plate.position.x + 8.0 \
+		and hud.fruit_icon.position.x + hud.fruit_icon.size.x <= hud.fruits_label.position.x - 6.0 \
+		and hud.fruit_icon.position.y >= fruits_plate.position.y + 3.0 \
+		and hud.fruit_icon.position.y + hud.fruit_icon.size.y <= fruits_plate.position.y + fruits_plate.size.y - 3.0,
+		"HUD enlarged fruit icon fits its plate and clears the counter slot")
 	var before: int = hud.update_count
 	world.apply_view(view)
 	_expect(hud.update_count == before, "HUD does not refresh when the view snapshot is unchanged")

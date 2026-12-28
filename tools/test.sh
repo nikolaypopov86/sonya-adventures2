@@ -46,7 +46,7 @@ echo "== Godot import"
   exit 1
 }
 
-for SCRIPT in res://tests/run_core_checks.gd res://tests/run_world_checks.gd res://tests/run_net_checks.gd res://tests/run_rules_checks.gd res://tests/run_multiplayer_checks.gd res://tests/run_lan_e2e_checks.gd res://tests/run_lan_23levels_checks.gd res://tests/run_all.gd; do
+for SCRIPT in res://tests/run_ui_checks.gd res://tests/run_core_checks.gd res://tests/run_world_checks.gd res://tests/run_net_checks.gd res://tests/run_rules_checks.gd res://tests/run_multiplayer_checks.gd res://tests/run_lan_e2e_checks.gd res://tests/run_lan_23levels_checks.gd res://tests/run_all.gd; do
   if [ -f "godot/${SCRIPT#res://}" ]; then
     echo "== Godot headless: $SCRIPT"
     "$GODOT_BIN" --headless --path godot --script "$SCRIPT"

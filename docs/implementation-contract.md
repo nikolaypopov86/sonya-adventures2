@@ -27,9 +27,9 @@ wire format, `docs/protocol.md` wins.
 | `docs/protocol.md`, `docs/content-format.md`, `docs/implementation-contract.md`, `go.mod` | lead |
 | `internal/game/**`, `internal/protocol/**`, `internal/server/**`, `cmd/sonya-server/**` | go-core |
 | `cmd/sonya-convert/**`, `internal/content/**` (except dir `embedded/` is generated), `content-src/**`, `godot/content/**`, `godot/assets/**`, `tools/sync-content.sh` | go-converter |
-| `godot/project.godot`, `godot/main.tscn`, `godot/app/**`, `godot/screens/**`, `godot/tests/run_core_checks.gd` | godot-core |
+| `godot/project.godot`, `godot/main.tscn`, `godot/app/**`, `godot/screens/**`, `godot/tests/run_core_checks.gd`, `godot/tests/run_ui_checks.gd` | godot-core |
 | `godot/world/**`, `godot/tests/run_world_checks.gd` | godot-world |
-| `godot/tests/run_all.gd` (integration), `godot/bin/**`, `tools/build*.sh`, `tools/test*.sh`, `README.md`, `docs/adr/**`, `docs/parity-report.md`, `docs/runbook.md`, `CHANGELOG.md`, `export_presets.cfg` | lead |
+| `godot/tests/run_all.gd` (integration), `godot/bin/**`, `tools/build*.sh`, `tools/test*.sh`, `README.md`, `docs/adr/**`, `docs/parity-report.md`, `docs/runbook.md`, `docs/ui-travel-diary.md`, `CHANGELOG.md`, `export_presets.cfg` | lead |
 
 Godot `class_name` rules: `godot-world` scripts must not depend on typing against
 godot-core classes (use duck typing / untyped parameters), so either side can load
@@ -492,11 +492,16 @@ Flow:
   `func get_world() -> Node`; relays `world.back_requested` → signal `back_requested`.
   No rules logic.
 * `result_screen.gd` (Control): `func configure(heading: String, reason: String, score: int)`;
-  heading + reason text ("Закончилось время"/"Закончились жизни" for game_over, empty for
-  victory) + "Ваш результат: N" + button "В меню"; focus button; ui_cancel → menu.
+  heading + reason text ("Закончилось время" only for `time_up`; empty for other
+  `game_over` cases and for victory) + "Ваш результат: N" + button "В меню"; focus button;
+  ui_cancel → menu.
 * Error overlay can live in `screens/error_overlay.gd`.
-* Colors: menu bg rgb(135,206,235); titles white; fonts from gameplay.ui.font_menu
-  (Roboto Bold 20 for buttons/labels, title 48). Use `Theme` or per-control overrides.
+* Theme: the implemented Travel Diary theme lives in `godot/screens/ui_kit.gd` — paper
+  `#F3E5C8`, card `#FBF2DD`, ink `#2B2118`, primary `#B84A24`, secondary `#2F6660`,
+  danger `#A3322A`, gold `#F2C14E`; the menu background is drawn by
+  `godot/screens/paper_backdrop.gd`. Typography: PixelOperator8-Bold for display/HUD,
+  Roboto Bold for headings, SemiBold for labels, Regular for body. Legacy `gameplay.ui`
+  colours/fonts remain data-compatible only. See `docs/ui-travel-diary.md`.
 * Window/title: project.godot:
   `[application] config/name="Приключения кошки Сони"`, main scene res://main.tscn,
   features `PackedStringArray("4.8", "GL Compatibility")`;
@@ -669,8 +674,9 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
 ## 6. Integration and tests (owner: lead)
 
 * Lead builds the sidecar to `godot/bin/sonya-server` (`CGO_ENABLED=0 go build`), runs
-  `godot --headless --path godot --import`, then runs `run_core_checks.gd`,
-  `run_world_checks.gd` and the integration `run_all.gd` (real sidecar + real GameWorld:
+  `godot --headless --path godot --import`, then runs `run_ui_checks.gd`,
+  `run_core_checks.gd`, `run_world_checks.gd` and the integration `run_all.gd`
+  (real sidecar + real GameWorld:
   new game → wait running → collect a coin via teleport → fall → respawn → exit.reached →
   next level → victory path checks; plus failure path).
 * Lead reviews all diffs and runs `go test -race ./...`, `go vet ./...`,
@@ -879,12 +885,13 @@ ENet smoke на localhost, discovery — 317 проверок), `godot/tests/run
 (`NetworkSession`: лобби/цвета/совместимость/барьер/фильтрация/ввод/прыжки/пауза/
 таймауты/финал/fsm/fault injection, имена и их fallback; `NetworkWorld` host/guest; экраны
 настроек/диалога имени/лобби/подключения/итогов/паузы, 23-уровневый цикл сессии и
-бюджетные замеры и ввод всех допустимых символов с клавиатуры — 1016 проверок),
+  бюджетные замеры и ввод всех допустимых символов с клавиатуры — 1017 проверок),
 `godot/tests/run_lan_e2e_checks.gd` (два App, реальный ENet и реальные Go sidecar'ы на
 localhost, имена в лобби/HUD/тегах/итогах, 95 проверок) и `godot/tests/run_lan_23levels_checks.gd`
 (test-only ускоритель всех 23 уровней через реальный сетевой цикл и Go, 225 проверок).
 Все они входят в цикл
-`tools/test.sh` вместе с `run_core_checks.gd`, `run_world_checks.gd` и `run_all.gd`.
+`tools/test.sh` вместе с `run_ui_checks.gd`, `run_core_checks.gd`,
+`run_world_checks.gd` и `run_all.gd`.
 
 ### 7.4. Интеграция: `NetworkWorld` и `NetworkFlow`
 

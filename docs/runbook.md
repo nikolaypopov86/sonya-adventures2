@@ -39,15 +39,17 @@ bash tools/test.sh
 
 Порядок: `gofmt -l` → `go vet ./...` → `go test -race ./...` →
 `go run ./cmd/sonya-convert -check` → `tools/build-server.sh` → `godot --headless --import`
-→ `run_core_checks.gd`, `run_world_checks.gd`, `run_net_checks.gd`,
-`run_rules_checks.gd`, `run_all.gd` (фактический список — в цикле `tools/test.sh`; новые
-наборы подхватываются, если файл есть).
+→ `run_ui_checks.gd`, `run_core_checks.gd`, `run_world_checks.gd`, `run_net_checks.gd`,
+`run_rules_checks.gd`, `run_multiplayer_checks.gd`, `run_lan_e2e_checks.gd`,
+`run_lan_23levels_checks.gd`, `run_all.gd` (фактический список — в цикле `tools/test.sh`;
+новые наборы подхватываются, если файл есть).
 
 Отдельные команды:
 
 ```bash
 go test -race -count=1 ./...
 go run ./cmd/sonya-convert -check
+godot --headless --path godot --script res://tests/run_ui_checks.gd
 godot --headless --path godot --script res://tests/run_core_checks.gd
 godot --headless --path godot --script res://tests/run_world_checks.gd
 godot --headless --path godot --script res://tests/run_net_checks.gd
@@ -60,9 +62,13 @@ godot --headless --path godot --script res://tests/run_all.gd
 godot --windowed --resolution 1440x960 --path godot --script res://tests/capture_screens.gd
 ```
 
-Ориентиры на момент последней проверки: core 245/0, world 1210 assertions/0, net 298/0,
-rules 1082/0, multiplayer (сессия+мир+UI+бюджеты) 930/0, LAN e2e 80/0,
-LAN 23 уровня 221/0, integration 74/0;
+Скрипт скриншотов сохраняет 18 эталонных кадров 1440×960 в `docs/screenshots/`; на
+HiDPI-дисплее кадр перед записью приводится к логическому размеру. Состояние фокуса на
+переключателе настроек фиксируется отдельно (`18_preferences_toggle_focus.png`).
+
+Ориентиры на момент последней проверки: UI 55/0, core 245/0, world 1217 assertions/0,
+net 317/0, rules 1082/0, multiplayer (сессия+мир+UI+бюджеты) 1017/0, LAN e2e 95/0,
+LAN 23 уровня 225/0, integration 74/0;
 Go-тесты — `ok` по всем пакетам (`internal/game` включает кооператив и 23 уровня).
 Точные числа растут вместе с тестами — смотрите итоговую строку каждого набора. В логах
 допустимы ERROR от намеренных `push_error` негативных тестов (`ContentCatalog: cannot
