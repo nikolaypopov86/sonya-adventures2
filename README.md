@@ -1,0 +1,240 @@
+# Приключения кошки Сони 2 — Go + Godot
+
+**Текущая версия: 0.2.0** — история изменений в [CHANGELOG.md](CHANGELOG.md).
+
+Миграция «Приключений кошки Сони» с Python/Arcade на **Go 1.27** (правила партии и
+контентный конвейер) и **Godot 4.8** (клиент, мир, физика, UI). Исходный проект
+`../sonya-adventures` (ветка `refactor/architecture`, коммит `cea9def`) остаётся
+эталоном и не изменяется. План миграции — [plan.md](plan.md).
+
+* **Go sidecar** (`cmd/sonya-server`) — локальный авторитетный сервис партии: очки, жизни,
+  таймер 60 Гц, сбор предметов, снятие стены, переходы уровней, поражение и победа.
+  Общается с Godot по JSON Lines через stdin/stdout. Протокол: [docs/protocol.md](docs/protocol.md).
+* **Go конвертер** (`cmd/sonya-convert`) — офлайн-перевод Tiled `.tmx/.tsx` в JSON + PNG
+  для Godot; Godot не читает `.tmx`. Формат: [docs/content-format.md](docs/content-format.md).
+* **Godot-клиент** (`godot/`) — сцены, ввод, мир (`CharacterBody2D`, `AnimatableBody2D`,
+  `RigidBody2D`), камера, HUD, миникарта, звук, экраны меню/настроек/результата.
+  GDScript, Compatibility renderer, без autoload-синглтонов.
+
+```
+┌────────────────────────── Godot 4.8 (GDScript) ──────────────────────────┐
+│ App (composition root: screens, PausedRun, preferences, errors)          │
+│  screens/: main_menu, preferences, game_screen, result_screen, error     │
+│  app/: ProcessSupervisor → SessionClient, InputRouter, AudioService,     │
+│        ContentCatalog                                                    │
+│  world/: GameWorld → LevelLoader, Player, Pickup, MovingPlatform,        │
+│         DynamicItem, Camera2D, HUD, MiniMap                              │
+└───────────────┬──────────────────────────────────────────────────────────┘
+                │ stdin/stdout: JSON Lines, protocol v1
+                ▼
+┌────────────────────────── Go sidecar ────────────────────────────────────┐
+│ cmd/sonya-server → internal/server (1 сессия, seq-кэш, тикер 60 Гц)      │
+│                  → internal/game (Session, RunState, правила, таймер)    │
+│                  → internal/content (embedded manifest + gameplay.json)  │
+└──────────────────────────────────────────────────────────────────────────┘
+        ▲
+        │ офлайн
+┌───────┴──────────────────────────────────────────────────────────────────┐
+│ cmd/sonya-convert: content-src (.tmx/.tsx/PNG/шрифты/звук) → godot/content│
+│                    + godot/assets + internal/content/embedded           │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+## Требования
+
+* Go 1.27.5 (внешних зависимостей нет).
+* Godot 4.8.stable (в этом окружении — `/Users/beta86/Downloads/Godot.app/Contents/MacOS/Godot`).
+* Python не нужен ни для запуска, ни для сборки.
+
+## Быстрый старт
+
+```bash
+cd sonya-adventures2
+
+# 1. Собрать Go-sidecar рядом с dev-проектом Godot (godot/bin/sonya-server)
+bash tools/build-server.sh
+
+# 2. Первый импорт ассетов Godot (создаёт .godot/ и *.import; уже может быть выполнен)
+godot --headless --path godot --import
+
+# 3. Запустить игру
+godot --path godot
+```
+
+`godot` — это Godot 4.8 в PATH; иначе используйте полный путь
+(`/Users/beta86/Downloads/Godot.app/Contents/MacOS/Godot`). Sidecar ищется в таком порядке:
+переменная окружения `SONYA_SERVER_PATH` → рядом с исполняемым файлом Godot → `res://bin/`
+(dev-сборка, `godot/bin/`) → `res://../bin/`.
+
+Контент уже сгенерирован и лежит в репозитории (`godot/content`, `godot/assets`). Полный
+цикл также запускается без Python: `content-src/` — снимок исходных данных, конвертер
+собран из Go-модуля.
+
+## Управление
+
+| Действие | Клавиатура | Геймпад |
+|---|---|---|
+| Ходьба | A/D или ←/→ | D-pad ←/→ |
+| Сильный прыжок (по нажатию; удержание не повторяет прыжок до нового нажатия) | W/↑ | D-pad вверх или A |
+| Короткий прыжок | Пробел | B |
+| Миникарта | N | Y |
+| Назад / пауза в игре | Esc | Back |
+| Подтверждение в меню | Enter | Start |
+
+В меню и настройках работают мышь и клавиатура/геймпад (фокус Godot). Прыжок срабатывает
+по нажатию: чтобы прыгнуть ещё раз, отпустите клавишу и нажмите снова (удержание не
+перезапускает прыжок после приземления). Правила исходника сохранены: монета 50 очков, фрукт 100, старт с 5 жизни (максимум 7), сердце лечит до
+максимума и не собирается при полном здоровье, все фрукты снимают стену `Lvl Wall`,
+падение ниже карты отнимает жизнь и возвращает на старт без отката предметов/таймера,
+выход за правый край — следующий уровень (23-й — победа), таймер включается настройкой
+(`--:--`, когда выключен). «Продолжить» хранит партию в памяти до выхода из приложения;
+на диск ничего не сохраняется (как в исходнике). Настройки действуют до выхода из
+процесса.
+
+## Структура репозитория
+
+```text
+plan.md                         исходный план миграции
+go.mod                          модуль github.com/nikolaypopov86/sonya-adventures2 (без зависимостей)
+cmd/sonya-server/               JSONL sidecar (stdin/stdout, логи в stderr)
+cmd/sonya-convert/              Tiled → Godot конвертер (--check, --write-lock, --sync-source)
+internal/game/                  Session, RunState, правила, CountdownTimer, FixedStepClock
+internal/protocol/              конверт JSON-RPC-подобных сообщений, коды ошибок
+internal/server/                Service (HandleLine/Tick) и Run (EOF, тикер 60 Гц)
+internal/content/               парсер TMX/TSX, запекание слоёв, манифест, go:embed ассеты
+content-src/                    снимок data/ исходника + source.lock (SHA-256)
+godot/
+  project.godot, main.tscn      проект 1440×960, окно, физика 60 Гц, Compatibility
+  app/                          App, ProcessSupervisor, SessionClient, InputRouter,
+                                InputSetup, AudioService, ContentCatalog
+  screens/                      главное меню, настройки, игровой экран, результат, ошибка
+  world/                        GameWorld, LevelLoader, Player, Pickup, MovingPlatform,
+                                DynamicItem, HUD, MiniMap, текстуры/слои
+  content/                      сгенерированные JSON, PNG слоёв и миникарт
+  assets/                       шрифты, звуки, tilesets (копии из content-src)
+  bin/sonya-server              собранный sidecar для dev-запуска (darwin/arm64)
+  tests/                        headless-проверки и e2e-сценарий
+docs/                           protocol.md, content-format.md, parity-report.md, runbook.md,
+                                migration-matrix.md, ADR-001..003, screenshots/
+build.sh                        сборка + упаковка всего в build/ (без export templates)
+tools/                          build-server.sh, sync-content.sh, test.sh, package.sh
+build/                          результат ./build.sh: переносимый пакет + .tar.gz
+```
+
+## Контентный конвейер
+
+```bash
+# Проверить, что сгенерированные файлы совпадают с content-src (ничего не пишет)
+go run ./cmd/sonya-convert -check
+
+# Перегенерировать content/assets/embedded JSON
+go run ./cmd/sonya-convert
+
+# Обновить content-src из исходника и перегенерировать всё
+bash tools/sync-content.sh        # или: go run ./cmd/sonya-convert -sync-source ../sonya-adventures/data
+```
+
+Конвертер детерминирован: одинаковый вход даёт побайтно одинаковые выходы; `-check`
+работает из любой рабочей директории. Генерируются 23 JSON уровней, 182 PNG слоёв,
+23 миникарты, 81 ассет, `manifest.json`, `gameplay.json` и их go:embed-копии.
+Итоги сверены с baseline: 2294 монеты, 646 фруктов, 48 сердец, суммарно 8720 с таймеров,
+37 объектов `Moving Sprites` (14 с ненулевой скоростью), 280 ячеек `Dynamic Items`,
+лёд на картах 2, 9, 16; песок на 6, 15, 17.
+
+## Проверки
+
+```bash
+bash tools/test.sh
+```
+
+Скрипт последовательно запускает: `gofmt`-контроль, `go vet ./...`, `go test -race ./...`,
+`sonya-convert -check`, сборку sidecar, `godot --headless --import` и три headless-набора:
+
+| Набор | Команда | Что проверяет |
+|---|---|---|
+| Go unit/race | `go test -race ./...` | правила, таймер/фикстед-шаг, состояния, `seq`-кэш, EOF/тикер, парсер/конвертер/`--check`, загрузчик манифеста |
+| Godot core | `godot --headless --path godot --script res://tests/run_core_checks.gd` | InputSetup/InputRouter, ContentCatalog, AudioService, SessionClient с реальным sidecar (очередь, таймауты, отказ), App-сценарии: меню, PausedRun, result, ошибки, восстановление |
+| Godot world | `godot --headless --path godot --script res://tests/run_world_checks.gd` | загрузка всех 23 карт, коллизии/слои, предметы, HUD/миникарта, контроллер игрока, платформы, dynamic items, unlock/respawn/detach |
+| Godot e2e | `godot --headless --path godot --script res://tests/run_all.gd` | реальный App + GameWorld + sidecar: сбор монет/сердец/фруктов, стена, падение, пауза/продолжение, таймер, переход уровня, поражение, победа на всех 23 уровнях, краш sidecar и восстановление |
+
+Скриншоты (реальный рендер, 1440×960): `godot --windowed --resolution 1440x960 --path godot
+--script res://tests/capture_screens.gd` → `docs/screenshots/`.
+
+Результаты последнего прогона и известные расхождения — в
+[docs/parity-report.md](docs/parity-report.md). Запуск, упаковка и диагностика —
+в [docs/runbook.md](docs/runbook.md). Таблица переноса `.env`/`Settings` —
+в [docs/migration-matrix.md](docs/migration-matrix.md).
+
+## Сборка и упаковка
+
+```bash
+# Полная сборка и упаковка для текущей ОС в build/ (нужен только Godot 4.8 и Go 1.27)
+./build.sh                     # -> build/sonya-adventures-0.2.0-<os>-<arch>/ + .tar.gz
+./build.sh --clean             # то же, но с очисткой build/ перед сборкой
+./build.sh --no-verify         # без headless-самопроверки пакета
+./build.sh --no-archive        # без .tar.gz
+
+# Только sidecar под целевую платформу (CGO_ENABLED=0)
+bash tools/build-server.sh                       # хост
+bash tools/build-server.sh linux amd64           # godot/bin/linux-amd64/sonya-server
+bash tools/build-server.sh windows amd64         # godot/bin/windows-amd64/sonya-server.exe
+bash tools/build-server.sh darwin arm64          # godot/bin/darwin-arm64/sonya-server
+
+# «Нативный» экспорт Godot (нужны установленные export templates 4.8)
+godot --headless --path godot --export-release "Linux" ../build/linux/sonya-adventures.x86_64
+```
+
+`./build.sh` — основной способ получить готовый к запуску пакет **без export templates**.
+Он делает: регенерацию контента из `content-src` и `-check`; сборку Go-sidecar
+(`CGO_ENABLED=0`, хост); `godot --import`; упаковку всех ресурсов (сцены, скрипты, PNG
+слоёв/миникарт, tilesets, шрифты, звуки, JSON-манифест/уровни/`gameplay.json`) в один
+`game.pck` через `--export-pack`; копирование портативного runtime Godot (на macOS —
+`Godot.app`, на Linux/Windows — исполняемый файл); лаунчеры; headless-самопроверку
+упакованного пакета (`checks/pack_check.gd`: наличие всех ассетов в PCK + реальная игра
+с упакованным sidecar); установку в `build/` и `.tar.gz`-архив.
+
+Состав пакета `build/sonya-adventures-<version>-<os>-<arch>/`:
+
+```text
+game.pck          все ресурсы игры одним файлом
+sonya-server[.exe] Go-sidecar
+runtime/          портативный Godot 4.8 (macOS: Godot.app; Linux/Windows: Godot)
+run.sh            лаунчер (Linux/macOS/Git Bash): выставляет SONYA_SERVER_PATH и запускает
+run.command       двойной клик в Finder (macOS)
+run.bat           лаунчер для cmd.exe (Windows)
+README.txt        краткая инструкция
+```
+
+Запуск: `build/sonya-adventures-.../run.command` (macOS, двойной клик) или `./run.sh`;
+Go/Python/Godot в системе не нужны; интернет не используется. Полный лог сборки
+печатается в консоль; при ошибке скрипт показывает хвост соответствующего лога.
+
+`export_presets.cfg` включает `content/*.json` и `content/levels/*.json` через
+`include_filter`; PNG/TTF/аудио попадают в PCK как импортированные ресурсы.
+Для «нативного» экспорта без вложенного runtime установите export templates 4.8 и
+используйте `tools/package.sh <linux|windows|macos>` (сборка sidecar, `--export-release`,
+копирование sidecar рядом с бинарником; для macOS — в `Contents/MacOS` .app).
+
+**Проверено в этом окружении:** macOS arm64: `./build.sh` (14 с) → пакет 135 МБ + архив
+80 МБ, самопроверка пакета 18/0, запуск `run.sh`/`run.command` (headless и оконный),
+все автотесты. **Не проверено:** упаковка/запуск на Linux и Windows и «чистая» машина —
+в окружении нет этих ОС и export templates; скрипт поддерживает их по `uname`, но
+прогон нужен на целевых платформах (см. parity-report).
+
+## Известные отличия от исходника
+
+Полный список — в [docs/parity-report.md](docs/parity-report.md); кратко:
+
+* Визуальные tile-слои запекаются конвертером в PNG и рисуются `Sprite2D`, а не
+  `TileMapLayer` (ADR-003); коллизии — объединённые прямоугольники из JSON.
+* Иконки HUD (монета/фрукт/сердце) — текстуры, а не emoji; переключатели настроек —
+  стандартные `CheckButton` Godot.
+* Физика — кинематический контроллер `CharacterBody2D`, откалиброванный по константам
+  исходника; высота прыжка совпадает с замером Python-эталона (сильный 38.75 px,
+  короткий 17.62 px), но покадрового совпадения с Pymunk нет (цель ±5–10% по остальным
+  метрикам). Коллизия считается по видимым пикселям: полигоны тайлов (Arcade simple hit
+  box), `hitbox` платформ/dynamic items и полигон видимого кадра кошки с зеркалированием
+  при взгляде влево.
+* При падении sidecar/ошибке транспорта мир встаёт, показывается экран ошибки; продолжить
+  такую партию нельзя — только новая игра.
+* Сохранение на диск, мультиплеер, авторитарная физика в Go — вне объёма (ADR-002).

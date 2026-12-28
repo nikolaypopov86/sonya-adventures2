@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Full verification pipeline (CI entry point).
+#   tools/test.sh            Go tests + vet, converter --check, Go build to godot/bin,
+#                            Godot import, headless Godot test suites.
+# Requires: go, Godot 4.8 on PATH as `godot` or $GODOT_BIN.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+GODOT_BIN="${GODOT_BIN:-godot}"
+if ! command -v "$GODOT_BIN" >/dev/null 2>&1; then
+  if [ -x "/Users/beta86/Downloads/Godot.app/Contents/MacOS/Godot" ]; then
+    GODOT_BIN="/Users/beta86/Downloads/Godot.app/Contents/MacOS/Godot"
+  else
+    echo "Godot 4.8 not found; set GODOT_BIN" >&2
+    exit 1
+  fi
+fi
+echo "== Godot: $("$GODOT_BIN" --version)"
+
+echo "== gofmt check"
+UNFORMATTED="$(gofmt -l cmd internal || true)"
+if [ -n "$UNFORMATTED" ]; then
+  echo "gofmt needed for:" >&2
+  echo "$UNFORMATTED" >&2
+  exit 1
+fi
+
+echo "== go vet"
+go vet ./...
+
+echo "== go test -race"
+go test -race ./...
+
+echo "== converter --check"
+go run ./cmd/sonya-convert -check
+
+echo "== build sidecar (host)"
+bash tools/build-server.sh
+
+echo "== Godot import"
+"$GODOT_BIN" --headless --path godot --import >/tmp/sonya-godot-import.log 2>&1 || {
+  echo "Godot import failed; log:" >&2
+  tail -40 /tmp/sonya-godot-import.log >&2
+  exit 1
+}
+
+for SCRIPT in res://tests/run_core_checks.gd res://tests/run_world_checks.gd res://tests/run_all.gd; do
+  if [ -f "godot/${SCRIPT#res://}" ]; then
+    echo "== Godot headless: $SCRIPT"
+    "$GODOT_BIN" --headless --path godot --script "$SCRIPT"
+  fi
+done
+
+echo "ALL CHECKS PASSED"

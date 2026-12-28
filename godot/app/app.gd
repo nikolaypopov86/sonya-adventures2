@@ -1,0 +1,693 @@
+extends Node
+## Composition root for the Godot application shell.
+##
+## Owns the screen host, the GameWorld lifecycle (active / paused run), the
+## SessionClient state machine, preferences and audio. There are no autoloads:
+## main.tscn is a single Node with this script.
+
+const InputSetupScript := preload("res://app/input_setup.gd")
+const ContentCatalogScript := preload("res://app/content_catalog.gd")
+const ProcessSupervisorScript := preload("res://app/process_supervisor.gd")
+const SessionClientScript := preload("res://app/session_client.gd")
+const InputRouterScript := preload("res://app/input_router.gd")
+const AudioServiceScript := preload("res://app/audio_service.gd")
+const GameWorldScript := preload("res://world/game_world.gd")
+const MainMenuScreen := preload("res://screens/main_menu.gd")
+const PreferencesScreen := preload("res://screens/preferences.gd")
+const GameScreenScript := preload("res://screens/game_screen.gd")
+const ResultScreen := preload("res://screens/result_screen.gd")
+const ErrorOverlayScreen := preload("res://screens/error_overlay.gd")
+
+const UI_LAYER := 20
+const SNAPSHOT_INTERVAL := 0.1
+
+# --- public state (tests and screens read these) ----------------------------
+var catalog = null            # ContentCatalog
+var session_client = null     # SessionClient
+var input_router = null       # InputRouter
+var audio = null              # AudioService
+var preferences: Dictionary = {}
+var supervisor = null         # ProcessSupervisor
+
+var active_world: Node:
+	get:
+		return get_active_world()
+
+# --- internals ---------------------------------------------------------------
+var _gameplay: Dictionary = {}
+var _manifest: Dictionary = {}
+var _ui_layer: CanvasLayer = null
+var _screen_host: Control = null
+var _current_screen: Control = null
+var _current_screen_kind: String = ""
+var _error_overlay: Control = null
+var _game_screen: Node = null
+var _active_world: Node = null
+var _paused_world: Node = null
+var _new_game_pending: bool = false
+var _starting_new_game: bool = false
+var _build_in_progress: bool = false
+var _level_ready_pending: bool = false
+var _pausing_requested: bool = false
+var _overlay_active: bool = false
+var _last_status: String = ""
+var _last_view: Dictionary = {}
+var _snapshot_accum: float = 0.0
+var _shutdown_done: bool = false
+var _last_error_message: String = ""
+
+
+func _ready() -> void:
+	InputSetupScript.install()
+	catalog = ContentCatalogScript.new()
+	_manifest = catalog.load_manifest()
+	_gameplay = catalog.load_gameplay()
+	preferences = _default_preferences()
+	input_router = InputRouterScript.new()
+
+	audio = AudioServiceScript.new()
+	audio.name = "Audio"
+	add_child(audio)
+	audio.setup(_gameplay, float(preferences.get("music_volume", 1.0)), float(preferences.get("sound_volume", 1.0)))
+
+	_build_ui_layer()
+
+	supervisor = ProcessSupervisorScript.new()
+	supervisor.name = "ProcessSupervisor"
+	add_child(supervisor)
+	session_client = SessionClientScript.new()
+	session_client.name = "SessionClient"
+	add_child(session_client)
+	session_client.setup(supervisor)
+	session_client.view_received.connect(_on_view_received)
+	session_client.transport_failed.connect(_on_transport_failed)
+	session_client.command_rejected.connect(_on_command_rejected)
+
+	apply_fullscreen(bool(preferences.get("fullscreen", true)))
+	apply_vsync(bool(preferences.get("vsync", true)))
+	_show_main_menu()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_shutdown_transport()
+
+
+func _exit_tree() -> void:
+	if audio != null and is_instance_valid(audio):
+		audio.stop_music()
+	_shutdown_transport()
+
+
+func _process(delta: float) -> void:
+	if _overlay_active or _active_world == null or _paused_world != null:
+		return
+	if _build_in_progress or _level_ready_pending or _starting_new_game:
+		return
+	if _last_status != "running":
+		return
+	if session_client == null or not session_client.has_session():
+		return
+	_snapshot_accum += delta
+	if _snapshot_accum < SNAPSHOT_INTERVAL:
+		return
+	if not session_client.is_idle():
+		return
+	_snapshot_accum = 0.0
+	session_client.send_snapshot(_on_snapshot_result)
+
+
+# ---------------------------------------------------------------------------
+# Public API used by screens / tests
+# ---------------------------------------------------------------------------
+
+
+func has_paused_run() -> bool:
+	return _paused_world != null and is_instance_valid(_paused_world)
+
+
+func get_active_world() -> Node:
+	if _active_world != null and is_instance_valid(_active_world):
+		return _active_world
+	return null
+
+
+func get_paused_world() -> Node:
+	if _paused_world != null and is_instance_valid(_paused_world):
+		return _paused_world
+	return null
+
+
+func get_current_screen() -> Control:
+	if _current_screen != null and is_instance_valid(_current_screen):
+		return _current_screen
+	return null
+
+
+func get_screen_kind() -> String:
+	return _current_screen_kind
+
+
+func get_error_overlay() -> Control:
+	if _error_overlay != null and is_instance_valid(_error_overlay):
+		return _error_overlay
+	return null
+
+
+func get_game_screen() -> Node:
+	if _game_screen != null and is_instance_valid(_game_screen):
+		return _game_screen
+	return null
+
+
+func get_gameplay() -> Dictionary:
+	return _gameplay
+
+
+func get_last_view() -> Dictionary:
+	return _last_view.duplicate(true)
+
+
+func get_last_status() -> String:
+	return _last_status
+
+
+func get_last_error_message() -> String:
+	return _last_error_message
+
+
+func start_new_game() -> void:
+	if _starting_new_game:
+		return
+	input_router.reset()
+	_starting_new_game = true
+	_new_game_pending = true
+	_build_in_progress = false
+	_level_ready_pending = false
+	_pausing_requested = false
+	_teardown_worlds()
+	_last_status = ""
+	_last_view = {}
+	_show_game_screen()
+	session_client.initialize(_on_initialize_for_new_game)
+
+
+func continue_game() -> void:
+	var world = _paused_world
+	if world == null or not is_instance_valid(world):
+		return
+	if _active_world != null or _starting_new_game:
+		return
+	input_router.reset()
+	_paused_world = null
+	_clear_ui_screen()
+	_ensure_game_screen()
+	_snapshot_accum = 0.0
+	_active_world = world
+	if world.has_method("set_active"):
+		world.set_active(false)
+	_game_screen.attach_world(world)
+	audio.play_music()
+	_last_status = "paused"
+	session_client.send_command("resume", {}, func(result: Dictionary, error: Dictionary) -> void:
+		if not error.is_empty():
+			if str(error.get("code", "")) == "transport":
+				return
+			_show_error_overlay("Не удалось продолжить игру: " + str(error.get("message", "")))
+			return
+		if _active_world == world and is_instance_valid(world) and world.has_method("set_active"):
+			world.set_active(true)
+	)
+
+
+func open_preferences() -> void:
+	if _active_world != null:
+		return
+	_show_preferences_screen()
+
+
+func open_main_menu() -> void:
+	if _active_world != null:
+		return
+	input_router.reset()
+	_show_main_menu()
+
+
+func quit_game() -> void:
+	audio.stop_music()
+	_teardown_worlds()
+	_shutdown_transport()
+	get_tree().quit()
+
+
+func set_timer_enabled(enabled: bool) -> void:
+	preferences["timer_enabled"] = enabled
+	if session_client == null or not session_client.has_session():
+		return
+	if not (_last_status in ["waiting_level", "running", "paused"]):
+		return
+	session_client.send_command("set_timer_enabled", {"enabled": enabled}, func(result: Dictionary, error: Dictionary) -> void:
+		if not error.is_empty():
+			if str(error.get("code", "")) == "transport":
+				return
+			_show_error_overlay("Не удалось изменить настройку таймера: " + str(error.get("message", "")))
+			return
+		_apply_result_events(_active_world, result)
+	)
+
+
+func set_sound_volume(v: float) -> void:
+	var value := clampf(v, 0.0, 1.0)
+	preferences["sound_volume"] = value
+	if audio != null:
+		audio.set_sound_volume(value)
+
+
+func set_music_volume(v: float) -> void:
+	var value := clampf(v, 0.0, 1.0)
+	preferences["music_volume"] = value
+	if audio != null:
+		audio.set_music_volume(value)
+
+
+func apply_fullscreen(enabled: bool) -> void:
+	preferences["fullscreen"] = enabled
+	if DisplayServer.get_name() == "headless":
+		return
+	if enabled:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+	else:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		DisplayServer.window_set_size(Vector2i(1440, 960))
+
+
+func apply_vsync(enabled: bool) -> void:
+	preferences["vsync"] = enabled
+	if DisplayServer.get_name() == "headless":
+		return
+	if enabled:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+	else:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+
+
+# ---------------------------------------------------------------------------
+# Session state machine
+# ---------------------------------------------------------------------------
+
+
+func _on_initialize_for_new_game(_result: Dictionary, error: Dictionary) -> void:
+	if not _starting_new_game:
+		return
+	if not error.is_empty():
+		_show_error_overlay("Не удалось запустить игровой сервер: " + str(error.get("message", "")))
+		return
+	_create_new_session()
+
+
+func _create_new_session() -> void:
+	session_client.create_session(bool(preferences.get("timer_enabled", false)), _on_new_session_created)
+
+
+func _on_new_session_created(_result: Dictionary, error: Dictionary) -> void:
+	if not error.is_empty():
+		_show_error_overlay("Не удалось создать игровую сессию: " + str(error.get("message", "")))
+
+
+func _on_view_received(view: Dictionary) -> void:
+	if _overlay_active:
+		return
+	var sid := str(view.get("session_id", ""))
+	var current := str(session_client.current_session_id())
+	if sid != "" and current != "" and sid != current:
+		return  # stale response from a previous session
+	var status := str(view.get("status", ""))
+	if status == "":
+		return
+	_last_view = view.duplicate(true)
+	_last_status = status
+	var level := int(view.get("level", 0))
+	match status:
+		"waiting_level":
+			_handle_waiting_level(view, level)
+		"game_over", "victory":
+			_handle_terminal(view, status)
+		"paused":
+			_apply_view_to_worlds(view, level)
+		"running":
+			_apply_view_to_worlds(view, level)
+			if _pausing_requested and _active_world != null and is_instance_valid(_active_world):
+				# A snapshot that raced with the pause command must not re-enable
+				# movement while we are on the way back to the menu.
+				if _active_world.has_method("set_active"):
+					_active_world.set_active(false)
+		_:
+			pass
+
+
+func _apply_view_to_worlds(view: Dictionary, level: int) -> void:
+	if _active_world != null and is_instance_valid(_active_world):
+		if int(_active_world.get("level_number")) == level:
+			_active_world.apply_view(view)
+			return
+	if _paused_world != null and is_instance_valid(_paused_world):
+		if int(_paused_world.get("level_number")) == level:
+			_paused_world.apply_view(view)
+
+
+func _handle_waiting_level(view: Dictionary, level: int) -> void:
+	# Ignore stray views when no run is being built or resumed (e.g. after the
+	# user already returned to the menu from an error overlay).
+	if not _starting_new_game and not _new_game_pending and _active_world == null and _paused_world == null and _game_screen == null:
+		return
+	if _build_in_progress:
+		return
+	if _active_world != null and is_instance_valid(_active_world) and int(_active_world.get("level_number")) == level:
+		_active_world.apply_view(view)
+		if not _level_ready_pending:
+			call_deferred("_send_level_ready", level, _active_world)
+		return
+	if _paused_world != null:
+		# A brand-new session replaced the paused run; it is no longer resumable.
+		_free_world(_paused_world)
+		_paused_world = null
+	if _active_world != null:
+		_free_world(_active_world)
+		_active_world = null
+	_build_world(level, view)
+
+
+func _build_world(level: int, view: Dictionary) -> void:
+	_build_in_progress = true
+	_level_ready_pending = false
+	_ensure_game_screen()
+	var world = GameWorldScript.new()
+	world.name = "GameWorld"
+	if world.has_signal("build_failed"):
+		world.build_failed.connect(_on_world_build_failed.bind(world))
+	_active_world = world
+	# configure() may be called before the node enters the tree; the world builds
+	# in _ready(), after the parameters are stored.
+	world.configure(catalog, level, session_client, input_router, audio, view)
+	if _active_world != world or not is_instance_valid(world):
+		_build_in_progress = false
+		return
+	if _game_screen == null or not is_instance_valid(_game_screen):
+		_build_in_progress = false
+		_show_error_overlay("Не удалось создать игровой экран")
+		return
+	_game_screen.attach_world(world)
+	if _active_world != world or not is_instance_valid(world):
+		# The world failed while entering the tree; the overlay is already up.
+		_build_in_progress = false
+		return
+	world.apply_view(view)
+	_build_in_progress = false
+	_new_game_pending = false
+	_starting_new_game = false
+	if _active_world == world and not _overlay_active:
+		# One idle step later, so a world that reports build_failed deferred
+		# (GameWorld does) is torn down before the level is actually started.
+		call_deferred("_send_level_ready", level, world)
+
+
+func _send_level_ready(level: int, world) -> void:
+	if _overlay_active or _level_ready_pending:
+		return
+	if _active_world != world or not is_instance_valid(world):
+		return
+	_level_ready_pending = true
+	session_client.send_command("level.ready", {}, func(result: Dictionary, error: Dictionary) -> void:
+		if not error.is_empty():
+			_level_ready_pending = false
+			if str(error.get("code", "")) == "transport":
+				return
+			_show_error_overlay("Не удалось запустить уровень: " + str(error.get("message", "")))
+			return
+		_level_ready_pending = false
+		_apply_result_events(world, result)
+	)
+
+
+func _apply_result_events(world, result: Dictionary) -> void:
+	if world == null or not is_instance_valid(world) or _active_world != world:
+		return
+	if not world.has_method("apply_events"):
+		return
+	var events = result.get("events", [])
+	if typeof(events) == TYPE_ARRAY and not events.is_empty():
+		world.apply_events(events)
+
+
+func _handle_terminal(view: Dictionary, status: String) -> void:
+	_teardown_worlds()
+	_starting_new_game = false
+	_new_game_pending = false
+	_build_in_progress = false
+	_level_ready_pending = false
+	_pausing_requested = false
+	_snapshot_accum = 0.0
+	var heading := ""
+	var reason := ""
+	if status == "game_over":
+		heading = "Кошечка Соня устала и ушла спать"
+		if str(view.get("reason", "")) == "time_up":
+			reason = "Закончилось время"
+		else:
+			reason = "Закончились жизни"
+	else:
+		heading = "Ура! Соня прошла все приключения!"
+		reason = ""
+	_show_result_screen(heading, reason, int(view.get("score", 0)))
+
+
+func _on_game_screen_back_requested() -> void:
+	if _active_world == null or not is_instance_valid(_active_world):
+		return
+	if _paused_world != null or _pausing_requested:
+		return
+	if _last_status != "running":
+		return
+	var world = _active_world
+	_pausing_requested = true
+	if world.has_method("set_active"):
+		world.set_active(false)
+	session_client.send_command("pause", {}, func(result: Dictionary, error: Dictionary) -> void:
+		_pausing_requested = false
+		if not error.is_empty():
+			if str(error.get("code", "")) == "transport":
+				return
+			_show_error_overlay("Не удалось поставить игру на паузу: " + str(error.get("message", "")))
+			return
+		var v = result.get("view", {})
+		if typeof(v) != TYPE_DICTIONARY or str(v.get("status", "")) != "paused":
+			return
+		_pause_active_world(world)
+	)
+
+
+func _pause_active_world(world) -> void:
+	if _active_world != world:
+		return
+	if world != null and is_instance_valid(world) and world.has_method("set_active"):
+		world.set_active(false)
+	var detached = null
+	if _game_screen != null and is_instance_valid(_game_screen) and _game_screen.get_world() == world:
+		detached = _game_screen.detach_world()
+	else:
+		detached = world
+		if world.get_parent() != null:
+			world.get_parent().remove_child(world)
+	_active_world = null
+	_paused_world = world
+	_dispose_game_screen()
+	_show_main_menu()
+
+
+func _on_snapshot_result(_result: Dictionary, error: Dictionary) -> void:
+	if error.is_empty():
+		return
+	var code := str(error.get("code", ""))
+	if code == "transport" or code == "busy" or code == "not_ready":
+		return
+	_show_error_overlay("Ошибка связи с игровым сервером: " + str(error.get("message", "")))
+
+
+func _on_transport_failed(message: String) -> void:
+	_show_error_overlay(message)
+
+
+func _on_command_rejected(command_type: String, error: Dictionary) -> void:
+	print_verbose("SessionClient: command %s rejected: %s (%s)" % [command_type, str(error.get("message", "")), str(error.get("code", ""))])
+
+
+func _on_world_build_failed(message: String, world) -> void:
+	if world != _active_world and world != _paused_world:
+		return
+	_show_error_overlay("Не удалось загрузить уровень: " + message)
+
+
+# ---------------------------------------------------------------------------
+# Screen management
+# ---------------------------------------------------------------------------
+
+
+func _build_ui_layer() -> void:
+	_ui_layer = CanvasLayer.new()
+	_ui_layer.name = "UILayer"
+	_ui_layer.layer = UI_LAYER
+	add_child(_ui_layer)
+	_screen_host = Control.new()
+	_screen_host.name = "ScreenHost"
+	_screen_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_layer.add_child(_screen_host)
+	_screen_host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
+func _replace_ui_screen(screen: Control, kind: String) -> void:
+	if _current_screen != null and is_instance_valid(_current_screen):
+		if _current_screen.get_parent() == _screen_host:
+			_screen_host.remove_child(_current_screen)
+		_current_screen.queue_free()
+	_current_screen = screen
+	_current_screen_kind = kind
+	_overlay_active = kind == "error"
+	_error_overlay = screen if kind == "error" else null
+	_screen_host.add_child(screen)
+	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
+func _clear_ui_screen() -> void:
+	if _current_screen != null and is_instance_valid(_current_screen):
+		if _current_screen.get_parent() == _screen_host:
+			_screen_host.remove_child(_current_screen)
+		_current_screen.queue_free()
+	_current_screen = null
+	_current_screen_kind = ""
+	_error_overlay = null
+	_overlay_active = false
+
+
+func _show_main_menu() -> void:
+	audio.stop_music()
+	input_router.reset()
+	_snapshot_accum = 0.0
+	var menu = MainMenuScreen.new()
+	menu.app = self
+	_replace_ui_screen(menu, "menu")
+
+
+func _show_preferences_screen() -> void:
+	audio.stop_music()
+	input_router.reset()
+	var screen = PreferencesScreen.new()
+	screen.app = self
+	_replace_ui_screen(screen, "preferences")
+
+
+func _show_result_screen(heading: String, reason: String, score: int) -> void:
+	audio.stop_music()
+	input_router.reset()
+	var screen = ResultScreen.new()
+	screen.app = self
+	screen.configure(heading, reason, score)
+	_replace_ui_screen(screen, "result")
+
+
+func _show_error_overlay(message: String) -> void:
+	if _overlay_active:
+		return
+	_last_error_message = message
+	print_verbose("App error overlay: " + message)
+	_teardown_worlds()
+	_starting_new_game = false
+	_new_game_pending = false
+	_build_in_progress = false
+	_level_ready_pending = false
+	_pausing_requested = false
+	_snapshot_accum = 0.0
+	audio.stop_music()
+	input_router.reset()
+	var screen = ErrorOverlayScreen.new()
+	screen.app = self
+	screen.message = message
+	_replace_ui_screen(screen, "error")
+
+
+func _ensure_game_screen() -> Node:
+	if _game_screen == null or not is_instance_valid(_game_screen):
+		_game_screen = GameScreenScript.new()
+		_game_screen.name = "GameScreen"
+		_game_screen.app = self
+		add_child(_game_screen)
+		_game_screen.back_requested.connect(_on_game_screen_back_requested)
+	return _game_screen
+
+
+func _show_game_screen() -> void:
+	_clear_ui_screen()
+	_snapshot_accum = 0.0
+	_ensure_game_screen()
+	audio.play_music()
+
+
+func _dispose_game_screen() -> void:
+	if _game_screen != null and is_instance_valid(_game_screen):
+		if _game_screen.get_parent() == self:
+			remove_child(_game_screen)
+		_game_screen.queue_free()
+	_game_screen = null
+
+
+# ---------------------------------------------------------------------------
+# World teardown
+# ---------------------------------------------------------------------------
+
+
+func _teardown_worlds() -> void:
+	if _active_world != null:
+		_free_world(_active_world)
+		_active_world = null
+	if _paused_world != null:
+		_free_world(_paused_world)
+		_paused_world = null
+	_dispose_game_screen()
+
+
+func _free_world(world) -> void:
+	if world == null or not is_instance_valid(world):
+		return
+	if world.has_method("set_active"):
+		world.set_active(false)
+	if _game_screen != null and is_instance_valid(_game_screen) and _game_screen.get_world() == world:
+		_game_screen.detach_world()
+	var parent = world.get_parent()
+	if parent != null:
+		parent.remove_child(world)
+	world.queue_free()
+
+
+func _shutdown_transport() -> void:
+	if _shutdown_done:
+		return
+	_shutdown_done = true
+	if session_client != null:
+		session_client.shutdown()
+	if supervisor != null:
+		supervisor.stop()
+
+
+func _default_preferences() -> Dictionary:
+	var rules: Dictionary = {}
+	var audio_cfg: Dictionary = {}
+	if typeof(_gameplay.get("rules", null)) == TYPE_DICTIONARY:
+		rules = _gameplay["rules"]
+	if typeof(_gameplay.get("audio", null)) == TYPE_DICTIONARY:
+		audio_cfg = _gameplay["audio"]
+	return {
+		"music_volume": clampf(float(audio_cfg.get("music_volume", 1.0)), 0.0, 1.0),
+		"sound_volume": clampf(float(audio_cfg.get("sound_volume", 1.0)), 0.0, 1.0),
+		"timer_enabled": bool(rules.get("default_timer_enabled", false)),
+		"fullscreen": true,
+		"vsync": true,
+	}

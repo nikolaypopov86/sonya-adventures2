@@ -1,0 +1,222 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.11" tiledversion="1.11.2" orientation="orthogonal" renderorder="right-down" width="50" height="40" tilewidth="16" tileheight="16" infinite="0" nextlayerid="15" nextobjectid="159">
+ <properties>
+  <property name="player_default_position" value="1,4"/>
+  <property name="seconds" type="int" value="300"/>
+  <property name="text_color" type="color" value="#ff000000"/>
+ </properties>
+ <tileset firstgid="1" source="../tilesets/world_tileset.tsx"/>
+ <tileset firstgid="257" source="../tilesets/platforms.tsx"/>
+ <tileset firstgid="273" source="../tilesets/coin.tsx"/>
+ <tileset firstgid="274" source="../tilesets/fruit.tsx"/>
+ <tileset firstgid="290" source="../tilesets/hearts.tsx"/>
+ <layer id="1" name="Background" width="50" height="40">
+  <data encoding="base64" compression="zlib">
+   eJztw0ENAAAMA6Hz/6vjCRkkrJqqqqqqqqqqPn84v20N
+  </data>
+ </layer>
+ <layer id="2" name="Air" width="50" height="40" opacity="0.22" tintcolor="#ffdead">
+  <data encoding="base64" compression="zlib">
+   eJztw0ENAAAMA6Hz/6vjCRkkrJqqqqqqqqqqPn84v20N
+  </data>
+ </layer>
+ <layer id="3" name="Lvl Wall" width="50" height="40" opacity="0.01">
+  <data encoding="base64" compression="zlib">
+   eJztz8ERABAAwDBf+y9sCU65ZIJ2jPfN2wGb+Gjx0eKjxUeLjxYfLT5afLT4aPHR4qPFR4uPFh8tPlp8tPho+eUDTllnuwFF
+  </data>
+ </layer>
+ <layer id="4" name="Edge" width="50" height="40" opacity="0.01">
+  <data encoding="base64" compression="zlib">
+   eJztz0ENACAQwDC++DeMCQjLpVWw7TXD/h1wiY8WHy0+Wny0+Gjx0eKjxUeLjxYfLT5afLT4aPHR4qPFR4uPlikf8MIBe/oBTg==
+  </data>
+ </layer>
+ <layer id="5" name="Platforms" width="50" height="40">
+  <data encoding="base64" compression="zlib">
+   eJztWMsOwyAMY6r2Bf3T/v9h6gGJRUASEhJvqqWeBtjOq3SlPHjwjSNbgBOO8tte3q9sBRjYmUNJjD34LWd41oFEB2rftHHg9PU8ZPfTiH/mZUceovPrzcedl5XnzL6RcnOx0XjQxjm7/5BhjU1EbA/ySNcjYXV2tPsi63gUb0tcNXsl+UZ4F2tqcuf5FkRxUCDNZSQtSNDUxkoNaWe7FdwspTqk32mSWYSMmYd/7g3v2tOehXZXmeXa8w7vjRXeq9g0a+4Wu3qoV79eXFF9j1T/u4A4QxE1RSDK97W4TzuTRn6y/ye5PZwFo7+rFomeGv+TPNJ9vTvt6ntmpKU+dF0Luo566emZ8bW/UfQ0zdaMfEjB5WXGw/FafKx4kYByfAA4FweF
+  </data>
+ </layer>
+ <layer id="14" name="Sand" width="50" height="40">
+  <data encoding="base64" compression="zlib">
+   eJztmUsOgDAIRHuX3v+OxsSFiTFQypQy5SXudByQ/rC1osDTnwuli9CW3umppdEbjVVzr6Q5ooFgVNcaixTDTM6Rdc+AdQxHxN+b3a9W90Qyz+GFL8zfRpo/VsTOkN/RPdNKdvbmTUb/p6+17Mzs0aouvrDlhCWWFT0V6UzMkksLs30TTx/W51D1w4B2DYkeBx4+M/jfgT+vWfzfRJ49vcjk9Y3Vt7X3j8wR6r9FBBk8FvtxAazNEt8=
+  </data>
+ </layer>
+ <layer id="6" name="Water" width="50" height="40">
+  <data encoding="base64" compression="zlib">
+   eJztz7sJwDAMBUDt32cE7+k2CCMlxo3hDl4loU8EAAAAAAAAwN2elKqW69W81Yy3sXFPZaRUtVVPN6/Ln3tyX7f3y00nf9n5dwKoYjHM
+  </data>
+ </layer>
+ <objectgroup id="7" name="Moving Sprites">
+  <object id="1" gid="261" x="400" y="480" width="16" height="16">
+   <properties>
+    <property name="boundary_bottom" type="float" value="0"/>
+    <property name="boundary_left" type="float" value="0"/>
+    <property name="boundary_right" type="float" value="0"/>
+    <property name="boundary_top" type="float" value="0"/>
+    <property name="change_x" type="float" value="0"/>
+    <property name="change_y" type="float" value="0"/>
+   </properties>
+  </object>
+ </objectgroup>
+ <layer id="8" name="Dynamic Items" width="50" height="40">
+  <data encoding="base64" compression="zlib">
+   eJzt2MENACAIADFX1g10cjfwRURMO8F9gITWoKaeHUColR0ABzM7AOCS2/fYfoWazC6V+B0AQLyXfrkjOwD40gb12gRe
+  </data>
+ </layer>
+ <objectgroup id="9" name="Fruits">
+  <object id="125" gid="274" x="160" y="592" width="16" height="16"/>
+  <object id="126" gid="284" x="224" y="512" width="16" height="16"/>
+  <object id="127" gid="278" x="352" y="480" width="16" height="16"/>
+  <object id="128" gid="275" x="240" y="416" width="16" height="16"/>
+  <object id="129" gid="284" x="496" y="352" width="16" height="16"/>
+  <object id="131" gid="279" x="368" y="272" width="16" height="16"/>
+  <object id="132" gid="274" x="96" y="64" width="16" height="16"/>
+  <object id="133" gid="283" x="128" y="176" width="16" height="16"/>
+  <object id="134" gid="276" x="272" y="112" width="16" height="16"/>
+  <object id="135" gid="286" x="384" y="64" width="16" height="16"/>
+  <object id="136" gid="280" x="512" y="144" width="16" height="16"/>
+  <object id="137" gid="282" x="416" y="192" width="16" height="16"/>
+  <object id="138" gid="274" x="496" y="240" width="16" height="16"/>
+  <object id="139" gid="279" x="592" y="400" width="16" height="16"/>
+  <object id="140" gid="282" x="480" y="464" width="16" height="16"/>
+  <object id="141" gid="283" x="432" y="592" width="16" height="16"/>
+  <object id="142" gid="286" x="304" y="576" width="16" height="16"/>
+  <object id="143" gid="275" x="720" y="304" width="16" height="16"/>
+  <object id="144" gid="278" x="672" y="240" width="16" height="16"/>
+  <object id="145" gid="275" x="608" y="128" width="16" height="16"/>
+  <object id="146" gid="288" x="560" y="64" width="16" height="16"/>
+  <object id="148" gid="279" x="736" y="80" width="16" height="16"/>
+  <object id="149" gid="286" x="720" y="176" width="16" height="16"/>
+  <object id="150" gid="275" x="736" y="400" width="16" height="16"/>
+  <object id="151" gid="282" x="672" y="448" width="16" height="16"/>
+  <object id="152" gid="284" x="608" y="592" width="16" height="16"/>
+  <object id="153" gid="274" x="64" y="368" width="16" height="16"/>
+  <object id="154" gid="279" x="80" y="288" width="16" height="16"/>
+  <object id="155" gid="288" x="112" y="448" width="16" height="16"/>
+  <object id="156" gid="280" x="256" y="240" width="16" height="16"/>
+ </objectgroup>
+ <objectgroup id="10" name="Coins">
+  <object id="2" gid="273" x="96" y="544" width="16" height="16"/>
+  <object id="3" gid="273" x="112" y="544" width="16" height="16"/>
+  <object id="4" gid="273" x="144" y="576" width="16" height="16"/>
+  <object id="5" gid="273" x="160" y="528" width="16" height="16"/>
+  <object id="6" gid="273" x="192" y="496" width="16" height="16"/>
+  <object id="7" gid="273" x="176" y="512" width="16" height="16"/>
+  <object id="8" gid="273" x="368" y="560" width="16" height="16"/>
+  <object id="9" gid="273" x="352" y="544" width="16" height="16"/>
+  <object id="10" gid="273" x="320" y="544" width="16" height="16"/>
+  <object id="11" gid="273" x="352" y="464" width="16" height="16"/>
+  <object id="12" gid="273" x="368" y="464" width="16" height="16"/>
+  <object id="13" gid="273" x="320" y="480" width="16" height="16"/>
+  <object id="14" gid="273" x="272" y="512" width="16" height="16"/>
+  <object id="15" gid="273" x="192" y="352" width="16" height="16"/>
+  <object id="16" gid="273" x="208" y="368" width="16" height="16"/>
+  <object id="17" gid="273" x="240" y="400" width="16" height="16"/>
+  <object id="18" gid="273" x="272" y="416" width="16" height="16"/>
+  <object id="19" gid="273" x="320" y="288" width="16" height="16"/>
+  <object id="20" gid="273" x="368" y="256" width="16" height="16"/>
+  <object id="21" gid="273" x="336" y="272" width="16" height="16"/>
+  <object id="23" gid="273" x="386.667" y="239.333" width="16" height="16"/>
+  <object id="24" gid="273" x="224" y="240" width="16" height="16"/>
+  <object id="25" gid="273" x="208" y="256" width="16" height="16"/>
+  <object id="26" gid="273" x="192" y="272" width="16" height="16"/>
+  <object id="27" gid="273" x="128" y="288" width="16" height="16"/>
+  <object id="28" gid="273" x="144" y="288" width="16" height="16"/>
+  <object id="29" gid="273" x="80" y="272" width="16" height="16"/>
+  <object id="30" gid="273" x="96" y="272" width="16" height="16"/>
+  <object id="31" gid="273" x="64" y="32" width="16" height="16"/>
+  <object id="32" gid="273" x="80" y="32" width="16" height="16"/>
+  <object id="33" gid="273" x="128" y="64" width="16" height="16"/>
+  <object id="34" gid="273" x="112" y="64" width="16" height="16"/>
+  <object id="35" gid="273" x="144" y="80" width="16" height="16"/>
+  <object id="36" gid="273" x="224" y="64" width="16" height="16"/>
+  <object id="37" gid="273" x="240" y="64" width="16" height="16"/>
+  <object id="38" gid="273" x="272" y="96" width="16" height="16"/>
+  <object id="39" gid="273" x="304" y="112" width="16" height="16"/>
+  <object id="41" gid="273" x="288" y="112" width="16" height="16"/>
+  <object id="42" gid="273" x="416" y="32" width="16" height="16"/>
+  <object id="43" gid="273" x="432" y="32" width="16" height="16"/>
+  <object id="44" gid="273" x="368" y="64" width="16" height="16"/>
+  <object id="45" gid="273" x="353.333" y="80.6667" width="16" height="16"/>
+  <object id="46" gid="273" x="448" y="192" width="16" height="16"/>
+  <object id="47" gid="273" x="432" y="176" width="16" height="16"/>
+  <object id="49" gid="273" x="417.333" y="175.333" width="16" height="16"/>
+  <object id="50" gid="273" x="464" y="80" width="16" height="16"/>
+  <object id="51" gid="273" x="544" y="128" width="16" height="16"/>
+  <object id="54" gid="273" x="512" y="128" width="16" height="16"/>
+  <object id="55" gid="273" x="496" y="112" width="16" height="16"/>
+  <object id="56" gid="273" x="576" y="48" width="16" height="16"/>
+  <object id="57" gid="273" x="592" y="48" width="16" height="16"/>
+  <object id="58" gid="273" x="544" y="32" width="16" height="16"/>
+  <object id="59" gid="273" x="640" y="80" width="16" height="16"/>
+  <object id="60" gid="273" x="592" y="144" width="16" height="16"/>
+  <object id="61" gid="273" x="608" y="112" width="16" height="16"/>
+  <object id="62" gid="273" x="624" y="96" width="16" height="16"/>
+  <object id="63" gid="273" x="688" y="240" width="16" height="16"/>
+  <object id="64" gid="273" x="640" y="208" width="16" height="16"/>
+  <object id="67" gid="273" x="672" y="224" width="16" height="16"/>
+  <object id="68" gid="273" x="736" y="144" width="16" height="16"/>
+  <object id="69" gid="273" x="752" y="144" width="16" height="16"/>
+  <object id="70" gid="273" x="704" y="176" width="16" height="16"/>
+  <object id="71" gid="273" x="768" y="48" width="16" height="16"/>
+  <object id="72" gid="273" x="752" y="48" width="16" height="16"/>
+  <object id="73" gid="273" x="720" y="80" width="16" height="16"/>
+  <object id="74" gid="273" x="752" y="272" width="16" height="16"/>
+  <object id="75" gid="273" x="736" y="384" width="16" height="16"/>
+  <object id="78" gid="273" x="752.667" y="399.333" width="16" height="16"/>
+  <object id="79" gid="273" x="768" y="416" width="16" height="16"/>
+  <object id="80" gid="273" x="672" y="432" width="16" height="16"/>
+  <object id="82" gid="273" x="688" y="416" width="16" height="16"/>
+  <object id="83" gid="273" x="640" y="448" width="16" height="16"/>
+  <object id="84" gid="273" x="608" y="464" width="16" height="16"/>
+  <object id="85" gid="273" x="608" y="384" width="16" height="16"/>
+  <object id="86" gid="273" x="592" y="384" width="16" height="16"/>
+  <object id="87" gid="273" x="432" y="320" width="16" height="16"/>
+  <object id="88" gid="273" x="448" y="320" width="16" height="16"/>
+  <object id="89" gid="273" x="480" y="320" width="16" height="16"/>
+  <object id="90" gid="273" x="512" y="352" width="16" height="16"/>
+  <object id="91" gid="273" x="544" y="208" width="16" height="16"/>
+  <object id="92" gid="273" x="528" y="208" width="16" height="16"/>
+  <object id="93" gid="273" x="496" y="224" width="16" height="16"/>
+  <object id="94" gid="273" x="480" y="224" width="16" height="16"/>
+  <object id="95" gid="273" x="448" y="432" width="16" height="16"/>
+  <object id="96" gid="273" x="464" y="432" width="16" height="16"/>
+  <object id="97" gid="273" x="512" y="464" width="16" height="16"/>
+  <object id="98" gid="273" x="480" y="448" width="16" height="16"/>
+  <object id="99" gid="273" x="752" y="528" width="16" height="16"/>
+  <object id="100" gid="273" x="752" y="480" width="16" height="16"/>
+  <object id="102" gid="273" x="704" y="576" width="16" height="16"/>
+  <object id="103" gid="273" x="624" y="576" width="16" height="16"/>
+  <object id="104" gid="273" x="608" y="576" width="16" height="16"/>
+  <object id="105" gid="273" x="496" y="560" width="16" height="16"/>
+  <object id="106" gid="273" x="528" y="544" width="16" height="16"/>
+  <object id="107" gid="273" x="512" y="544" width="16" height="16"/>
+  <object id="108" gid="273" x="560" y="528" width="16" height="16"/>
+  <object id="110" gid="273" x="32" y="384" width="16" height="16"/>
+  <object id="111" gid="273" x="48" y="368" width="16" height="16"/>
+  <object id="112" gid="273" x="96" y="352" width="16" height="16"/>
+  <object id="113" gid="273" x="112" y="352" width="16" height="16"/>
+  <object id="114" gid="273" x="208" y="128" width="16" height="16"/>
+  <object id="115" gid="273" x="112" y="160" width="16" height="16"/>
+  <object id="116" gid="273" x="128" y="160" width="16" height="16"/>
+  <object id="117" gid="273" x="144" y="128" width="16" height="16"/>
+  <object id="118" gid="273" x="112" y="432" width="16" height="16"/>
+  <object id="119" gid="273" x="128" y="432" width="16" height="16"/>
+  <object id="122" gid="273" x="272" y="560" width="16" height="16"/>
+  <object id="123" gid="273" x="288" y="560" width="16" height="16"/>
+  <object id="124" gid="273" x="432" y="576" width="16" height="16"/>
+ </objectgroup>
+ <objectgroup id="11" name="Hearts">
+  <object id="157" gid="290" x="496" y="128" width="16" height="16"/>
+  <object id="158" gid="290" x="112" y="80" width="16" height="16"/>
+ </objectgroup>
+ <layer id="13" name="Clouds" width="50" height="40">
+  <data encoding="base64" compression="zlib">
+   eJztz0EKwCAMBMD8/+YT/GkvFqRolEK9dAb20pKNKRFRWmrLSJ38v7+VSbKZZ0Y7s85+ZueGlb53dcNobrd3dfPb92d7v+o95fQ+AAAAAAAA4H8uIaQoQw==
+  </data>
+ </layer>
+ <layer id="12" name="Foreground" width="50" height="40">
+  <data encoding="base64" compression="zlib">
+   eJzt18ENgEAIRNHtTa1ArUDtwBIsXBrQaIAdDv8lXDcEkwFbA4Bcg9VoNakbcZqtFqtV3YjTZrVbHepGApzqBvBZdg70ypnsHOiVM9k58PZ+9LfKzoGn99kJ9bATgFjc8D7R81Pldcb8FHmdMb8r8K0/2HcAUA93Uy3859ajupsAjxt8uBjh
+  </data>
+ </layer>
+</map>

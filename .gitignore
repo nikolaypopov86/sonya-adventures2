@@ -1,0 +1,14 @@
+# Godot
+godot/.godot/
+*.translation
+# Spike/temp
+.spike/
+*.tmp
+# OS
+.DS_Store
+
+plan.md
+
+# Local release packages produced by ./build.sh
+/build/
+s

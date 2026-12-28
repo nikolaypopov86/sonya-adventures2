@@ -1,0 +1,240 @@
+# HUD: CanvasLayer with a 1440x960 logical Control tree.
+# Layout follows ui/hud.py formulas. Emoji glyphs are replaced by texture icons
+# (coin_0, fruit atlas region, heart atlas region) — documented deviation.
+extends CanvasLayer
+
+const Tex = preload("res://world/texture_util.gd")
+
+const LOGICAL_W := 1440.0
+const LOGICAL_H := 960.0
+const MAX_HEARTS := 7
+
+var root: Control = null
+var score_label: Label = null
+var coins_label: Label = null
+var level_label: Label = null
+var timer_label: Label = null
+var fruits_label: Label = null
+var coin_icon: TextureRect = null
+var fruit_icon: TextureRect = null
+var heart_icons: Array = []
+var update_count := 0
+
+var _snapshot: Dictionary = {}
+var _font: Font = null
+var _font_size := 19
+var _text_color := Color.BLACK
+
+
+func setup(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> void:
+	layer = 10
+	var vp = gameplay.get("viewport", {})
+	if typeof(vp) != TYPE_DICTIONARY:
+		vp = {}
+	var width := float(vp.get("width", LOGICAL_W))
+	var height := float(vp.get("height", LOGICAL_H))
+	var ui = gameplay.get("ui", {})
+	if typeof(ui) != TYPE_DICTIONARY:
+		ui = {}
+	var rules = gameplay.get("rules", {})
+	if typeof(rules) != TYPE_DICTIONARY:
+		rules = {}
+
+	_font_size = maxi(1, int(height) * 2 / 100)
+	_font = Tex.load_font(str(ui.get("font_hud", "")))
+	if _font == null:
+		_font = ThemeDB.fallback_font
+	_text_color = Tex.color_from_rgba(level.get("text_color", ui.get("default_text_color", [0, 0, 0, 255])), Color.BLACK)
+
+	_snapshot = {
+		"score": 0,
+		"lives": 0,
+		"level": int(defaults.get("level", level.get("number", 1))),
+		"coins_collected": 0,
+		"coins_total": int(defaults.get("coins_total", 0)),
+		"fruits_collected": 0,
+		"fruits_total": int(defaults.get("fruits_total", 0)),
+		"timer_text": "--:--",
+	}
+	for key in _snapshot.keys():
+		if defaults.has(key):
+			_snapshot[key] = defaults[key]
+
+	root = Control.new()
+	root.name = "HudRoot"
+	root.position = Vector2.ZERO
+	root.size = Vector2(width, height)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+
+	# Source ui/hud.py uses Arcade's Y-up screen coordinates (baselines measured
+	# from the bottom). Godot is Y-down, so convert every baseline:
+	#   godot_baseline = height - source_y
+	# top_y=892 -> 68, fruit symbol 816 -> 144, fruit text 825 -> 135.
+	var top_y := height - float(int(height) * 93 / 100)
+	var fruit_symbol_y := height - float(int(height) * 85 / 100)
+	var fruit_text_y := height - float(int(height) * 86 / 100)
+	var score_x := width * 10.0 / 40.0                # 360
+	var coins_x := width * 4.0 / 42.0                 # 137
+	var level_x := width * 19.0 / 40.0                # 684
+	var timer_x := width * 24.0 / 40.0                # 864
+	var lives_right := width - width / 200.0          # 1433
+	var coin_symbol_x := width / 48.0                 # 30
+	var fruit_symbol_x := width / 66.0                # 21.8
+	var ascent := 15.0
+	if _font != null:
+		ascent = _font.get_ascent(_font_size)
+
+	var pickups: Dictionary = level.get("pickups", {}) if typeof(level.get("pickups", {})) == TYPE_DICTIONARY else {}
+	var coin_rect_size := 26.0
+	var fruit_rect_size := 32.0
+	var heart_rect_size := 28.0
+
+	# --- coin icon + "collected/total" ---
+	var coin_sprite := _first_sprite(pickups.get("coins", []))
+	coin_icon = _make_icon(coin_sprite, "res://assets/tilesets/coins/coin_0.png", [0, 0, 16, 16], coin_rect_size)
+	coin_icon.name = "CoinIcon"
+	coin_icon.position = Vector2(coin_symbol_x, top_y - coin_rect_size)
+	root.add_child(coin_icon)
+
+	coins_label = _make_label("0/0", Vector2(coins_x, top_y - ascent), 220.0, HORIZONTAL_ALIGNMENT_LEFT)
+	coins_label.name = "CoinsLabel"
+	root.add_child(coins_label)
+
+	# --- score ---
+	score_label = _make_label("Score: 0", Vector2(score_x, top_y - ascent), 300.0, HORIZONTAL_ALIGNMENT_LEFT)
+	score_label.name = "ScoreLabel"
+	root.add_child(score_label)
+
+	# --- level (centered) ---
+	level_label = _make_label("Lvl: 1", Vector2(level_x - 100.0, top_y - ascent), 200.0, HORIZONTAL_ALIGNMENT_CENTER)
+	level_label.name = "LevelLabel"
+	root.add_child(level_label)
+
+	# --- timer (centered) ---
+	timer_label = _make_label("--:--", Vector2(timer_x - 100.0, top_y - ascent), 200.0, HORIZONTAL_ALIGNMENT_CENTER)
+	timer_label.name = "TimerLabel"
+	root.add_child(timer_label)
+
+	# --- fruit icon + "collected/total" ---
+	var fruit_sprite := _first_sprite(pickups.get("fruits", []))
+	fruit_icon = _make_icon(fruit_sprite, "res://assets/tilesets/fruit.png", [0, 0, 16, 16], fruit_rect_size)
+	fruit_icon.name = "FruitIcon"
+	fruit_icon.position = Vector2(fruit_symbol_x, fruit_symbol_y - fruit_rect_size)
+	root.add_child(fruit_icon)
+
+	fruits_label = _make_label("0/0", Vector2(coins_x, fruit_text_y - ascent), 220.0, HORIZONTAL_ALIGNMENT_LEFT)
+	fruits_label.name = "FruitsLabel"
+	root.add_child(fruits_label)
+
+	# --- lives as red heart icons, right-aligned at x ~ 1433 ---
+	var heart_sprite := _first_sprite(pickups.get("hearts", []))
+	var heart_spacing := heart_rect_size + 2.0
+	for i in MAX_HEARTS:
+		var icon := _make_icon(heart_sprite, "res://assets/tilesets/heart_16x16.png", [0, 0, 16, 16], heart_rect_size)
+		icon.name = "HeartIcon_%d" % i
+		icon.position = Vector2(lives_right - heart_rect_size - float(i) * heart_spacing, top_y - heart_rect_size)
+		icon.visible = false
+		root.add_child(icon)
+		heart_icons.append(icon)
+
+	_refresh(true)
+
+
+func _first_sprite(entries) -> Dictionary:
+	if typeof(entries) == TYPE_ARRAY and entries.size() > 0:
+		var entry = entries[0]
+		if typeof(entry) == TYPE_DICTIONARY:
+			var sprite = entry.get("sprite", null)
+			if typeof(sprite) == TYPE_DICTIONARY:
+				return sprite
+	return {}
+
+
+func _make_label(text: String, pos: Vector2, width: float, align: int) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.position = pos
+	label.size = Vector2(width, float(_font_size) + 8.0)
+	label.horizontal_alignment = align
+	label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.clip_text = false
+	if _font != null:
+		label.add_theme_font_override("font", _font)
+	label.add_theme_font_size_override("font_size", _font_size)
+	label.add_theme_color_override("font_color", _text_color)
+	return label
+
+
+func _make_icon(sprite: Dictionary, fallback_path: String, fallback_region: Array, icon_size: float) -> TextureRect:
+	var tex: Texture2D = null
+	if not sprite.is_empty():
+		var path := str(sprite.get("texture", ""))
+		var base := Tex.load_texture(path if path != "" else fallback_path)
+		if base != null:
+			var region = sprite.get("region", [])
+			if typeof(region) == TYPE_ARRAY and region.size() == 4:
+				tex = Tex.make_atlas(base, region)
+			else:
+				tex = base
+	if tex == null:
+		var base2 := Tex.load_texture(fallback_path)
+		if base2 != null:
+			tex = Tex.make_atlas(base2, fallback_region)
+	var rect := TextureRect.new()
+	rect.texture = tex
+	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	rect.size = Vector2(icon_size, icon_size)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return rect
+
+
+# Update from a Go View dictionary; only changed values cause a refresh.
+func apply_view(view: Dictionary) -> void:
+	if typeof(view) != TYPE_DICTIONARY:
+		return
+	var snap := _snapshot.duplicate(true)
+	if view.has("score"):
+		snap["score"] = int(view.get("score", snap.get("score", 0)))
+	if view.has("lives"):
+		snap["lives"] = int(view.get("lives", snap.get("lives", 0)))
+	if view.has("level"):
+		snap["level"] = int(view.get("level", snap.get("level", 0)))
+	var c = view.get("coins", null)
+	if typeof(c) == TYPE_DICTIONARY:
+		snap["coins_collected"] = int(c.get("collected", snap.get("coins_collected", 0)))
+		snap["coins_total"] = int(c.get("total", snap.get("coins_total", 0)))
+	var f = view.get("fruits", null)
+	if typeof(f) == TYPE_DICTIONARY:
+		snap["fruits_collected"] = int(f.get("collected", snap.get("fruits_collected", 0)))
+		snap["fruits_total"] = int(f.get("total", snap.get("fruits_total", 0)))
+	var t = view.get("timer", null)
+	if typeof(t) == TYPE_DICTIONARY:
+		snap["timer_text"] = str(t.get("display", snap.get("timer_text", "--:--")))
+	if snap == _snapshot:
+		return
+	_snapshot = snap
+	update_count += 1
+	_refresh(false)
+
+
+func _refresh(_force: bool) -> void:
+	if score_label != null:
+		score_label.text = "Score: %d" % int(_snapshot.get("score", 0))
+	if coins_label != null:
+		coins_label.text = "%d/%d" % [int(_snapshot.get("coins_collected", 0)), int(_snapshot.get("coins_total", 0))]
+	if level_label != null:
+		level_label.text = "Lvl: %d" % int(_snapshot.get("level", 0))
+	if timer_label != null:
+		timer_label.text = str(_snapshot.get("timer_text", "--:--"))
+	if fruits_label != null:
+		fruits_label.text = "%d/%d" % [int(_snapshot.get("fruits_collected", 0)), int(_snapshot.get("fruits_total", 0))]
+	var lives := clampi(int(_snapshot.get("lives", 0)), 0, MAX_HEARTS)
+	for i in heart_icons.size():
+		heart_icons[i].visible = i < lives
+
+
+func get_snapshot() -> Dictionary:
+	return _snapshot.duplicate(true)
