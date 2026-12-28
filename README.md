@@ -79,7 +79,7 @@
 ## Требования
 
 * Go 1.27.5 (внешних зависимостей нет).
-* Godot 4.8.stable (в этом окружении — `/Users/beta86/Downloads/Godot.app/Contents/MacOS/Godot`).
+* Godot 4.8.stable (`godot` в PATH или переменная `GODOT_BIN`).
 * Python не нужен ни для запуска, ни для сборки.
 
 ## Быстрый старт
@@ -97,8 +97,8 @@ godot --headless --path godot --import
 godot --path godot
 ```
 
-`godot` — это Godot 4.8 в PATH; иначе используйте полный путь
-(`/Users/beta86/Downloads/Godot.app/Contents/MacOS/Godot`). Sidecar ищется в таком порядке:
+`godot` — это Godot 4.8 в PATH; иначе задайте `GODOT_BIN` с полным путём к бинарнику
+Godot. Sidecar ищется в таком порядке:
 переменная окружения `SONYA_SERVER_PATH` → рядом с исполняемым файлом Godot → `res://bin/`
 (dev-сборка, `godot/bin/`) → `res://../bin/`.
 
