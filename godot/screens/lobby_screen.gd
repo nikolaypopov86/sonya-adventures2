@@ -89,7 +89,7 @@ func _build() -> void:
 	_players_box.name = "PlayersBox"
 	_players_box.add_theme_constant_override("separation", 10)
 	roster_panel.add_child(_players_box)
-	var hint := UiKit.make_label("Игроки (до 4): цвета уникальны, хост — «Хозяин»", UiKit.menu_font_size(gameplay))
+	var hint := UiKit.make_label("Игроки (до 4): цвета уникальны, у хозяина метка «хозяин»", UiKit.menu_font_size(gameplay))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_players_box.add_child(hint)
 

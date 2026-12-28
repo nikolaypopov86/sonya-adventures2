@@ -7,9 +7,11 @@ extends SceneTree
 ## The screenshots are written to docs/screenshots/ next to the godot/ directory.
 
 const MAIN_SCENE := "res://main.tscn"
-const WATCHDOG_SECONDS := 120.0
+const WATCHDOG_SECONDS := 180.0
+const NETWORK_PORT := 45918
 
 var _app: Node = null
+var _guest_app: Node = null
 var _out_dir := ""
 
 
@@ -145,18 +147,138 @@ func _run() -> void:
 		await _wait(0.6)
 		await _capture("08_gameplay_level2.png")
 
+	# --- LAN: name dialog, named lobby, network HUD and result ---------------
+	# The solo run has served its purpose; App's network preparation tears the
+	# world and solo sidecar down cleanly before opening the LAN lobby.
+	_app._prepare_for_network_mode()
+	await _wait(0.1)
+	_app.open_main_menu()
+	await _wait_until(func() -> bool: return _app.get_screen_kind() == "menu", 3.0)
+	_app.open_preferences()
+	await _wait_until(func() -> bool: return _app.get_screen_kind() == "preferences", 3.0)
+	_app.preferences["network_port"] = NETWORK_PORT
+	_app.preferences["timer_enabled"] = false
+	_app.request_network_create()
+	await process_frame
+	await process_frame
+	var dialog = _app.get_player_name_dialog()
+	if dialog == null or not dialog.is_dialog_open():
+		print("FAIL: name dialog did not open")
+		await _finish(1)
+		return
+	await _wait(0.2)
+	await _capture("09_player_name_dialog.png")
+	dialog.get_name_field().text = "Хозяйка Соня"
+	dialog.get_continue_button().pressed.emit()
+	var host_lobby_ok := await _wait_until(func() -> bool: return _app.get_screen_kind() == "lobby", 4.0)
+	if not host_lobby_ok:
+		print("FAIL: named host lobby did not open")
+		await _finish(1)
+		return
+	await _wait(0.4)
+	await _capture("10_lobby_named_host.png")
+
+	# A second App in the same SceneTree renders on top of the host and gives
+	# real guest-facing reference shots (lobby, HUD, result table).
+	_guest_app = packed.instantiate()
+	_guest_app.name = "GuestCaptureApp"
+	root.add_child(_guest_app)
+	await _wait(0.5)
+	_guest_app.preferences["network_port"] = NETWORK_PORT
+	_guest_app.request_network_join()
+	await process_frame
+	await process_frame
+	var guest_dialog = _guest_app.get_player_name_dialog()
+	if guest_dialog == null or not guest_dialog.is_dialog_open():
+		print("FAIL: guest name dialog did not open")
+		await _finish(1)
+		return
+	guest_dialog.get_name_field().text = "Аня"
+	guest_dialog.get_continue_button().pressed.emit()
+	var join_ok := await _wait_until(func() -> bool: return _guest_app.get_screen_kind() == "network_join", 4.0)
+	if not join_ok:
+		print("FAIL: guest join screen did not open")
+		await _finish(1)
+		return
+	var join_screen = _guest_app.get_current_screen()
+	join_screen.get_ip_field().text = "127.0.0.1"
+	join_screen.get_port_field().text = str(NETWORK_PORT)
+	join_screen.get_connect_button().pressed.emit()
+	var host_flow = _app.network_flow
+	var guest_flow = _guest_app.network_flow
+	var joined := await _wait_until(func() -> bool:
+		return guest_flow != null and _guest_app.get_screen_kind() == "lobby" \
+			and guest_flow.get_session() != null and guest_flow.get_session().get_local_player_id() == 2, 6.0)
+	if not joined or host_flow == null:
+		print("FAIL: guest did not join the named lobby")
+		await _finish(1)
+		return
+	await _wait_until(func() -> bool:
+		return _app.get_current_screen() != null and _app.get_current_screen().get_player_count() == 2, 4.0)
+	await _wait(0.4)
+	await _capture("11_lobby_named_guest.png")
+
+	var guest_lobby = _guest_app.get_current_screen()
+	guest_lobby.get_ready_button().pressed.emit()
+	await _wait_until(func() -> bool:
+		var host_screen = _app.get_current_screen()
+		return host_screen != null and host_screen.has_method("get_start_button") \
+			and not host_screen.get_start_button().disabled, 4.0)
+	_app.get_current_screen().get_start_button().pressed.emit()
+	var running_network := await _wait_until(func() -> bool:
+		return host_flow.get_phase() == "RUNNING" and guest_flow.get_phase() == "RUNNING" \
+			and host_flow.get_world() != null and guest_flow.get_world() != null, 15.0)
+	if running_network:
+		await _wait(0.8)
+		# Both Apps share one viewport. Gameplay has no opaque menu backdrop, so
+		# hide the simulated host's visuals; the guest App on top remains visible.
+		var host_world_for_capture = host_flow.get_world()
+		if host_world_for_capture != null and is_instance_valid(host_world_for_capture):
+			# The cats spawn at the same point; separate them for a readable
+			# reference shot of the name tags.
+			var host_cat = host_world_for_capture.get_player_node(1)
+			if host_cat != null:
+				host_cat.position.x += 120.0
+			await _wait(0.5)
+			host_world_for_capture.visible = false
+			if host_world_for_capture.camera != null:
+				host_world_for_capture.camera.enabled = false
+			if host_world_for_capture.hud != null:
+				host_world_for_capture.hud.visible = false
+			if host_world_for_capture.minimap != null:
+				host_world_for_capture.minimap.visible = false
+		await _wait(0.2)
+		await _capture("12_gameplay_network_guest.png")
+		host_flow.host_pause()
+		await _wait_until(func() -> bool:
+			return host_flow.get_phase() == "PAUSED" and guest_flow.get_phase() == "PAUSED", 4.0)
+		host_flow.host_abort_match("host_aborted")
+		var result_ok := await _wait_until(func() -> bool:
+			return _guest_app.get_screen_kind() == "result", 6.0)
+		if result_ok:
+			await _wait(0.3)
+			await _capture("13_result_network_guest.png")
+		else:
+			print("FAIL: guest result screen did not appear")
+	else:
+		print("FAIL: network match did not reach RUNNING")
+
 	await _finish(0)
 
 
 func _finish(code: int) -> void:
-	if _app != null and is_instance_valid(_app):
-		if _app.has_method("_shutdown_transport"):
-			_app._shutdown_transport()
-		if _app.audio != null and _app.audio.has_method("stop_music"):
-			_app.audio.stop_music()
-		_app.queue_free()
+	for app in [_app, _guest_app]:
+		if app == null or not is_instance_valid(app):
+			continue
+		if app.has_method("_shutdown_transport"):
+			app._shutdown_transport()
+		if app.audio != null and app.audio.has_method("stop_music"):
+			app.audio.stop_music()
+		app.queue_free()
+	_app = null
+	_guest_app = null
+	for i in 2:
 		await process_frame
-		await process_frame
-		await _wait(0.3)
+	await _wait(0.3)
 	print("screenshot capture done, code=%d" % code)
 	quit(code)

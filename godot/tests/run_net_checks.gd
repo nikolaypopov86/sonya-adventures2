@@ -14,6 +14,7 @@ const NetTransport := preload("res://net/net_transport.gd")
 const LoopbackTransport := preload("res://net/loopback_transport.gd")
 const EnetTransport := preload("res://net/enet_transport.gd")
 const LanDiscovery := preload("res://net/lan_discovery.gd")
+const PlayerName := preload("res://net/player_name.gd")
 
 const WATCHDOG_SECONDS := 90.0
 
@@ -37,6 +38,7 @@ func _run() -> void:
 	watchdog.timeout.connect(_on_watchdog)
 	await process_frame
 	_test_protocol()
+	_test_player_name()
 	_test_input_mask()
 	_test_snapshot()
 	_test_compat()
@@ -216,6 +218,132 @@ func _test_protocol() -> void:
 		"protocol: unknown/mistyped palette ids rejected")
 	Protocol.palette_ids().append("hacked")
 	_check_eq(Protocol.palette_ids().size(), 6, "protocol: palette_ids returns a copy")
+
+
+func _test_player_name() -> void:
+	_check_eq(PlayerName.normalize("  Анна   Мария  "), "Анна Мария",
+		"player-name: outer/long runs of ordinary spaces are normalized")
+	_check_eq(PlayerName.normalize(" \tСоня \n "), "\tСоня \n",
+		"player-name: tabs/newlines are not turned into valid spaces at the edges")
+	_check_eq(PlayerName.normalize(""), "", "player-name: empty input normalizes to empty")
+
+	var valid_cases: Array = [
+		["Соня", "Соня", "Cyrillic"],
+		["Соня 2", "Соня 2", "letter, space and digit"],
+		["Анна-Мария", "Анна-Мария", "hyphen"],
+		["Д'Артаньян", "Д'Артаньян", "apostrophe"],
+		["Ёж и O'Neil-2", "Ёж и O'Neil-2", "Ё, Latin, space, apostrophe, hyphen, digit"],
+		["  Ёлка   ёж  ", "Ёлка ёж", "Ё/ё and normalized spaces"],
+		["ABCDEFGHIJKLMNOP", "ABCDEFGHIJKLMNOP", "exactly 16 Latin letters"],
+		["АБВГДЕЁЖЗИЙКЛМНО", "АБВГДЕЁЖЗИЙКЛМНО", "exactly 16 Cyrillic letters"],
+		["a", "a", "one-letter Latin name"],
+		["Я", "Я", "one-letter Cyrillic name"],
+		["Соня 2026", "Соня 2026", "digits after a letter"],
+		["Кот Кот", "Кот Кот", "duplicate-looking display name is valid"],
+	]
+	var valid_ok := true
+	for case in valid_cases:
+		var result: Dictionary = PlayerName.validate(case[0])
+		if not bool(result.get("ok", false)) or str(result.get("name", "")) != case[1] \
+				or str(result.get("error", "")) != "" or str(result.get("message", "")) != "":
+			valid_ok = false
+			print("  player-name valid case failed: %s -> %s" % [str(case[0]), str(result)])
+	_check(valid_ok, "player-name: valid Cyrillic/Latin names and normalization cases")
+
+	# Every character promised by the policy contract: 26+26 Latin, 32+32
+	# Cyrillic + Ё/ё, 10 digits, ordinary space, hyphen and apostrophe.
+	var allowed_codes: Array = []
+	for c in range(48, 58):
+		allowed_codes.append(c)
+	for c in range(65, 91):
+		allowed_codes.append(c)
+	for c in range(97, 123):
+		allowed_codes.append(c)
+	for c in range(0x0410, 0x0450):
+		allowed_codes.append(c)
+	allowed_codes.append_array([0x0401, 0x0451, 32, 45, 39])
+	_check_eq(allowed_codes.size(), 131, "player-name: allowed alphabet contains all 131 promised characters")
+	var all_allowed_ok := true
+	for code in allowed_codes:
+		var ch := char(int(code))
+		var expected := "Я" + ch + "Б"
+		var allowed_result: Dictionary = PlayerName.validate(expected)
+		if not bool(allowed_result.get("ok", false)) or str(allowed_result.get("name", "")) != expected:
+			all_allowed_ok = false
+			print("  player-name allowed character failed: U+%04X (%s) -> %s" % [int(code), ch, str(allowed_result)])
+	_check(all_allowed_ok,
+		"player-name: every allowed character is accepted (Latin, Cyrillic, Ё/ё, digits, space, hyphen, apostrophe)")
+
+	var invalid_cases: Array = [
+		["", PlayerName.ERROR_EMPTY, "empty"],
+		["     ", PlayerName.ERROR_EMPTY, "only spaces"],
+		["а".repeat(17), PlayerName.ERROR_TOO_LONG, "17 Cyrillic letters"],
+		["a".repeat(17), PlayerName.ERROR_TOO_LONG, "17 Latin letters"],
+		["Соня\n", PlayerName.ERROR_BAD_CHARS, "trailing newline"],
+		["Соня\t", PlayerName.ERROR_BAD_CHARS, "trailing tab"],
+		["\tСоня", PlayerName.ERROR_BAD_CHARS, "leading tab"],
+		["Анна\nМария", PlayerName.ERROR_BAD_CHARS, "embedded newline"],
+		["Анна\tМария", PlayerName.ERROR_BAD_CHARS, "embedded tab"],
+		["Анна\u200bМария", PlayerName.ERROR_BAD_CHARS, "zero-width space"],
+		["Анна\u202eМария", PlayerName.ERROR_BAD_CHARS, "bidi control"],
+		["Соня😺", PlayerName.ERROR_BAD_CHARS, "emoji"],
+		["[b]Соня[/b]", PlayerName.ERROR_BAD_CHARS, "BBCode markup"],
+		["<b>Соня</b>", PlayerName.ERROR_BAD_CHARS, "HTML-like markup"],
+		["Анна_Мария", PlayerName.ERROR_BAD_CHARS, "underscore"],
+		["Анна.", PlayerName.ERROR_BAD_CHARS, "full stop"],
+		["Анна/Мария", PlayerName.ERROR_BAD_CHARS, "slash"],
+		["安娜", PlayerName.ERROR_BAD_CHARS, "unsupported CJK letters"],
+		["محمد", PlayerName.ERROR_BAD_CHARS, "unsupported Arabic letters"],
+		["и\u0306", PlayerName.ERROR_BAD_CHARS, "combining mark"],
+		["123", PlayerName.ERROR_NO_LETTER, "digits without a letter"],
+		["- ' -", PlayerName.ERROR_NO_LETTER, "separators without a letter"],
+		[null, PlayerName.ERROR_BAD_CHARS, "null from JSON"],
+		[42, PlayerName.ERROR_BAD_CHARS, "number from JSON"],
+		[true, PlayerName.ERROR_BAD_CHARS, "boolean from JSON"],
+		[["Соня"], PlayerName.ERROR_BAD_CHARS, "array from JSON"],
+	]
+	var invalid_ok := true
+	for case in invalid_cases:
+		var result: Dictionary = PlayerName.validate(case[0])
+		if bool(result.get("ok", true)) or str(result.get("error", "")) != case[1] \
+				or str(result.get("message", "")) == "" or str(result.get("name", "x")) != "":
+			invalid_ok = false
+			print("  player-name invalid case failed: %s -> %s" % [str(case[0]), str(result)])
+	_check(invalid_ok, "player-name: invalid, unsupported and non-string inputs are rejected with a message")
+
+	_check_eq(PlayerName.validate("").get("message", ""), PlayerName.MESSAGE_EMPTY,
+		"player-name: empty-name message is user-facing")
+	_check_eq(PlayerName.validate("а".repeat(17)).get("message", ""), PlayerName.MESSAGE_TOO_LONG,
+		"player-name: too-long message names the 16-character limit")
+	_check_eq(PlayerName.validate("Соня_2").get("message", ""), PlayerName.MESSAGE_BAD_CHARS,
+		"player-name: bad-character message lists the allowed alphabet")
+	_check_eq(PlayerName.validate("2026").get("message", ""), PlayerName.MESSAGE_NO_LETTER,
+		"player-name: no-letter message is actionable")
+
+	_check_eq(PlayerName.validated_or("  Анна   Мария ", "fallback"), "Анна Мария",
+		"player-name: validated_or returns the normalized name")
+	_check_eq(PlayerName.validated_or("bad!", "Гость 2"), "Гость 2",
+		"player-name: validated_or returns the fallback for invalid input")
+	_check_eq(PlayerName.validated_or(null, PlayerName.HOST_FALLBACK), "Хозяин",
+		"player-name: host fallback is Хозяин")
+	_check_eq(PlayerName.fallback_for_player(3), "Гость 3",
+		"player-name: guest fallback keeps the existing Гость N format")
+
+	var join_fields := {
+		"protocol": 1, "app_build_id": "b", "content_fingerprint": "f",
+		"preferred_color": "blue", "player_name": "  Анна   Мария ",
+	}
+	var join: Dictionary = Protocol.decode(Protocol.encode("join_request", join_fields))
+	_check_eq(str(join.get("player_name", "")), "  Анна   Мария ",
+		"player-name: join_request carries the raw optional player_name through JSON")
+	_check_eq(PlayerName.validated_or(join.get("player_name", null), "Гость 2"), "Анна Мария",
+		"player-name: host normalizes player_name from the wire")
+	var legacy_join: Dictionary = Protocol.decode(Protocol.encode("join_request", {
+		"protocol": 1, "app_build_id": "b", "content_fingerprint": "f", "preferred_color": "blue",
+	}))
+	_check(not legacy_join.has("player_name"), "player-name: join_request without player_name stays valid")
+	_check_eq(PlayerName.validated_or(legacy_join.get("player_name", null), PlayerName.fallback_for_player(2)),
+		"Гость 2", "player-name: missing field falls back to Гость N on the host")
 
 
 func _test_compat() -> void:

@@ -24,11 +24,20 @@
   (`godot/app/network_flow.gd`), экраны лобби/подключения/паузы и кооперативные HUD
   и итоговая таблица реализованы; кнопки «Создать игру»/«Подключиться» в настройках
   подключены к оркестратору.
+  Перед созданием лобби или переходом к подключению открывается модальный диалог
+  «Имя персонажа»: имя видно в лобби, автопоиске, HUD, тегах над кошками и итоговой
+  таблице; на экране подключения его можно изменить до начала соединения.
   Инструкция: [docs/lan-multiplayer.md](docs/lan-multiplayer.md); ADR:
   [docs/adr/ADR-004-lan-host-authority.md](docs/adr/ADR-004-lan-host-authority.md).
 * **Цвет кошки** — шесть палитр (`orange`, `blue`, `violet`, `green`, `pink`, `gold`),
   сгенерированных конвертером из исходных 48 кадров; выбор с предпросмотром в
   «Настройках» применяется к новой одиночной и сетевой игре (в памяти до выхода).
+* **Имя персонажа в сетевой игре** — общий для клиента и хоста модуль
+  `godot/net/player_name.gd` нормализует пробелы, проверяет алфавит (кириллица,
+  латиница, цифры, пробел, дефис, апостроф), длину 1–16 символов и наличие буквы.
+  Хост повторно проверяет `player_name` из `join_request` и при невалидном значении
+  назначает «Гость N». Имя хранится в `App.preferences["player_name"]` в памяти процесса;
+  одинаковые имена разрешены. Это отображаемая строка, а не аккаунт.
 
 ```
 ┌────────────────────────── Godot 4.8 (GDScript) ──────────────────────────┐
@@ -125,15 +134,15 @@ godot/
   project.godot, main.tscn      проект 1440×960, окно, физика 60 Гц, Compatibility
   app/                          App, ProcessSupervisor, SessionClient, InputRouter,
                                 InputSetup, AudioService, ContentCatalog, NetworkFlow
-  screens/                      главное меню, настройки, лобби, подключение, игровой экран,
-                                результат, ошибка
+  screens/                      главное меню, настройки, диалог имени персонажа, лобби,
+                                подключение, игровой экран, результат, ошибка
   world/                        GameWorld, NetworkWorld, LevelLoader, Player, Pickup,
                                 MovingPlatform, DynamicItem, HUD, MiniMap, текстуры/слои
   content/                      сгенерированные JSON, PNG слоёв и миникарт
   assets/                       шрифты, звуки, tilesets (копии из content-src)
   bin/sonya-server              собранный sidecar для dev-запуска (darwin/arm64)
   net/                          LAN-протокол, транспорт (ENet/Loopback), сессия лобби/матча,
-                                адаптер правил хоста, LAN discovery
+                                адаптер правил хоста, LAN discovery, политика имён
   tests/                        headless-проверки и e2e-сценарий
 docs/                           protocol.md, content-format.md, lan-multiplayer.md,
                                 parity-report.md, runbook.md, migration-matrix.md,
@@ -173,17 +182,17 @@ bash tools/test.sh
 
 Скрипт последовательно запускает: `gofmt`-контроль, `go vet ./...`, `go test -race ./...`,
 `sonya-convert -check`, сборку sidecar, `godot --headless --import` и headless-наборы
-`run_core_checks.gd`, `run_world_checks.gd`, `run_net_checks.gd`, `run_all.gd`:
+`run_core_checks.gd`, `run_world_checks.gd`, `run_net_checks.gd`, `run_all.gd` и LAN-наборы:
 
 | Набор | Команда | Что проверяет |
 |---|---|---|
 | Go unit/race | `go test -race ./...` | соло-правила, `CoopSession` (все правила, кворум/отложенный кворум, гонки с тикером, 23 уровня на реальном манифесте, рандомизированные инварианты), `coop.*` через `HandleLine` (seq-кэш/replay, валидация, конкурентность), конвертер/палитры/`build_info`/`--check` |
 | Godot core | `godot --headless --path godot --script res://tests/run_core_checks.gd` | InputSetup/InputRouter, ContentCatalog, AudioService, SessionClient v2 с реальным sidecar (очередь, таймауты, отказ), App-сценарии: меню, PausedRun, result, ошибки, восстановление, настройки/цвет |
 | Godot world | `godot --headless --path godot --script res://tests/run_world_checks.gd` | загрузка всех 23 карт, коллизии/слои, предметы, HUD/миникарта, контроллер игрока, палитры, платформы, dynamic items, unlock/respawn/detach |
-| Godot net | `godot --headless --path godot --script res://tests/run_net_checks.gd` | LAN-протокол (encode/decode/схема снимка/совместимость), Loopback с потерями/джиттером/дублями, ENet smoke на localhost, LAN discovery (TTL/дедупликация/сокеты) |
-| Godot LAN-сессия, мир и UI | `godot --headless --path godot --script res://tests/run_multiplayer_checks.gd` | `NetworkSession` (лобби, цвета, совместимость, готовность/барьер, поколения и фильтрация снимков/событий, ввод/прыжки, пауза, уходы/таймауты, загрузка следующего уровня, финал с `result_ack`, fault injection), `NetworkWorld` (хост-симуляция N кошек и клиентская реплика с интерполяцией/адаптивной задержкой), экраны настроек/лобби/подключения/итогов/паузы |
+| Godot net | `godot --headless --path godot --script res://tests/run_net_checks.gd` | LAN-протокол (encode/decode/схема снимка/совместимость, `player_name` в `join_request`), политика имени (нормализация, алфавит, лимиты, fallback), Loopback с потерями/джиттером/дублями, ENet smoke на localhost, LAN discovery (TTL/дедупликация/сокеты) |
+| Godot LAN-сессия, мир и UI | `godot --headless --path godot --script res://tests/run_multiplayer_checks.gd` | `NetworkSession` (лобби, имена/цвета/дубликаты/fallback, совместимость, готовность/барьер, поколения и фильтрация снимков/событий, ввод/прыжки, пауза, уходы/таймауты, загрузка следующего уровня, финал с `result_ack`, fault injection), `NetworkWorld` (хост-симуляция N кошек и клиентская реплика с интерполяцией/адаптивной задержкой), экраны настроек/диалога имени/лобби/подключения/итогов/паузы, отмена имени без сетевых побочных эффектов |
 | Godot LAN-правила | `godot --headless --path godot --script res://tests/run_rules_checks.gd` | `HostRulesAdapter` против фейкового `SessionClient` (FIFO, один запрос в полёте, приоритетный `coop.snapshot`, очистка очереди, гонки `invalid_state`/`invalid_params`, desync), `SessionClient` v2 (hello/`coop.*`/seq/приоритет/busy), короткий прогон с реальным Go sidecar |
-| Godot LAN e2e | `godot --headless --path godot --script res://tests/run_lan_e2e_checks.gd` | два экземпляра App в одном headless-процессе, реальный ENet на `127.0.0.1` и реальные Go sidecar'ы: создание лобби, ручное подключение гостя, готовность/старт, снимки/реплика, пауза с keepalive >5 с, возобновление, кворум выхода и загрузка 2-го уровня, отмена матча с `result_ack`, сохранение итоговой таблицы у хоста, возврат в меню и очистка, повторный запуск соло |
+| Godot LAN e2e | `godot --headless --path godot --script res://tests/run_lan_e2e_checks.gd` | два экземпляра App в одном headless-процессе, реальный ENet на `127.0.0.1` и реальные Go sidecar'ы: ввод имён персонажей, отображение в лобби/HUD/тегах/итогах, создание лобби, ручное подключение гостя, готовность/старт, снимки/реплика, пауза с keepalive >5 с, возобновление, кворум выхода и загрузка 2-го уровня, отмена матча с `result_ack`, сохранение итоговой таблицы у хоста, возврат в меню и очистка, повторный запуск соло |
 | Godot LAN 23 уровня | `godot --headless --path godot --script res://tests/run_lan_23levels_checks.gd` | test-only ускоритель (только в тестах): все 23 уровня через реальный сетевой цикл — `exit.reached` → кворум Go → `generation++` → барьер загрузки → пересборка миров хоста/гостя → снапшоты; финал — победа и итоговые таблицы у обоих; ручной прогон 23 уровней остаётся в M7 |
 | Godot e2e | `godot --headless --path godot --script res://tests/run_all.gd` | реальный App + GameWorld + sidecar: сбор монет/сердец/фруктов, стена, падение, пауза/продолжение, таймер, переход уровня, поражение, победа на всех 23 уровнях, краш sidecar и восстановление |
 
@@ -193,7 +202,9 @@ bash tools/test.sh
 пару на `127.0.0.1` (без внешней сети).
 
 Скриншоты (реальный рендер, 1440×960): `godot --windowed --resolution 1440x960 --path godot
---script res://tests/capture_screens.gd` → `docs/screenshots/`.
+--script res://tests/capture_screens.gd` → `docs/screenshots/`. Скрипт также снимает
+диалог имени, лобби с именами, сетевой HUD и итоговую таблицу (`09_player_name_dialog.png`–
+`13_result_network_guest.png`), используя два экземпляра App и реальный ENet на localhost.
 
 Результаты последнего прогона и известные расхождения — в
 [docs/parity-report.md](docs/parity-report.md). Запуск, упаковка и диагностика —
@@ -276,3 +287,8 @@ Go/Python/Godot в системе не нужны; интернет не исп�
   Godot на хосте, Go считает правила; интернет-мультиплеер, античит, хост-миграция и
   вход в идущий матч — вне объёма. Сохранение на диск, авторитарная физика в Go для
   выделенного сервера — вне объёма (ADR-002).
+* Имя персонажа — отображаемая строка, а не аккаунт: одинаковые имена разрешены,
+  уникальность и модерация не проверяются. В v1 допустимы кириллица, латиница, цифры,
+  пробел, дефис и апостроф (1–16 символов, хотя бы одна буква); имя и остальные
+  настройки хранятся в памяти до выхода из приложения. После входа в лобби имя не
+  меняется — только на экране подключения до начала соединения.

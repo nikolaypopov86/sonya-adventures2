@@ -275,6 +275,15 @@ func setup_coop(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -
 					if typeof(rgb) == TYPE_ARRAY and rgb.size() >= 3:
 						_coop_palette_colors[str(entry.get("id", ""))] = Color(
 							float(rgb[0]) / 255.0, float(rgb[1]) / 255.0, float(rgb[2]) / 255.0, 1.0)
+	# Keep names and personal stats readable over bright world tiles and moving
+	# pickups; the rest of the HUD stays transparent.
+	var coop_backdrop := ColorRect.new()
+	coop_backdrop.name = "CoopBackdrop"
+	coop_backdrop.position = Vector2(20.0, 82.0)
+	coop_backdrop.size = Vector2(640.0, 172.0)
+	coop_backdrop.color = Color(0.04, 0.10, 0.11, 0.86)
+	coop_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(coop_backdrop)
 	coop_panel = VBoxContainer.new()
 	coop_panel.name = "CoopPlayers"
 	coop_panel.position = Vector2(30.0, 92.0)
@@ -300,7 +309,9 @@ func _coop_row_for(player_id: int) -> Dictionary:
 	label.name = "Label"
 	label.add_theme_font_override("font", _font)
 	label.add_theme_font_size_override("font_size", _font_size)
-	label.add_theme_color_override("font_color", _text_color)
+	# The cooperative rows sit on the dark CoopBackdrop, so use light ink
+	# instead of the solo HUD's level-dependent (usually black) text colour.
+	label.add_theme_color_override("font_color", Color(0.96, 0.98, 0.98, 1.0))
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(swatch)
 	row.add_child(label)

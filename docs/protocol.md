@@ -326,7 +326,7 @@ params `{"session_id":"coop-1"}` → `{"view": CoopView}`. Не меняет с�
 
 | Сообщение | Поля | Разрешение/обработка |
 |---|---|---|
-| `join_request` | `protocol` (int = 1), `app_build_id`, `content_fingerprint`, `preferred_color` | Только от ещё не присоединённого peer. Вне `LOBBY` → `join_rejected{code:"match_started"}`. Проверка совместимости `NetProtocol.check_compat` (приоритет: `version_mismatch`, затем `build_mismatch`, затем `content_mismatch`; пустые поля — mismatch). Полный ростер (≥4 подключённых) → `lobby_full`. Иначе хост назначает свободный `player_id` из 2..4 и цвет: предпочтительный, если валиден и свободен, иначе первый свободный из `orange, blue, violet, green, pink, gold`. |
+| `join_request` | `protocol` (int = 1), `app_build_id`, `content_fingerprint`, `preferred_color`, необязательный `player_name` (string) | Только от ещё не присоединённого peer. Вне `LOBBY` → `join_rejected{code:"match_started"}`. Проверка совместимости `NetProtocol.check_compat` (приоритет: `version_mismatch`, затем `build_mismatch`, затем `content_mismatch`; пустые поля — mismatch). Полный ростер (≥4 подключённых) → `lobby_full`. Иначе хост назначает свободный `player_id` из 2..4 и цвет: предпочтительный, если валиден и свободен, иначе первый свободный из `orange, blue, violet, green, pink, gold`. `player_name` хост нормализует и проверяет заново (1–16 кодовых точек, ≤ 64 байт UTF-8, кириллица/латиница/цифры/пробел/дефис/апостроф, минимум одна буква): валидное значение становится `label` игрока, отсутствующее/нестроковое/невалидное — fallback `"Гость {player_id}"`. Имя не отклоняет подключение и не обязано быть уникальным. |
 | `set_ready` | `ready` bool | Только в `LOBBY`; меняет готовность гостя, рассылает `lobby_state`. Хозяин готов всегда. |
 | `request_color` | `color` string | Только в `LOBBY`. Занятый/неизвестный цвет → этому гостю `join_rejected{code:"color_taken"\|"bad_request", message, lobby_state}` и `lobby_state`. Свободный — меняет цвет и рассылает `lobby_state`. |
 | `leave` | — | Штатный уход. См. §11. |
@@ -548,21 +548,26 @@ LOBBY ──host_close_lobby──► CLOSED
 ```json
 {"magic":"SONYA_LAN_DISCOVERY","type":"sonya_discovery_response","protocol":1,"port":45454,
  "app_build_id":"0.2.0+protocol.2+cea9def","content_fingerprint":"aa77…",
- "players":2,"max_players":4,"timer_enabled":false,"host_label":"Хозяин"}
+ "players":2,"max_players":4,"timer_enabled":false,"host_label":"Хозяйка Соня"}
 ```
 
 * Запись списка: `address` (берётся из адреса отправителя, не из тела), `port`, `protocol`,
   `app_build_id`, `content_fingerprint`, `players` (0..4), `max_players` (1..4),
-  `timer_enabled` (bool), `host_label` (строка ≤ 64), `last_seen_ms`. Все поля валидируются;
+  `timer_enabled` (bool), `host_label` (строка ≤ 64; хост передаёт сюда выбранное и
+  нормализованное имя из `create_lobby`, fallback «Хозяин»), `last_seen_ms`. Все поля валидируются;
   дубликаты схлопываются по `address:port`; запись живёт 3 с без нового ответа
   (`now - last_seen > 3000` → удаляется). Сигналы: `games_changed(list)`,
   `discovery_error(message)`.
 * Занятый discovery-порт → ошибка из `start_responder`/`discovery_error`; лобби при этом
   должно создаваться (решение оркестратора), ручной IP остаётся доступен. Автопоиск —
   вспомогательный механизм.
-* Серверные хендшейк-поля (`protocol`, `app_build_id`, `content_fingerprint`) для
+* Поля совместимости (`protocol`, `app_build_id`, `content_fingerprint`) для
   `join_request` берутся из `local_info`, который передаёт интегратор; источник истины —
   `godot/content/build_info.json` (генерируется конвертером, см. `content-format.md`).
+  Имя гостя передаётся отдельным необязательным полем `player_name`: клиент уже
+  нормализует его в диалоге, но хост всё равно применяет ту же политику
+  `godot/net/player_name.gd` к входящему значению. `LAN_PROTOCOL` остаётся 1: поле
+  аддитивное, а отсутствие `player_name` безопасно обрабатывается fallback-подписью.
 
 ## 15. Статус реализации на момент фиксации документа
 

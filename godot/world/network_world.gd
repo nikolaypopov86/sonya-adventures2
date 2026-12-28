@@ -364,8 +364,13 @@ func _add_name_tag(player: Node, pid: int, label: String) -> void:
 	tag.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	tag.add_theme_constant_override("outline_size", 2)
 	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tag.position = Vector2(-32.0, -35.0)
-	tag.size = Vector2(64.0, 12.0)
+	# Up to 16 characters must fit without colliding with neighbouring tags.
+	# The tag is wider than the old 64 px placeholder and clips with an ellipsis
+	# only if a future alphabet/longer fallback ever exceeds this width.
+	tag.position = Vector2(-80.0, -35.0)
+	tag.size = Vector2(160.0, 12.0)
+	tag.clip_text = true
+	tag.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tag.z_index = 1
 	player.add_child(tag)

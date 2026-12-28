@@ -4,13 +4,16 @@ extends Control
 ## host names (IPv4 literal only), never blocks the UI.
 
 const UiKit := preload("res://screens/ui_kit.gd")
+const PlayerName := preload("res://net/player_name.gd")
 
 const LOGICAL_WIDTH := 1440.0
 const LOGICAL_HEIGHT := 960.0
 const BUTTON_SIZE := Vector2(320, 60)
+const EDIT_NAME_BUTTON_SIZE := Vector2(200, 48)
 const GAME_BUTTON_SIZE := Vector2(900, 56)
 const TITLE_Y := 110.0
-const LIST_TOP := 200.0
+const NAME_TOP := 155.0
+const LIST_TOP := 250.0
 const MAX_GAME_BUTTONS := 6
 
 var app = null
@@ -26,11 +29,15 @@ var _port_field: LineEdit = null
 var _connect_button: Button = null
 var _back_button: Button = null
 var _list_label: Label = null
+var _name_label: Label = null
+var _edit_name_button: Button = null
 var _browser_started := false
+var _connecting := false
 
 
 func _ready() -> void:
 	_build()
+	_refresh_player_name()
 	if flow != null:
 		if flow.has_signal("discovered_games_changed") and not flow.discovered_games_changed.is_connected(_on_games_changed):
 			flow.discovered_games_changed.connect(_on_games_changed)
@@ -62,6 +69,20 @@ func _build() -> void:
 	title.position = Vector2(0, TITLE_Y - 40.0)
 	title.size = Vector2(LOGICAL_WIDTH, 80.0)
 	add_child(title)
+
+	_name_label = UiKit.make_label("", UiKit.menu_font_size(gameplay) + 2)
+	_name_label.name = "PlayerNameLabel"
+	_name_label.position = Vector2(160.0, NAME_TOP + 2.0)
+	_name_label.size = Vector2(860.0, 44.0)
+	_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	add_child(_name_label)
+
+	_edit_name_button = UiKit.make_button("Изменить", gameplay, EDIT_NAME_BUTTON_SIZE)
+	_edit_name_button.name = "EditNameButton"
+	_edit_name_button.position = Vector2(1050.0, NAME_TOP)
+	_edit_name_button.size = EDIT_NAME_BUTTON_SIZE
+	_edit_name_button.pressed.connect(_on_edit_name_pressed)
+	add_child(_edit_name_button)
 
 	_list_label = UiKit.make_label("Найденные игры в локальной сети:", UiKit.menu_font_size(gameplay) + 2)
 	_list_label.name = "ListLabel"
@@ -131,19 +152,19 @@ func _build() -> void:
 
 func _wire_focus() -> void:
 	var chain: Array = []
+	if _edit_name_button != null:
+		chain.append(_edit_name_button)
 	for b in _game_buttons:
 		chain.append(b)
 	chain.append(_ip_field)
 	chain.append(_port_field)
 	chain.append(_connect_button)
 	chain.append(_back_button)
-	# Game buttons are rebuilt dynamically; the static chain covers inputs.
-	var static_chain: Array = [_ip_field, _port_field, _connect_button, _back_button]
-	var count := static_chain.size()
+	var count := chain.size()
 	for i in count:
-		var node: Control = static_chain[i]
-		var prev_node: Control = static_chain[(i - 1 + count) % count]
-		var next_node: Control = static_chain[(i + 1) % count]
+		var node: Control = chain[i]
+		var prev_node: Control = chain[(i - 1 + count) % count]
+		var next_node: Control = chain[(i + 1) % count]
 		node.set_focus_neighbor(SIDE_TOP, node.get_path_to(prev_node))
 		node.set_focus_neighbor(SIDE_BOTTOM, node.get_path_to(next_node))
 
@@ -177,20 +198,7 @@ func _on_games_changed(games: Array) -> void:
 		_list_label.text = "Найденные игры в локальной сети: пока никого. Обновите список или введите IP вручную."
 	elif _list_label != null:
 		_list_label.text = "Найденные игры в локальной сети (%d):" % count
-	_wire_dynamic_focus()
-
-
-func _wire_dynamic_focus() -> void:
-	var chain: Array = []
-	for b in _game_buttons:
-		chain.append(b)
-	if chain.is_empty():
-		return
-	var first: Control = chain[0]
-	var last: Control = chain[chain.size() - 1]
-	first.set_focus_neighbor(SIDE_TOP, first.get_path_to(_back_button))
-	last.set_focus_neighbor(SIDE_BOTTOM, last.get_path_to(_ip_field) if not _game_buttons.is_empty() else last.get_path_to(_connect_button))
-	_ip_field.set_focus_neighbor(SIDE_TOP, _ip_field.get_path_to(last))
+	_wire_focus()
 
 
 static func is_valid_ipv4(text: String) -> bool:
@@ -237,7 +245,7 @@ func _try_connect() -> bool:
 	var preferred := "orange"
 	if app != null and app.has_method("palette_id"):
 		preferred = str(app.palette_id())
-	var res: Dictionary = flow.join_game(ip, port, preferred)
+	var res: Dictionary = flow.join_game(ip, port, preferred, _current_player_name())
 	if not bool(res.get("ok", true)) and str(res.get("error", "")) == "connect_failed":
 		_set_connecting(false)
 		_set_status("Не удалось подключиться: проверьте адрес, порт и firewall (UDP 45454)")
@@ -253,15 +261,56 @@ func _connect_to_game(rec: Dictionary) -> void:
 	var preferred := "orange"
 	if app != null and app.has_method("palette_id"):
 		preferred = str(app.palette_id())
-	flow.join_game(str(rec.get("address", "")), int(rec.get("port", 45454)), preferred)
+	flow.join_game(
+		str(rec.get("address", "")),
+		int(rec.get("port", 45454)),
+		preferred,
+		_current_player_name()
+	)
 
 
 func _set_connecting(connecting: bool) -> void:
+	_connecting = connecting
 	if _connect_button != null:
 		_connect_button.disabled = connecting
 	for b in _game_buttons:
 		if is_instance_valid(b):
 			b.disabled = connecting
+	_refresh_player_name()
+
+
+func _can_edit_name() -> bool:
+	return app != null and app.has_method("request_player_name_edit")
+
+
+func _on_edit_name_pressed() -> void:
+	if _connecting or not _can_edit_name():
+		return
+	app.request_player_name_edit(Callable(self, "_on_player_name_changed"))
+
+
+func _on_player_name_changed(_name: String) -> void:
+	_refresh_player_name()
+	call_deferred("_safe_grab_focus", _edit_name_button)
+
+
+func _refresh_player_name() -> void:
+	if _name_label == null:
+		return
+	var current := _current_player_name()
+	_name_label.text = "Ваше имя: %s" % current if current != "" else "Ваше имя: не задано"
+	if _edit_name_button != null:
+		_edit_name_button.disabled = _connecting or not _can_edit_name()
+
+
+func _current_player_name() -> String:
+	var raw := ""
+	if app != null:
+		if app.has_method("get_player_name"):
+			raw = str(app.get_player_name())
+		elif typeof(app.get("preferences")) == TYPE_DICTIONARY:
+			raw = str(app.preferences.get("player_name", ""))
+	return PlayerName.validated_or(raw, "")
 
 
 func _on_join_failed(code: String, message: String) -> void:
@@ -322,6 +371,14 @@ func get_connect_button() -> Button:
 
 func get_back_button() -> Button:
 	return _back_button
+
+
+func get_name_label() -> Label:
+	return _name_label
+
+
+func get_edit_name_button() -> Button:
+	return _edit_name_button
 
 
 func get_game_buttons() -> Array:

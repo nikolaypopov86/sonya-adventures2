@@ -55,7 +55,7 @@ class Rig extends RefCounted:
 		# a full lobby gets a protocol-level lobby_full rejection.
 		host_t.host(port, 4)
 		host = NetworkSessionScript.new()
-		host.setup_host(host_t, INFO)
+		host.setup_host(host_t, INFO, str(opts.get("host_name", "")))
 		host.start_aborted.connect(func(reason: String) -> void: host_log["start_aborted"].append(reason))
 		host.peer_left.connect(func(pid: int, reason: String) -> void: host_log["peer_left"].append({"player_id": pid, "reason": reason}))
 		host.all_loaded.connect(func(gen: int, level: int) -> void: host_log["all_loaded"].append({"generation": gen, "level": level}))
@@ -70,11 +70,11 @@ class Rig extends RefCounted:
 			host_log["run_started"].append({"generation": gen, "server_tick": tick, "phase_revision": rev}))
 		host.host_error.connect(func(message: String) -> void: host_log["host_error"].append(message))
 
-	func add_guest(preferred: String = "orange", info: Dictionary = INFO) -> Dictionary:
+	func add_guest(preferred: String = "orange", info: Dictionary = INFO, player_name: String = "") -> Dictionary:
 		var t = LoopbackTransportScript.new()
 		t.hub = hub
 		var s = NetworkSessionScript.new()
-		s.setup_guest(t, info, preferred)
+		s.setup_guest(t, info, preferred, player_name)
 		var g := {
 			"t": t, "s": s, "id": 0, "color": "", "peer_id": 0,
 			"joined": [], "join_rejected": [], "lobby_updated": [], "returned_to_lobby": [],
@@ -366,6 +366,35 @@ func _check_eq(got, want, message: String) -> void:
 		print("  FAILED: %s (got %s, want %s)" % [message, str(got), str(want)])
 
 
+func _allowed_name_codepoints() -> Array:
+	var codes: Array = []
+	for c in range(48, 58):
+		codes.append(c)
+	for c in range(65, 91):
+		codes.append(c)
+	for c in range(97, 123):
+		codes.append(c)
+	for c in range(0x0410, 0x0450):
+		codes.append(c)
+	codes.append_array([0x0401, 0x0451, 32, 45, 39])
+	return codes
+
+
+func _send_text_key(code: int, unicode: int) -> void:
+	var press := InputEventKey.new()
+	press.keycode = code
+	press.physical_keycode = code
+	press.unicode = unicode
+	press.pressed = true
+	Input.parse_input_event(press)
+	var release := InputEventKey.new()
+	release.keycode = code
+	release.physical_keycode = code
+	release.unicode = unicode
+	release.pressed = false
+	Input.parse_input_event(release)
+
+
 func _count_reason(arr: Array, reason: String) -> int:
 	var n := 0
 	for a in arr:
@@ -379,6 +408,7 @@ func _run() -> void:
 	watchdog.timeout.connect(_on_watchdog)
 	await process_frame
 	_test_lobby_join_and_colors()
+	_test_player_names_in_session()
 	_test_join_rejections()
 	_test_ready_and_start_barrier()
 	_test_snapshot_and_event_filtering()
@@ -490,6 +520,72 @@ func _test_lobby_join_and_colors() -> void:
 	_check_eq(g5["joined"].size(), 0, "lobby: still full after rejected attempt")
 	_check_eq(str(g5["join_rejected"][-1].get("code", "")), "lobby_full", "lobby: full rejection repeats clearly")
 	rig.host.shutdown()
+
+
+func _test_player_names_in_session() -> void:
+	# Host name is normalized once and used in lobby_state and every roster.
+	var rig := Rig.new({"host_name": "  Хозяйка   Соня  "})
+	var g1 := rig.add_guest("blue", INFO, "  Анна   Мария ")
+	rig.connect_guest(g1)
+	var g2 := rig.add_guest("violet", INFO, "Анна Мария")
+	rig.connect_guest(g2)
+	var g3 := rig.add_guest("green", INFO, "😺")
+	rig.connect_guest(g3)
+	rig.poll_all(300.0)
+	_check_eq(g1["joined"].size(), 1, "names: guest with a valid name is accepted")
+	_check_eq(g2["joined"].size(), 1, "names: duplicate display names are allowed")
+	_check_eq(g3["joined"].size(), 1, "names: invalid guest name does not reject the connection")
+	var state: Dictionary = rig.host.get_lobby_state()
+	var players: Array = state.get("players", [])
+	_check_eq(players.size(), 4, "names: lobby lists host and three guests")
+	_check_eq(str(state.get("host_label", "")), "Хозяйка Соня", "names: lobby host_label is the normalized host name")
+	if players.size() == 4:
+		_check_eq(str(players[0].get("label", "")), "Хозяйка Соня", "names: host label is the chosen name")
+		_check_eq(str(players[1].get("label", "")), "Анна Мария", "names: guest label is normalized")
+		_check_eq(str(players[2].get("label", "")), "Анна Мария", "names: duplicate names are kept verbatim")
+		_check_eq(str(players[3].get("label", "")), "Гость 4", "names: invalid guest name falls back to Гость N")
+	_check_eq(str(g1["lobby_updated"][-1].get("players", [])[1].get("label", "")) if not g1["lobby_updated"].is_empty() else "",
+		"Анна Мария", "names: every guest receives the normalized roster labels")
+	# The roster carried into the match keeps the same labels.
+	rig.make_ready([g1, g2, g3])
+	var start_res: Dictionary = rig.host.host_start_match()
+	_check(bool(start_res.get("ok", false)), "names: match starts with named players")
+	rig.poll_all(120.0)
+	var started: Array = rig.host_log.get("host_match_started", [])
+	var match_roster: Array = started[-1].get("roster", []) if not started.is_empty() else []
+	var roster_labels: Array = []
+	for p in match_roster:
+		roster_labels.append(str(p.get("label", "")))
+	_check_eq(roster_labels, ["Хозяйка Соня", "Анна Мария", "Анна Мария", "Гость 4"],
+		"names: host_match_started roster preserves all labels")
+	rig.host.shutdown()
+
+	# Invalid host name uses the defensive fallback instead of an empty label.
+	var bad_host := Rig.new({"host_name": "Хозяйка!"})
+	_check_eq(str(bad_host.host.get_lobby_state().get("players", [])[0].get("label", "")), "Хозяин",
+		"names: invalid host label falls back to Хозяин")
+	bad_host.host.shutdown()
+
+	# A malformed wire value (number instead of string) must not crash the host
+	# and must not be reflected into the roster.
+	var raw_rig := Rig.new({"host_name": "Хозяйка"})
+	var raw_t = LoopbackTransportScript.new()
+	raw_t.hub = raw_rig.hub
+	_check_eq(int(raw_t.join("127.0.0.1", TEST_PORT)), OK, "names: raw guest transport connects")
+	var sent: bool = raw_t.send(1, NetProtocol.CH_CONTROL, NetProtocol.encode("join_request", {
+		"protocol": 1, "app_build_id": INFO["app_build_id"],
+		"content_fingerprint": INFO["content_fingerprint"],
+		"preferred_color": "blue", "player_name": 12345,
+	}))
+	_check(sent, "names: raw join_request with numeric player_name is delivered")
+	raw_rig.poll_all(200.0)
+	var raw_players: Array = raw_rig.host.get_lobby_state().get("players", [])
+	_check_eq(raw_players.size(), 2, "names: host accepts the malformed-name guest")
+	if raw_players.size() == 2:
+		_check_eq(str(raw_players[1].get("label", "")), "Гость 2",
+			"names: non-string wire player_name falls back to Гость N")
+	raw_t.close()
+	raw_rig.host.shutdown()
 
 
 func _test_join_rejections() -> void:
@@ -1508,6 +1604,11 @@ func _test_network_world_guest() -> void:
 	_check_eq(w.hud.coop_mode, true, "world-guest: HUD is in cooperative mode")
 	_check(w.hud.get_coop_row(1) != null and w.hud.get_coop_row(2) != null, "world-guest: HUD has rows for all players")
 	_check(w.hud.get_coop_label_text(1).find("Хозяин") >= 0, "world-guest: HUD row names the host")
+	var coop_row_label = w.hud.get_coop_row(1).get_node_or_null("Label")
+	var coop_backdrop = w.hud.root.get_node_or_null("CoopBackdrop")
+	_check(coop_backdrop != null and coop_backdrop.color.a >= 0.8 \
+		and coop_row_label != null and coop_row_label.get_theme_color("font_color").get_luminance() > 0.8,
+		"world-guest: cooperative HUD has a dark backdrop and light label ink for readable names")
 	_check(w.hud.get_coop_label_text(2).find("▶") >= 0, "world-guest: HUD marks the local player row")
 	_check(w.hud.get_coop_label_text(1).find("▶") < 0, "world-guest: remote row has no local marker")
 	_check(w.hud.get_coop_label_text(1).find("Очки: 10") >= 0, "world-guest: HUD shows personal score")
@@ -1664,9 +1765,9 @@ class FakeFlow extends RefCounted:
 	func get_discovered_games() -> Array:
 		return games.duplicate(true)
 
-	func join_game(addr: String, port: int, pref: String) -> Dictionary:
-		calls.append(["join_game", addr, port, pref])
-		last_join = {"address": addr, "port": port, "preferred": pref}
+	func join_game(addr: String, port: int, pref: String, player_name: String = "") -> Dictionary:
+		calls.append(["join_game", addr, port, pref, player_name])
+		last_join = {"address": addr, "port": port, "preferred": pref, "player_name": player_name}
 		return join_result
 
 	func has_call(name: String) -> bool:
@@ -1678,12 +1779,13 @@ class FakeFlow extends RefCounted:
 
 class FakeApp extends RefCounted:
 	var catalog = null
-	var preferences := {"cat_palette": "blue", "network_port": 46000}
+	var preferences := {"cat_palette": "blue", "network_port": 46000, "player_name": "Анна"}
 	var opened_preferences := 0
 	var pause_resume := 0
 	var pause_abort := 0
 	var pause_leave := 0
 	var pause_hidden := 0
+	var edit_callbacks: Array = []
 
 	func palette_id() -> String:
 		return str(preferences.get("cat_palette", "orange"))
@@ -1702,6 +1804,13 @@ class FakeApp extends RefCounted:
 
 	func hide_network_pause() -> void:
 		pause_hidden += 1
+
+	func get_player_name() -> String:
+		return str(preferences.get("player_name", ""))
+
+	func request_player_name_edit(on_changed: Callable = Callable()) -> bool:
+		edit_callbacks.append(on_changed)
+		return true
 
 	func get_gameplay() -> Dictionary:
 		return catalog.load_gameplay() if catalog != null else {}
@@ -1723,6 +1832,7 @@ func _lobby_player(pid: int, label: String, color: String, ready: bool, host: bo
 
 func _test_world_ui() -> void:
 	await _test_preferences_ui()
+	await _test_player_name_dialog_keyboard()
 	await _test_network_entry_confirm()
 	await _test_lobby_ui()
 	await _test_join_ui()
@@ -1819,12 +1929,114 @@ func _test_preferences_ui() -> void:
 	await process_frame
 
 
-func _test_network_entry_confirm() -> void:
-	# A paused solo run requires an explicit confirmation before a network game
-	# closes it; cancelling leaves the paused run and no network resources.
+func _test_player_name_dialog_keyboard() -> void:
+	# Regression for Space: Godot's built-in ui_accept includes KEY_SPACE, so a
+	# dialog-level shortcut used to submit and close before LineEdit saw the
+	# character. Exercise real InputEventKey delivery for Space and for every
+	# allowed character, then submit with a physical Enter.
 	var scene: PackedScene = load("res://main.tscn")
 	var app = scene.instantiate()
 	root.add_child(app)
+	await process_frame
+	await process_frame
+	app.open_preferences()
+	await process_frame
+	await process_frame
+	app.request_network_join()
+	await process_frame
+	await process_frame
+	await process_frame
+	var dialog = app.get_player_name_dialog()
+	_check(dialog != null and dialog.is_dialog_open(), "name-input: dialog opens for keyboard checks")
+	if dialog == null:
+		app.queue_free()
+		await process_frame
+		return
+	var field: LineEdit = dialog.get_name_field()
+	_check(root.gui_get_focus_owner() == field, "name-input: the name field owns keyboard focus")
+
+	# Space alone is a valid prefix and must never submit/close.
+	field.text = ""
+	field.caret_column = 0
+	_send_text_key(KEY_SPACE, 32)
+	await process_frame
+	await process_frame
+	_check(is_instance_valid(dialog) and dialog.is_dialog_open() \
+		and app.get_player_name_dialog() == dialog,
+		"name-input: Space does not submit or close the dialog")
+	_check_eq(field.text, " ", "name-input: Space is inserted into an empty field")
+	_check(app.network_flow == null and app.get_player_name() == "",
+		"name-input: Space alone has no network or name side effects")
+
+	field.text = "Анна"
+	field.caret_column = 4
+	_send_text_key(KEY_SPACE, 32)
+	await process_frame
+	await process_frame
+	_check(is_instance_valid(dialog) and dialog.is_dialog_open() and field.text == "Анна ",
+		"name-input: Space after a word is typed, not treated as submit")
+	_check(app.network_flow == null and app.get_player_name() == "",
+		"name-input: a trailing Space does not store a name or open a guest flow")
+
+	var codes := _allowed_name_codepoints()
+	_check_eq(codes.size(), 131, "name-input: the allowed alphabet has 131 characters to type")
+	var failed_chars: Array = []
+	for code in codes:
+		var ch := char(int(code))
+		field.text = "Я"
+		field.caret_column = 1
+		_send_text_key(int(code), int(code))
+		await process_frame
+		if app.get_player_name_dialog() != dialog or not is_instance_valid(dialog) \
+				or not dialog.is_dialog_open() or field.text != "Я" + ch:
+			failed_chars.append("U+%04X %s -> %s / dialog=%s" % [
+				int(code), ch,
+				field.text if is_instance_valid(field) else "<freed>",
+				str(is_instance_valid(dialog) and dialog.is_dialog_open()),
+			])
+			break
+		await process_frame
+	_check(failed_chars.is_empty(),
+		"name-input: every allowed character is typed without closing or altering the dialog")
+	if not failed_chars.is_empty():
+		print("  name-input failed character: ", failed_chars[0])
+	_check(app.network_flow == null and app.get_player_name() == "",
+		"name-input: typing allowed characters never starts connecting")
+
+	# A real Enter still submits; normalization and the join-screen transition
+	# remain unchanged after the typing path.
+	if is_instance_valid(dialog) and dialog.is_dialog_open():
+		field.text = "  Анна   Мария "
+		field.caret_column = field.text.length()
+		_send_text_key(KEY_ENTER, 13)
+		await process_frame
+		await process_frame
+		_check(app.get_player_name_dialog() == null,
+			"name-input: physical Enter submits and closes the dialog")
+		_check_eq(app.get_player_name(), "Анна Мария",
+			"name-input: Enter submits the normalized name")
+		_check_eq(app.get_screen_kind(), "network_join",
+			"name-input: Enter opens the join screen after a valid name")
+		_check(app.network_flow != null and app.network_flow.get_mode() == "" \
+			and app.network_flow.get_session() == null,
+			"name-input: Enter starts a guest flow without connecting")
+	app.open_main_menu()
+	await process_frame
+	await process_frame
+	app.queue_free()
+	await process_frame
+	await process_frame
+
+
+func _test_network_entry_confirm() -> void:
+	# A paused solo run requires confirmation first; only then does the name
+	# dialog appear. Nothing is closed or opened until the name is accepted.
+	var scene: PackedScene = load("res://main.tscn")
+	var app = scene.instantiate()
+	root.add_child(app)
+	await process_frame
+	app.open_preferences()
+	await process_frame
 	await process_frame
 	app.preferences["network_port"] = 45971
 	var fake_world := Node2D.new()
@@ -1832,23 +2044,172 @@ func _test_network_entry_confirm() -> void:
 	_check(app.has_paused_run(), "entry-ui: a paused solo run is detected")
 	app.request_network_create()
 	await process_frame
-	var dialog: ConfirmationDialog = app.get_network_confirm_dialog()
-	_check(dialog != null, "entry-ui: creating a network game asks for confirmation when a solo run is paused")
-	_check(dialog != null and dialog.dialog_text.find("одиночную партию") >= 0, "entry-ui: confirmation explains that the solo run will be closed")
+	var confirm_dialog: ConfirmationDialog = app.get_network_confirm_dialog()
+	_check(confirm_dialog != null, "entry-ui: creating a network game asks for confirmation when a solo run is paused")
+	_check(confirm_dialog != null and confirm_dialog.dialog_text.find("одиночную партию") >= 0,
+		"entry-ui: confirmation explains that the solo run will be closed")
 	_check(app.network_flow == null and app.has_paused_run(), "entry-ui: nothing is closed before confirmation")
-	if dialog != null:
-		dialog.hide()
-	app._network_confirm_action = Callable()
-	# Now confirm a join-mode request through the public confirmation hook.
+	_check(app.get_player_name_dialog() == null, "entry-ui: the name is not asked before the solo-close confirmation")
+	app.confirm_network_transition()
+	await process_frame
+	await process_frame
+	var dialog = app.get_player_name_dialog()
+	_check(dialog != null and dialog.is_dialog_open(), "entry-ui: confirming opens the name dialog")
+	_check(app.network_flow == null and app.has_paused_run() and app.get_screen_kind() == "preferences",
+		"entry-ui: nothing is closed or opened before a valid name")
+	if dialog == null:
+		app._paused_world = null
+		fake_world.free()
+		app.queue_free()
+		await process_frame
+		return
+	_check_eq(dialog.get_title_text(), "Имя персонажа", "name-dialog: title")
+	_check_eq(dialog.get_prompt_text(), "Под каким именем вас увидят другие игроки?", "name-dialog: prompt")
+	_check(dialog.get_hint_text().find("1–16") >= 0 and dialog.get_hint_text().find("кириллица") >= 0,
+		"name-dialog: hint explains the length and alphabet")
+	_check_eq(dialog.get_privacy_text(), "Имя увидят только игроки вашей локальной сети.", "name-dialog: privacy note")
+	_check_eq(dialog.get_name_field().placeholder_text, "Например, Соня", "name-dialog: placeholder")
+	_check_eq(dialog.get_name_field().text, "", "name-dialog: first open has no invented default")
+	_check(root.gui_get_focus_owner() == dialog.get_name_field(), "name-dialog: the input receives focus")
+	var dialog_rect: Rect2 = dialog.get_panel_rect()
+	_check(dialog_rect.position.x >= 0.0 and dialog_rect.position.y >= 0.0 \
+		and dialog_rect.end.x <= 1440.0 and dialog_rect.end.y <= 960.0,
+		"name-dialog: the panel fits the 1440x960 screen")
+	# Invalid input keeps the dialog open, explains the problem and closes nothing.
+	dialog.get_name_field().text = "   "
+	dialog.get_continue_button().pressed.emit()
+	_check_eq(dialog.get_error_text(), "Введите имя персонажа", "name-dialog: empty name shows an inline error")
+	_check(dialog.is_dialog_open() and app.network_flow == null and app.has_paused_run(),
+		"name-dialog: an empty name has no network or solo side effects")
+	dialog.get_name_field().text = "Анна!"
+	dialog.get_continue_button().pressed.emit()
+	_check_eq(dialog.get_error_text(), "Используйте буквы, цифры, пробел, дефис или апостроф",
+		"name-dialog: unsupported characters show the alphabet error")
+	dialog.get_name_field().text = "а".repeat(17)
+	dialog.get_continue_button().pressed.emit()
+	_check_eq(dialog.get_error_text(), "Имя должно быть не длиннее 16 символов",
+		"name-dialog: overlong input is not silently truncated")
+	dialog.get_name_field().text = "2026"
+	dialog.get_continue_button().pressed.emit()
+	_check_eq(dialog.get_error_text(), "В имени должна быть хотя бы одна буква",
+		"name-dialog: a name without letters is rejected")
+	_check(dialog.is_dialog_open() and dialog.get_name_field().text == "2026",
+		"name-dialog: invalid text stays in the field for correction")
+	_check(app.network_flow == null and app.has_paused_run(),
+		"name-dialog: repeated invalid attempts still have no side effects")
+	# A valid name closes the paused run and creates the lobby with that name.
+	dialog.get_name_field().text = "  Анна   Мария  "
+	dialog.get_continue_button().pressed.emit()
+	await process_frame
+	await process_frame
+	_check(app.get_player_name_dialog() == null, "name-dialog: a valid name closes the dialog")
+	_check_eq(app.get_player_name(), "Анна Мария", "name-dialog: the normalized name is remembered in preferences")
+	_check(not app.has_paused_run(), "entry-ui: confirming the name closes the paused solo run")
+	_check_eq(app.get_screen_kind(), "lobby", "entry-ui: create mode opens the lobby after the name")
+	var flow = app.network_flow
+	_check(flow != null and flow.get_mode() == "host", "entry-ui: a host flow is created for create mode")
+	if flow != null:
+		_check_eq(flow.get_local_player_name(), "Анна Мария", "entry-ui: the host flow stores the chosen name")
+		var host_players: Array = flow.get_lobby_state().get("players", [])
+		_check_eq(str(host_players[0].get("label", "")) if not host_players.is_empty() else "",
+			"Анна Мария", "entry-ui: the host lobby row uses the chosen name")
+		_check_eq(str(flow._discovery_info().get("host_label", "")), "Анна Мария",
+			"entry-ui: LAN discovery advertises the chosen host name")
+	app.open_main_menu()
+	await process_frame
+	await process_frame
+	_check(app.get_screen_kind() == "menu" and app.network_flow == null,
+		"entry-ui: leaving the named lobby cleans it up")
+	app.open_preferences()
+	await process_frame
+	await process_frame
+
+	# Confirming solo-close does not itself break anything: cancelling the name
+	# dialog with ui_cancel leaves the paused run and opens no network flow.
 	app.preferences["network_port"] = 45972
+	var fake_world2 := Node2D.new()
+	app._paused_world = fake_world2
 	app.request_network_join()
 	await process_frame
 	_check(app.network_flow == null and app.has_paused_run(), "entry-ui: join also waits for confirmation")
 	app.confirm_network_transition()
 	await process_frame
-	_check(not app.has_paused_run(), "entry-ui: confirming closes the paused solo run")
-	_check(app.get_screen_kind() == "network_join", "entry-ui: confirming opens the join screen")
-	_check(app.network_flow != null and app.network_flow.get_mode() == "", "entry-ui: a guest flow is created without starting a host")
+	await process_frame
+	dialog = app.get_player_name_dialog()
+	_check(dialog != null and dialog.is_dialog_open(), "entry-ui: join also opens the name dialog")
+	_check(app.network_flow == null and app.has_paused_run(), "entry-ui: cancelling a name can still keep the solo run")
+	if dialog != null:
+		var cancel_ev := InputEventAction.new()
+		cancel_ev.action = "ui_cancel"
+		cancel_ev.pressed = true
+		dialog._input(cancel_ev)
+	await process_frame
+	await process_frame
+	_check(app.get_player_name_dialog() == null, "name-dialog: ui_cancel closes only the dialog")
+	_check(app.get_screen_kind() == "preferences", "name-dialog: ui_cancel does not escape to the screen underneath")
+	_check(app.network_flow == null and app.has_paused_run(),
+		"entry-ui: cancelling the join name leaves the paused run and opens no guest flow")
+	app._paused_world = null
+	fake_world2.free()
+
+	# Opening join mode with the remembered name shows the join screen, with the
+	# name remembered and editable before any connection starts.
+	app.request_network_join()
+	await process_frame
+	await process_frame
+	dialog = app.get_player_name_dialog()
+	_check(dialog != null and dialog.get_name_field().text == "Анна Мария",
+		"name-dialog: the last valid name is prefilled on the next open")
+	if dialog != null:
+		dialog.get_name_field().grab_focus()
+		var accept_ev := InputEventAction.new()
+		accept_ev.action = "ui_accept"
+		accept_ev.pressed = true
+		dialog._input(accept_ev)
+	await process_frame
+	await process_frame
+	_check(app.get_player_name_dialog() == null, "name-dialog: ui_accept submits a valid name")
+	_check_eq(app.get_screen_kind(), "network_join", "entry-ui: join mode opens the join screen after the name")
+	flow = app.network_flow
+	_check(flow != null and flow.get_mode() == "" and flow.get_session() == null and flow.get_transport() == null,
+		"entry-ui: opening the join screen does not start a connection or host")
+	var join_screen = app.get_current_screen()
+	if join_screen != null and join_screen.has_method("get_name_label"):
+		_check_eq(join_screen.get_name_label().text, "Ваше имя: Анна Мария",
+			"join-ui: the chosen name is shown before connecting")
+		join_screen.get_edit_name_button().pressed.emit()
+		await process_frame
+		await process_frame
+		var edit_dialog = app.get_player_name_dialog()
+		_check(edit_dialog != null and edit_dialog.is_dialog_open(),
+			"join-ui: Изменить opens the shared name dialog over the join screen")
+		_check_eq(app.get_screen_kind(), "network_join", "join-ui: editing keeps the join screen underneath")
+		if edit_dialog != null:
+			_check_eq(edit_dialog.get_name_field().text, "Анна Мария", "join-ui: edit dialog is prefilled with the current name")
+			edit_dialog.get_name_field().text = "  Вера   Ивановна "
+			edit_dialog.get_continue_button().pressed.emit()
+			await process_frame
+			await process_frame
+			_check(app.get_player_name_dialog() == null, "join-ui: a valid edit closes the dialog")
+			_check_eq(app.get_player_name(), "Вера Ивановна", "join-ui: the edited normalized name is stored")
+			_check_eq(join_screen.get_name_label().text, "Ваше имя: Вера Ивановна",
+				"join-ui: the edited name is shown on the join screen")
+			_check(app.get_screen_kind() == "network_join" and app.network_flow != null \
+				and app.network_flow.get_mode() == "", "join-ui: editing does not start a connection")
+		join_screen.get_edit_name_button().pressed.emit()
+		await process_frame
+		await process_frame
+		edit_dialog = app.get_player_name_dialog()
+		_check(edit_dialog != null, "join-ui: the edit dialog can be reopened")
+		if edit_dialog != null:
+			edit_dialog.get_name_field().text = "Игорь"
+			edit_dialog.get_cancel_button().pressed.emit()
+			await process_frame
+			await process_frame
+			_check_eq(app.get_player_name(), "Вера Ивановна", "join-ui: cancelling an edit keeps the previous name")
+			_check_eq(join_screen.get_name_label().text, "Ваше имя: Вера Ивановна",
+				"join-ui: cancelling an edit keeps the label unchanged")
+			_check(app.get_screen_kind() == "network_join", "join-ui: cancelling an edit stays on the join screen")
 	app.open_main_menu()
 	await process_frame
 	await process_frame
@@ -1981,6 +2342,13 @@ func _test_join_ui() -> void:
 	_check(flow.has_call("start_browser"), "join-ui: screen starts LAN discovery")
 	_check_eq(screen.get_game_buttons().size(), 2, "join-ui: discovered games become buttons")
 	_check(screen.get_list_label_text().find("2") >= 0, "join-ui: list title reports the number of games")
+	_check_eq(screen.get_name_label().text, "Ваше имя: Анна", "join-ui: the screen shows the chosen character name")
+	_check(not screen.get_edit_name_button().disabled, "join-ui: the name can be edited before connecting")
+	var name_rect: Rect2 = screen.get_name_label().get_global_rect()
+	var edit_rect: Rect2 = screen.get_edit_name_button().get_global_rect()
+	_check(name_rect.end.x <= edit_rect.position.x and edit_rect.end.x <= 1440.0 \
+		and name_rect.end.y <= screen.get_ip_field().get_global_rect().position.y,
+		"join-ui: name row fits above the address controls without overlap")
 	var first_text: String = screen.get_game_buttons()[0].text
 	_check(first_text.find("Хозяин") >= 0 and first_text.find("2/4") >= 0 and first_text.find("192.168.1.5:45454") >= 0 and first_text.find("таймер") >= 0, "join-ui: game row shows host, players, address and timer")
 	# Manual validation.
@@ -1999,10 +2367,13 @@ func _test_join_ui() -> void:
 	_check_eq(str(flow.last_join.get("address", "")), "192.168.1.5", "join-ui: manual address is passed")
 	_check_eq(int(flow.last_join.get("port", 0)), 46000, "join-ui: manual port is passed")
 	_check_eq(str(flow.last_join.get("preferred", "")), "blue", "join-ui: the preferred colour comes from App preferences")
+	_check_eq(str(flow.last_join.get("player_name", "")), "Анна", "join-ui: manual connect passes the character name")
 	_check_eq(screen.get_connect_button().disabled, true, "join-ui: connect button is disabled while connecting")
+	_check(screen.get_edit_name_button().disabled, "join-ui: the name cannot be edited while connecting")
 	# Rejection re-enables the button and explains why.
 	flow.join_failed.emit("lobby_full", "lobby is full")
 	_check_eq(screen.get_connect_button().disabled, false, "join-ui: rejection re-enables connect")
+	_check(not screen.get_edit_name_button().disabled, "join-ui: rejection re-enables name editing")
 	_check(screen.get_status_text().find("Лобби заполнено") >= 0, "join-ui: lobby_full is shown in Russian")
 	flow.join_failed.emit("content_mismatch", "x")
 	_check(screen.get_status_text().find("контент") >= 0, "join-ui: content mismatch is explained")
@@ -2010,9 +2381,17 @@ func _test_join_ui() -> void:
 	_check(screen.get_status_text().find("5 с") >= 0 or screen.get_status_text().find("не отвечает") >= 0, "join-ui: handshake timeout message")
 	_check(NetworkJoinScreenScript.is_valid_ipv4("192.168.0.10") and NetworkJoinScreenScript.is_valid_ipv4("10.0.0.1"), "join-ui: IPv4 validator accepts valid addresses")
 	_check(not NetworkJoinScreenScript.is_valid_ipv4("") and not NetworkJoinScreenScript.is_valid_ipv4("1.2.3") and not NetworkJoinScreenScript.is_valid_ipv4("1.2.3.4.5") and not NetworkJoinScreenScript.is_valid_ipv4("a.b.c.d") and not NetworkJoinScreenScript.is_valid_ipv4("01.2.3.4") and not NetworkJoinScreenScript.is_valid_ipv4("256.1.1.1"), "join-ui: IPv4 validator rejects malformed addresses")
+	# Editing before connecting updates the visible name and the next join.
+	screen.get_edit_name_button().pressed.emit()
+	_check_eq(fake_app.edit_callbacks.size(), 1, "join-ui: Изменить asks App for the shared name dialog")
+	fake_app.preferences["player_name"] = "Борис"
+	if not fake_app.edit_callbacks.is_empty():
+		fake_app.edit_callbacks[-1].call("Борис")
+	_check_eq(screen.get_name_label().text, "Ваше имя: Борис", "join-ui: the edited name is shown without leaving the screen")
 	# Selecting a discovered game joins directly.
 	screen.get_game_buttons()[1].pressed.emit()
 	_check(flow.has_call("join_game") and str(flow.last_join.get("address", "")) == "192.168.1.9" and int(flow.last_join.get("port", 0)) == 45455, "join-ui: selecting a discovered game joins its address and port")
+	_check_eq(str(flow.last_join.get("player_name", "")), "Борис", "join-ui: discovered-game connect passes the edited name")
 	screen.get_back_button().pressed.emit()
 	_check(flow.has_call("stop_browser"), "join-ui: back stops the discovery browser")
 	_check_eq(fake_app.opened_preferences, 1, "join-ui: back returns to preferences")

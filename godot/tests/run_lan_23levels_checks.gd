@@ -15,6 +15,8 @@ const NetProtocol := preload("res://net/net_protocol.gd")
 const PORT := 45931
 const WATCHDOG_SECONDS := 180.0
 const LEVEL_COUNT := 23
+const HOST_NAME := "Хозяйка"
+const GUEST_NAME := "Гостья"
 
 var _passed := 0
 var _failed := 0
@@ -60,6 +62,23 @@ func _wait_until(cond: Callable, timeout_sec: float = 10.0) -> bool:
 	return bool(cond.call())
 
 
+func _enter_network_mode(app, mode: String, player_name: String) -> bool:
+	if mode == "create":
+		app.request_network_create()
+	else:
+		app.request_network_join()
+	await process_frame
+	await process_frame
+	var dialog = app.get_player_name_dialog()
+	if dialog == null or not dialog.is_dialog_open():
+		return false
+	dialog.get_name_field().text = player_name
+	dialog.get_continue_button().pressed.emit()
+	await process_frame
+	await process_frame
+	return app.get_player_name_dialog() == null
+
+
 func _cleanup() -> void:
 	for a in [_host_app, _guest_app]:
 		if a != null and is_instance_valid(a):
@@ -83,22 +102,27 @@ func _run() -> void:
 
 	_host_app.preferences["network_port"] = PORT
 	_host_app.preferences["timer_enabled"] = false
-	_host_app.request_network_create()
+	var entered: bool = await _enter_network_mode(_host_app, "create", HOST_NAME)
+	_check(entered, "23lvl: host enters a name before creating the lobby")
 	var ok: bool = await _wait_until(func() -> bool: return _host_app.get_screen_kind() == "lobby", 5.0)
 	_check(ok, "23lvl: host creates lobby")
 	var host_flow = _host_app.network_flow
 	if host_flow == null or not ok:
 		await _finish()
 		return
-	_guest_app.request_network_join()
+	entered = await _enter_network_mode(_guest_app, "join", GUEST_NAME)
+	_check(entered, "23lvl: guest enters a name before opening the join screen")
 	ok = await _wait_until(func() -> bool: return _guest_app.get_screen_kind() == "network_join", 5.0)
 	_check(ok, "23lvl: guest opens join screen")
 	if not ok:
 		await _finish()
 		return
 	var guest_flow = _guest_app.network_flow
-	var join_res: Dictionary = guest_flow.join_game("127.0.0.1", PORT, "blue")
-	_check(bool(join_res.get("ok", false)), "23lvl: guest starts connecting")
+	var join_screen = _guest_app.get_current_screen()
+	join_screen.get_ip_field().text = "127.0.0.1"
+	join_screen.get_port_field().text = str(PORT)
+	join_screen.get_connect_button().pressed.emit()
+	_check(guest_flow.get_mode() == "guest", "23lvl: guest starts connecting from the join screen")
 	ok = await _wait_until(func() -> bool:
 		return _guest_app.get_screen_kind() == "lobby" and guest_flow.get_session() != null \
 			and guest_flow.get_session().get_local_player_id() == 2, 6.0)
@@ -106,6 +130,10 @@ func _run() -> void:
 	if not ok:
 		await _finish()
 		return
+	_check(str(_host_app.get_current_screen().get_player_row_text(2)).find(GUEST_NAME) >= 0,
+		"23lvl: host lobby shows the guest's chosen name")
+	_check(str(_guest_app.get_current_screen().get_player_row_text(1)).find(HOST_NAME) >= 0,
+		"23lvl: guest lobby shows the host's chosen name")
 	_guest_app.get_current_screen().get_ready_button().pressed.emit()
 	ok = await _wait_until(func() -> bool:
 		for p in host_flow.get_lobby_state().get("players", []):

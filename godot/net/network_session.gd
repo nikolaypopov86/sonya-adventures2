@@ -18,6 +18,7 @@ extends RefCounted
 ## nothing), LOBBY -> CLOSED when the host closes the lobby.
 
 const NetProtocol := preload("res://net/net_protocol.gd")
+const PlayerName := preload("res://net/player_name.gd")
 
 const PHASE_LOBBY := "LOBBY"
 const PHASE_STARTING := "STARTING"
@@ -75,6 +76,7 @@ var _now_ms: float = 0.0
 var _closed := false
 var _bound := false
 var _close_at_ms: float = -1.0
+var _player_name := ""                    # guest: validated local name for join_request
 
 # --- host state -------------------------------------------------------------
 var _host_label := "Хозяин"
@@ -177,6 +179,7 @@ func _reset_state() -> void:
 	_closed = false
 	_close_at_ms = -1.0
 	_host_label = "Хозяин"
+	_player_name = ""
 	_timer_enabled = false
 	_lobby_revision = 0
 	_lobby_snapshot = {}
@@ -264,7 +267,7 @@ func setup_host(transport, local_info: Dictionary, host_label: String = "Хоз�
 	_reset_state()
 	is_host = true
 	_local_info = _normalize_local_info(local_info)
-	_host_label = host_label if host_label != "" else "Хозяин"
+	_host_label = PlayerName.validated_or(host_label, PlayerName.HOST_FALLBACK)
 	_bind_transport(transport)
 	_phase = PHASE_LOBBY
 	_local_player_id = 1
@@ -275,13 +278,18 @@ func setup_host(transport, local_info: Dictionary, host_label: String = "Хоз�
 	}
 	_players_by_id[1] = host_player
 	_lobby_revision = 0
+	# The host UI reads get_lobby_state() immediately after setup, before the
+	# first guest or option change causes a broadcast. Keep the snapshot valid
+	# from the start so the host sees its own name/colour in the empty lobby.
+	_lobby_snapshot = _lobby_state_dict()
 
 
-func setup_guest(transport, local_info: Dictionary, preferred_color: String = "orange") -> void:
+func setup_guest(transport, local_info: Dictionary, preferred_color: String = "orange", player_name: String = "") -> void:
 	_reset_state()
 	is_host = false
 	_local_info = _normalize_local_info(local_info)
 	_preferred_color = preferred_color if NetProtocol.validate_color_id(preferred_color) else "orange"
+	_player_name = PlayerName.validated_or(player_name, "")
 	_bind_transport(transport)
 	_phase = PHASE_CLOSED
 
@@ -382,12 +390,15 @@ func _on_peer_connected(peer_id: int) -> void:
 	# Guest: the host connection is established; start the handshake.
 	if peer_id == 1:
 		_join_sent_ms = _now_ms
-		_send(1, NetProtocol.CH_CONTROL, "join_request", {
+		var fields := {
 			"protocol": int(_local_info.get("protocol", NetProtocol.LAN_PROTOCOL)),
 			"app_build_id": str(_local_info.get("app_build_id", "")),
 			"content_fingerprint": str(_local_info.get("content_fingerprint", "")),
 			"preferred_color": _preferred_color,
-		})
+		}
+		if _player_name != "":
+			fields["player_name"] = _player_name
+		_send(1, NetProtocol.CH_CONTROL, "join_request", fields)
 
 
 func _on_peer_disconnected(peer_id: int) -> void:
@@ -769,10 +780,14 @@ func _host_handle_join(peer_id: int, msg: Dictionary) -> void:
 			"code": NetProtocol.REJECT_FULL, "message": "no free palette",
 		})
 		return
+	var display_name: String = PlayerName.fallback_for_player(player_id)
+	var name_result: Dictionary = PlayerName.validate(msg.get("player_name", null))
+	if bool(name_result.get("ok", false)):
+		display_name = str(name_result.get("name", ""))
 	var player := {
 		"player_id": player_id,
 		"peer_id": peer_id,
-		"label": "Гость %d" % player_id,
+		"label": display_name,
 		"color": assigned,
 		"ready": false,
 		"connected": true,

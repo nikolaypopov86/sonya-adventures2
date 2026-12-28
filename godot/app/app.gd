@@ -11,6 +11,8 @@ const ProcessSupervisorScript := preload("res://app/process_supervisor.gd")
 const SessionClientScript := preload("res://app/session_client.gd")
 const InputRouterScript := preload("res://app/input_router.gd")
 const AudioServiceScript := preload("res://app/audio_service.gd")
+const NetProtocol := preload("res://net/net_protocol.gd")
+const PlayerName := preload("res://net/player_name.gd")
 const GameWorldScript := preload("res://world/game_world.gd")
 const MainMenuScreen := preload("res://screens/main_menu.gd")
 const PreferencesScreen := preload("res://screens/preferences.gd")
@@ -21,6 +23,7 @@ const NetworkFlowScript := preload("res://app/network_flow.gd")
 const LobbyScreen := preload("res://screens/lobby_screen.gd")
 const NetworkJoinScreen := preload("res://screens/network_join.gd")
 const NetworkPauseScreen := preload("res://screens/network_pause.gd")
+const PlayerNameDialogScript := preload("res://screens/player_name_dialog.gd")
 
 const UI_LAYER := 20
 const SNAPSHOT_INTERVAL := 0.1
@@ -63,6 +66,9 @@ var _last_error_message: String = ""
 var _network_game_active: bool = false
 var _network_confirm_dialog: ConfirmationDialog = null
 var _network_confirm_action: Callable = Callable()
+var _player_name_dialog = null
+var _pending_network_mode := ""
+var _player_name_edit_callback: Callable = Callable()
 
 
 func _ready() -> void:
@@ -587,6 +593,7 @@ func _build_ui_layer() -> void:
 
 
 func _replace_ui_screen(screen: Control, kind: String) -> void:
+	_close_player_name_dialog(false)
 	if _current_screen != null and is_instance_valid(_current_screen):
 		if _current_screen.get_parent() == _screen_host:
 			_screen_host.remove_child(_current_screen)
@@ -600,6 +607,7 @@ func _replace_ui_screen(screen: Control, kind: String) -> void:
 
 
 func _clear_ui_screen() -> void:
+	_close_player_name_dialog(false)
 	if _current_screen != null and is_instance_valid(_current_screen):
 		if _current_screen.get_parent() == _screen_host:
 			_screen_host.remove_child(_current_screen)
@@ -736,15 +744,36 @@ func request_network_join() -> void:
 	_request_network_mode("join")
 
 
+## Returns the last valid name stored for this session, or "" if there is none.
+func get_player_name() -> String:
+	var result: Dictionary = PlayerName.validate(str(preferences.get("player_name", "")))
+	return str(result.get("name", "")) if bool(result.get("ok", false)) else ""
+
+
+func get_player_name_dialog():
+	return _player_name_dialog
+
+
+## Opens the same name dialog over the join screen for pre-connection editing.
+## The optional callback receives the normalized new name.
+func request_player_name_edit(on_changed: Callable = Callable()) -> bool:
+	if _overlay_active or _network_game_active or _starting_new_game or _player_name_dialog != null:
+		return false
+	_pending_network_mode = ""
+	_player_name_edit_callback = on_changed
+	_open_player_name_dialog(get_player_name())
+	return true
+
+
 func _request_network_mode(mode: String) -> void:
-	if _overlay_active or _network_game_active or _starting_new_game:
+	if _overlay_active or _network_game_active or _starting_new_game or _player_name_dialog != null:
 		return
 	if has_paused_run():
 		_ask_network_confirmation(
 			"Сетевая игра закроет одиночную партию. Продолжить?",
-			func() -> void: _open_network_mode(mode))
+			func() -> void: _prompt_network_mode_name(mode))
 		return
-	_open_network_mode(mode)
+	_prompt_network_mode_name(mode)
 
 
 func _ask_network_confirmation(text: String, action: Callable) -> void:
@@ -775,7 +804,76 @@ func get_network_confirm_dialog() -> ConfirmationDialog:
 	return _network_confirm_dialog
 
 
-func _open_network_mode(mode: String) -> void:
+func _prompt_network_mode_name(mode: String) -> void:
+	if _overlay_active or _network_game_active or _starting_new_game or _player_name_dialog != null:
+		return
+	_pending_network_mode = mode
+	_player_name_edit_callback = Callable()
+	_open_player_name_dialog(get_player_name())
+
+
+func _open_player_name_dialog(initial_name: String) -> void:
+	if _player_name_dialog != null and is_instance_valid(_player_name_dialog):
+		return
+	var dialog = PlayerNameDialogScript.new()
+	dialog.name = "PlayerNameDialog"
+	_screen_host.add_child(dialog)
+	dialog.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dialog.submitted.connect(_on_player_name_submitted)
+	dialog.cancelled.connect(_on_player_name_cancelled)
+	_player_name_dialog = dialog
+	dialog.open_dialog(initial_name, _gameplay)
+
+
+func _on_player_name_submitted(name: String) -> void:
+	var result: Dictionary = PlayerName.validate(name)
+	var mode := _pending_network_mode
+	var callback := _player_name_edit_callback
+	_pending_network_mode = ""
+	_player_name_edit_callback = Callable()
+	_close_player_name_dialog(false, false)
+	if not bool(result.get("ok", false)):
+		if mode != "":
+			_prompt_network_mode_name(mode)
+		return
+	var normalized := str(result.get("name", ""))
+	preferences["player_name"] = normalized
+	if mode == "create" or mode == "join":
+		_open_network_mode(mode, normalized)
+	elif callback.is_valid():
+		callback.call(normalized)
+
+
+func _on_player_name_cancelled() -> void:
+	_pending_network_mode = ""
+	_player_name_edit_callback = Callable()
+	_close_player_name_dialog(false, false)
+
+
+## Closes and frees the dialog. clear_context=false is used by the signal
+## handlers, which have already captured the pending action.
+func _close_player_name_dialog(restore_focus: bool = true, clear_context: bool = true) -> void:
+	if clear_context:
+		_pending_network_mode = ""
+		_player_name_edit_callback = Callable()
+	var dialog = _player_name_dialog
+	_player_name_dialog = null
+	if dialog != null and is_instance_valid(dialog):
+		if dialog.has_method("close_dialog"):
+			dialog.close_dialog(restore_focus)
+		var parent = dialog.get_parent()
+		if parent != null:
+			parent.remove_child(dialog)
+		dialog.queue_free()
+
+
+func _open_network_mode(mode: String, player_name: String = "") -> void:
+	var name_result: Dictionary = PlayerName.validate(player_name)
+	if not bool(name_result.get("ok", false)):
+		_prompt_network_mode_name(mode)
+		return
+	var normalized_name := str(name_result.get("name", ""))
+	preferences["player_name"] = normalized_name
 	_prepare_for_network_mode()
 	_clear_ui_screen()
 	_ensure_network_flow()
@@ -783,7 +881,13 @@ func _open_network_mode(mode: String) -> void:
 		var port := int(preferences.get("network_port", 45454))
 		if port < 1 or port > 65535:
 			port = 45454
-		var res: Dictionary = network_flow.create_lobby(port, bool(preferences.get("timer_enabled", false)))
+		var res: Dictionary = network_flow.create_lobby(
+			port,
+			bool(preferences.get("timer_enabled", false)),
+			NetProtocol.DEFAULT_DISCOVERY_PORT,
+			true,
+			normalized_name
+		)
 		if not bool(res.get("ok", false)):
 			if str(res.get("error", "")) == "port_in_use":
 				_show_error_overlay("Порт %d занят. Измените порт для создания игры в настройках и попробуйте снова." % port)
@@ -1064,4 +1168,5 @@ func _default_preferences() -> Dictionary:
 		"vsync": true,
 		"cat_palette": "orange",
 		"network_port": 45454,
+		"player_name": "",
 	}

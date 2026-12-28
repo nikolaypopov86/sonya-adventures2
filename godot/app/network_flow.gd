@@ -19,6 +19,7 @@ const HostRulesAdapterScript := preload("res://net/host_rules.gd")
 const NetworkWorldScript := preload("res://world/network_world.gd")
 const ProcessSupervisorScript := preload("res://app/process_supervisor.gd")
 const SessionClientScript := preload("res://app/session_client.gd")
+const PlayerName := preload("res://net/player_name.gd")
 
 signal lobby_changed(state: Dictionary)
 signal status_message(text: String)
@@ -41,6 +42,7 @@ var transport_factory: Callable = Callable()     # tests override with Loopback
 var discovery_factory: Callable = Callable()     # null Callable -> default LAN discovery
 
 var _mode := ""
+var _local_player_name := ""
 var _transport = null
 var _session = null
 var _discovery = null
@@ -230,6 +232,7 @@ func _teardown_all(emit_closed: bool = false) -> void:
 	_stop_discovery()
 	_close_transport()
 	_mode = ""
+	_local_player_name = ""
 	_go_ready = false
 	_all_loaded = false
 	_level_ready_sent = false
@@ -268,7 +271,7 @@ func _discovery_info() -> Dictionary:
 	info["players"] = connected
 	info["max_players"] = NetProtocol.MAX_PLAYERS
 	info["timer_enabled"] = _timer_enabled
-	info["host_label"] = HOST_LABEL
+	info["host_label"] = _local_player_name if _local_player_name != "" else HOST_LABEL
 	return info
 
 
@@ -281,11 +284,12 @@ func _update_discovery_lobby(open: bool) -> void:
 
 # --- host: lobby ------------------------------------------------------------
 
-func create_lobby(port: int = NetProtocol.DEFAULT_PORT, timer_enabled: bool = false, discovery_port: int = NetProtocol.DEFAULT_DISCOVERY_PORT, enable_discovery: bool = true) -> Dictionary:
+func create_lobby(port: int = NetProtocol.DEFAULT_PORT, timer_enabled: bool = false, discovery_port: int = NetProtocol.DEFAULT_DISCOVERY_PORT, enable_discovery: bool = true, player_name: String = "") -> Dictionary:
 	_closed = false
 	_teardown_all(false)
 	_flow_closed_emitted = false
 	_mode = "host"
+	_local_player_name = PlayerName.validated_or(player_name, HOST_LABEL)
 	_port = port
 	_timer_enabled = timer_enabled
 	_discovery_warning = ""
@@ -301,7 +305,7 @@ func create_lobby(port: int = NetProtocol.DEFAULT_PORT, timer_enabled: bool = fa
 	_transport = t
 	_session = NetworkSessionScript.new()
 	_connect_host_signals()
-	_session.setup_host(_transport, _get_local_info(), HOST_LABEL)
+	_session.setup_host(_transport, _get_local_info(), _local_player_name)
 	if timer_enabled:
 		_session.host_set_timer(true)
 	# Discovery responder is optional: if its port is taken, the lobby still
@@ -358,6 +362,10 @@ func get_lobby_state() -> Dictionary:
 
 func get_mode() -> String:
 	return _mode
+
+
+func get_local_player_name() -> String:
+	return _local_player_name
 
 
 func get_world():
@@ -473,11 +481,12 @@ func host_disconnect() -> void:
 
 # --- guest: joining ---------------------------------------------------------
 
-func join_game(address: String, port: int, preferred_color: String = "orange") -> Dictionary:
+func join_game(address: String, port: int, preferred_color: String = "orange", player_name: String = "") -> Dictionary:
 	_closed = false
 	_teardown_all(false)
 	_flow_closed_emitted = false
 	_mode = "guest"
+	_local_player_name = PlayerName.validated_or(player_name, "")
 	_guest_got_final = false
 	_guest_join_failed = false
 	if _discovery != null and _browser_active:
@@ -490,7 +499,7 @@ func join_game(address: String, port: int, preferred_color: String = "orange") -
 	_transport = t
 	_session = NetworkSessionScript.new()
 	_connect_guest_signals()
-	_session.setup_guest(_transport, _get_local_info(), preferred_color)
+	_session.setup_guest(_transport, _get_local_info(), preferred_color, _local_player_name)
 	var err: int = _session.join(address, port)
 	if err != OK:
 		_mode = ""
@@ -521,6 +530,7 @@ func guest_leave() -> void:
 	_session = null
 	_close_transport()
 	_stop_discovery()
+	_local_player_name = ""
 	_emit_flow_closed("left")
 
 

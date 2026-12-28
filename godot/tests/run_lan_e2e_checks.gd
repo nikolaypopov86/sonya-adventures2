@@ -15,6 +15,8 @@ extends SceneTree
 
 const PORT := 45917
 const WATCHDOG_SECONDS := 120.0
+const HOST_NAME := "Александра-Мария"  # exactly 16 characters, valid hyphenated name
+const GUEST_NAME := "Д'Артаньян"       # valid apostrophe name
 
 var _passed := 0
 var _failed := 0
@@ -60,6 +62,30 @@ func _wait_until(cond: Callable, timeout_sec: float = 5.0) -> bool:
 	return bool(cond.call())
 
 
+func _enter_network_mode(app, mode: String, player_name: String) -> bool:
+	if mode == "create":
+		app.request_network_create()
+	else:
+		app.request_network_join()
+	await process_frame
+	await process_frame
+	var dialog = app.get_player_name_dialog()
+	if dialog == null or not dialog.is_dialog_open():
+		return false
+	dialog.get_name_field().text = player_name
+	dialog.get_continue_button().pressed.emit()
+	await process_frame
+	await process_frame
+	return app.get_player_name_dialog() == null
+
+
+func _rows_contain(rows: Array, needle: String) -> bool:
+	for row in rows:
+		if str(row).find(needle) >= 0:
+			return true
+	return false
+
+
 func _cleanup() -> void:
 	for a in [_host_app, _guest_app]:
 		if a != null and is_instance_valid(a):
@@ -85,7 +111,8 @@ func _run() -> void:
 	# --- host creates the lobby through the real navigation path -----------
 	_host_app.preferences["network_port"] = PORT
 	_host_app.preferences["timer_enabled"] = false
-	_host_app.request_network_create()
+	var entered: bool = await _enter_network_mode(_host_app, "create", HOST_NAME)
+	_check(entered, "e2e: host enters the name before the lobby is created")
 	var ok: bool = await _wait_until(func() -> bool: return _host_app.get_screen_kind() == "lobby", 5.0)
 	_check(ok, "e2e: host creates a lobby and sees the lobby screen")
 	var host_flow = _host_app.network_flow
@@ -95,13 +122,18 @@ func _run() -> void:
 		return
 	_check_eq(host_flow.get_phase(), "LOBBY", "e2e: host starts in LOBBY")
 	_check_eq(host_flow.get_session().get_connected_count(), 1, "e2e: host alone in the lobby")
+	_check_eq(str(host_flow._discovery_info().get("host_label", "")), HOST_NAME,
+		"e2e: LAN discovery exposes the chosen host name")
 	var host_initial = _host_app.get_current_screen()
 	_check(host_initial != null and host_initial.has_method("get_start_button"), "e2e: lobby screen is shown to the host")
 	_check(host_initial.get_start_button().disabled, "e2e: host cannot start alone")
 	_check(str(host_initial.get_address_text()).find(":%d" % PORT) >= 0, "e2e: host sees the port for manual connection")
+	_check(str(host_initial.get_player_row_text(1)).find(HOST_NAME) >= 0,
+		"e2e: host lobby row uses the chosen host name")
 
 	# --- guest opens the join screen and connects manually -----------------
-	_guest_app.request_network_join()
+	entered = await _enter_network_mode(_guest_app, "join", GUEST_NAME)
+	_check(entered, "e2e: guest enters the name before the join screen opens")
 	ok = await _wait_until(func() -> bool: return _guest_app.get_screen_kind() == "network_join", 5.0)
 	_check(ok, "e2e: guest opens the join screen")
 	var guest_flow = _guest_app.network_flow
@@ -109,9 +141,16 @@ func _run() -> void:
 	if guest_flow == null:
 		await _finish()
 		return
-	var join_res: Dictionary = guest_flow.join_game("127.0.0.1", PORT, "blue")
-	_check(guest_flow.get_mode() == "guest", "e2e: guest flow switches to guest mode on join_game")
-	_check_eq(bool(join_res.get("ok", false)), true, "e2e: guest starts the connection to 127.0.0.1")
+	var join_screen = _guest_app.get_current_screen()
+	_check(join_screen != null and join_screen.has_method("get_connect_button"),
+		"e2e: the join screen is shown after the name prompt")
+	_check_eq(str(join_screen.get_name_label().text), "Ваше имя: " + GUEST_NAME,
+		"e2e: the join screen shows the chosen guest name")
+	join_screen.get_ip_field().text = "127.0.0.1"
+	join_screen.get_port_field().text = str(PORT)
+	join_screen.get_connect_button().pressed.emit()
+	_check(guest_flow.get_mode() == "guest", "e2e: guest flow switches to guest mode when connecting")
+	await process_frame
 	ok = await _wait_until(func() -> bool:
 		return _guest_app.get_screen_kind() == "lobby" and guest_flow.get_session() != null \
 			and guest_flow.get_session().get_local_player_id() == 2, 6.0)
@@ -121,11 +160,16 @@ func _run() -> void:
 	var host_lobby = _host_app.get_current_screen()
 	ok = await _wait_until(func() -> bool: return host_lobby.get_player_count() == 2, 3.0)
 	_check(ok, "e2e: host lobby screen lists the guest")
-	_check(str(host_lobby.get_player_row_text(2)).find("Гость 2") >= 0, "e2e: guest row uses the deterministic label")
+	_check(str(host_lobby.get_player_row_text(2)).find(GUEST_NAME) >= 0,
+		"e2e: guest row uses the chosen name instead of Гость 2")
 	_check(str(host_lobby.get_player_row_text(2)).find("Синяя") >= 0, "e2e: guest row shows the palette title")
 	var guest_lobby = _guest_app.get_current_screen()
 	_check(guest_lobby != null and guest_lobby.has_method("get_ready_button"), "e2e: guest sees the shared lobby screen")
-	_check(str(guest_lobby.get_player_row_text(2)).find("▶") >= 0, "e2e: guest's own lobby row is marked")
+	_check(str(guest_lobby.get_player_row_text(1)).find(HOST_NAME) >= 0,
+		"e2e: guest sees the chosen host name in the lobby")
+	_check(str(guest_lobby.get_player_row_text(2)).find("▶") >= 0 \
+		and str(guest_lobby.get_player_row_text(2)).find(GUEST_NAME) >= 0,
+		"e2e: guest's own lobby row is marked and uses the chosen name")
 	_check(host_lobby.get_color_button("blue").disabled, "e2e: host cannot take the guest's palette")
 	_check(not host_lobby.get_color_button("gold").disabled, "e2e: host can still pick a free palette")
 
@@ -161,7 +205,21 @@ func _run() -> void:
 	_check(int(gstats.get("latest_tick", 0)) > 0, "e2e: guest snapshot ticks advance")
 	_check_eq(guest_world.hud.coop_mode, true, "e2e: guest HUD is cooperative")
 	_check(guest_world.hud.get_coop_label_text(2).find("▶") >= 0, "e2e: guest HUD marks the local player")
-	_check(guest_world.hud.get_coop_label_text(1).find("Хозяин") >= 0, "e2e: guest HUD lists the host cat")
+	_check(guest_world.hud.get_coop_label_text(1).find(HOST_NAME) >= 0,
+		"e2e: guest HUD lists the host by the chosen name")
+	_check(guest_world.hud.get_coop_label_text(2).find(GUEST_NAME) >= 0,
+		"e2e: guest HUD lists the local player by the chosen name")
+	_check(host_world.hud.get_coop_label_text(2).find(GUEST_NAME) >= 0,
+		"e2e: host HUD lists the guest by the chosen name")
+	var host_tag = guest_world.get_player_node(1).get_node_or_null("NameTag")
+	var guest_tag = guest_world.get_player_node(2).get_node_or_null("NameTag")
+	_check(host_tag != null and str(host_tag.text).find(HOST_NAME) >= 0,
+		"e2e: the host name tag shows the chosen name")
+	_check(guest_tag != null and str(guest_tag.text).find(GUEST_NAME) >= 0 \
+		and str(guest_tag.text).find("▶") >= 0,
+		"e2e: the guest name tag shows the chosen name and local marker")
+	_check(host_tag != null and host_tag.size.x >= 160.0,
+		"e2e: name tags have room for a 16-character name")
 	# The guest replica approaches the authoritative host pose (the cats have
 	# settled on the floor after 1 s). Own cat has no interpolation delay, the
 	# remote one has a small playout delay.
@@ -222,6 +280,9 @@ func _run() -> void:
 		_check(int(host_flow.get_generation()) > 1, "e2e: generation incremented for the new level")
 		_check(int(guest_flow.get_generation()) == int(host_flow.get_generation()), "e2e: both sides share the new generation")
 		_check(guest_flow.get_world().hud.get_coop_row(1) != null, "e2e: guest HUD rebuilt for level 2")
+		_check(guest_flow.get_world().hud.get_coop_label_text(1).find(HOST_NAME) >= 0 \
+			and host_flow.get_world().hud.get_coop_label_text(2).find(GUEST_NAME) >= 0,
+			"e2e: chosen names survive the level transition")
 		_check(not guest_flow.get_world()._last_applied_snapshot.is_empty(), "e2e: guest receives level 2 snapshots")
 		_check(_guest_app.get_game_screen() != null and _guest_app.get_game_screen().get_world() == gw2, "e2e: guest game screen re-attached the level 2 world")
 		_check(_host_app.get_game_screen() != null and _host_app.get_game_screen().get_world() == hw2, "e2e: host game screen re-attached the level 2 world")
@@ -245,6 +306,12 @@ func _run() -> void:
 		_check_eq(host_result.get_heading_text(), "Матч прерван хозяином", "e2e: host cancelled heading")
 		_check_eq(guest_result.get_coop_rows().size(), 2, "e2e: guest result table lists all players")
 		_check_eq(host_result.get_coop_rows().size(), 2, "e2e: host result table lists all players")
+		_check(_rows_contain(guest_result.get_coop_rows(), GUEST_NAME) \
+			and _rows_contain(guest_result.get_coop_rows(), HOST_NAME),
+			"e2e: guest result table shows both chosen names")
+		_check(_rows_contain(host_result.get_coop_rows(), GUEST_NAME) \
+			and _rows_contain(host_result.get_coop_rows(), HOST_NAME),
+			"e2e: host result table shows both chosen names")
 		_check(not str(guest_result.get_heading_text()).find("Ура") >= 0, "e2e: cancellation is not a victory")
 		_check(str(guest_result.get_reason_text()).find("жизн") < 0, "e2e: cancellation is not a defeat")
 		# Host waits for the guest's result_ack, then closes ENet while the
@@ -268,7 +335,8 @@ func _run() -> void:
 		_check(_host_app.network_flow == null, "e2e: host network flow is cleaned up on leaving")
 		# The same host port can be bound again: no listener or sidecar leaks
 		# after the match/lobby was closed.
-		_host_app.request_network_create()
+		entered = await _enter_network_mode(_host_app, "create", HOST_NAME)
+		_check(entered, "e2e: the name dialog is asked again for the fresh lobby")
 		ok = await _wait_until(func() -> bool: return _host_app.get_screen_kind() == "lobby", 4.0)
 		_check(ok, "e2e: the same port can be reused for a new lobby (sockets released)")
 		if ok:

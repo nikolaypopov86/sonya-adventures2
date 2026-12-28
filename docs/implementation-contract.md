@@ -873,15 +873,17 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
   очищают очередь; факты в `waiting_level` отклоняются локально (`invalid_state`), пока
   не начат новый уровень; `poll` останавливается после терминала.
 
-Тесты: `godot/tests/run_net_checks.gd` (протокол, loopback/fault injection, ENet smoke на
-localhost, discovery — 298 проверок), `godot/tests/run_rules_checks.gd` (`HostRulesAdapter`,
+Тесты: `godot/tests/run_net_checks.gd` (протокол, политика имени, loopback/fault injection,
+ENet smoke на localhost, discovery — 317 проверок), `godot/tests/run_rules_checks.gd` (`HostRulesAdapter`,
 `SessionClient` v2, реальный sidecar — 1082 проверки), `godot/tests/run_multiplayer_checks.gd`
 (`NetworkSession`: лобби/цвета/совместимость/барьер/фильтрация/ввод/прыжки/пауза/
-таймауты/финал/fsm/fault injection; `NetworkWorld` host/guest; экраны настроек/лобби/
-подключения/итогов/паузы, 23-уровневый цикл сессии и бюджетные замеры — 930 проверок),
+таймауты/финал/fsm/fault injection, имена и их fallback; `NetworkWorld` host/guest; экраны
+настроек/диалога имени/лобби/подключения/итогов/паузы, 23-уровневый цикл сессии и
+бюджетные замеры и ввод всех допустимых символов с клавиатуры — 1016 проверок),
 `godot/tests/run_lan_e2e_checks.gd` (два App, реальный ENet и реальные Go sidecar'ы на
-localhost, 80 проверок) и `godot/tests/run_lan_23levels_checks.gd` (test-only ускоритель
-всех 23 уровней через реальный сетевой цикл и Go, 221 проверка). Все они входят в цикл
+localhost, имена в лобби/HUD/тегах/итогах, 95 проверок) и `godot/tests/run_lan_23levels_checks.gd`
+(test-only ускоритель всех 23 уровней через реальный сетевой цикл и Go, 225 проверок).
+Все они входят в цикл
 `tools/test.sh` вместе с `run_core_checks.gd`, `run_world_checks.gd` и `run_all.gd`.
 
 ### 7.4. Интеграция: `NetworkWorld` и `NetworkFlow`
