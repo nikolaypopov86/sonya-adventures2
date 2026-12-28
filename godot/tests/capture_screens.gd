@@ -37,6 +37,10 @@ func _capture(file_name: String) -> void:
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var image: Image = root.get_texture().get_image()
+	if image.get_width() != 1440 or image.get_height() != 960:
+		# HiDPI "retina" runs render the 1440x960 logical canvas at 2x. The
+		# reference set is kept at the documented 1440x960 deliverable size.
+		image.resize(1440, 960, Image.INTERPOLATE_LANCZOS)
 	var path := _out_dir.path_join(file_name)
 	var err := image.save_png(path)
 	print("capture %s -> %s (%dx%d) err=%d" % [file_name, path, image.get_width(), image.get_height(), err])
@@ -168,6 +172,10 @@ func _run() -> void:
 		return
 	await _wait(0.2)
 	await _capture("09_player_name_dialog.png")
+	dialog.get_name_field().text = "Аня!"
+	dialog.get_continue_button().pressed.emit()
+	await _wait(0.2)
+	await _capture("14_player_name_dialog_error.png")
 	dialog.get_name_field().text = "Хозяйка Соня"
 	dialog.get_continue_button().pressed.emit()
 	var host_lobby_ok := await _wait_until(func() -> bool: return _app.get_screen_kind() == "lobby", 4.0)
@@ -201,6 +209,11 @@ func _run() -> void:
 		await _finish(1)
 		return
 	var join_screen = _guest_app.get_current_screen()
+	# Wait briefly for the host's real UDP responder so the reference shot
+	# shows a discovered lobby card; otherwise the empty state is captured.
+	await _wait_until(func() -> bool: return join_screen.get_game_buttons().size() > 0, 2.5)
+	await _wait(0.2)
+	await _capture("15_network_join.png")
 	join_screen.get_ip_field().text = "127.0.0.1"
 	join_screen.get_port_field().text = str(NETWORK_PORT)
 	join_screen.get_connect_button().pressed.emit()
@@ -251,13 +264,20 @@ func _run() -> void:
 		await _capture("12_gameplay_network_guest.png")
 		host_flow.host_pause()
 		await _wait_until(func() -> bool:
-			return host_flow.get_phase() == "PAUSED" and guest_flow.get_phase() == "PAUSED", 4.0)
+			return host_flow.get_phase() == "PAUSED" and guest_flow.get_phase() == "PAUSED" \
+				and _guest_app.get_screen_kind() == "network_pause", 4.0)
+		await _wait(0.2)
+		await _capture("16_network_pause_guest.png")
 		host_flow.host_abort_match("host_aborted")
 		var result_ok := await _wait_until(func() -> bool:
 			return _guest_app.get_screen_kind() == "result", 6.0)
 		if result_ok:
 			await _wait(0.3)
 			await _capture("13_result_network_guest.png")
+			if _guest_app.has_method("_show_error_overlay"):
+				_guest_app._show_error_overlay("Не удалось загрузить уровень: проверьте целостность файлов игры.")
+				await _wait(0.3)
+				await _capture("17_error_overlay.png")
 		else:
 			print("FAIL: guest result screen did not appear")
 	else:

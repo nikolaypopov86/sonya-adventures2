@@ -17,6 +17,13 @@
 * **Godot-клиент** (`godot/`) — сцены, ввод, мир (`CharacterBody2D`, `AnimatableBody2D`,
   `RigidBody2D`), камера, HUD, миникарта, звук, экраны меню/настроек/результата.
   GDScript, Compatibility renderer, без autoload-синглтонов.
+* **Интерфейс «Стикербук Сони» (вариант B из `../ui.md`)** — яркий альбомный визуальный
+  язык для всех меню, LAN-экранов, диалогов и результатов: небо с солнцем, облаками,
+  флажками и следами лапок; кремовые карточки-стикеры с толстой тёмно-синей обводкой
+  и жёсткой тенью; коралловый primary, мятные и солнечные акценты. Пиктограммы,
+  фокусные кольца, переключатели и рамка миникарты рисуются кодом; новых внешних
+  ассетов нет. HUD остаётся тёмным и читаемым на любом уровне. Подробности, контраст
+  и галерея — [docs/ui-stickerbook.md](docs/ui-stickerbook.md).
 * **LAN-кооператив 2–4 игроков (v1)** — хост сам играет, физика мира остаётся в Godot
   на хосте, Go-процесс хоста считает правила; гости отправляют только ввод и рисуют
   снимки. Транспорт — ENet/UDP (порт 45454) + автопоиск в LAN (UDP 45455). Сетевой слой,
@@ -135,7 +142,8 @@ godot/
   app/                          App, ProcessSupervisor, SessionClient, InputRouter,
                                 InputSetup, AudioService, ContentCatalog, NetworkFlow
   screens/                      главное меню, настройки, диалог имени персонажа, лобби,
-                                подключение, игровой экран, результат, ошибка
+                                подключение, игровой экран, результат, ошибка;
+                                ui_kit.gd и sticker_*.gd — тема «Стикербук Сони»
   world/                        GameWorld, NetworkWorld, LevelLoader, Player, Pickup,
                                 MovingPlatform, DynamicItem, HUD, MiniMap, текстуры/слои
   content/                      сгенерированные JSON, PNG слоёв и миникарт
@@ -146,7 +154,7 @@ godot/
   tests/                        headless-проверки и e2e-сценарий
 docs/                           protocol.md, content-format.md, lan-multiplayer.md,
                                 parity-report.md, runbook.md, migration-matrix.md,
-                                ADR-001..004, screenshots/
+                                ui-stickerbook.md, ADR-001..004, screenshots/
 build.sh                        сборка + упаковка всего в build/ (без export templates)
 tools/                          build-server.sh, sync-content.sh, test.sh, package.sh
 build/                          результат ./build.sh: переносимый пакет + .tar.gz
@@ -182,11 +190,14 @@ bash tools/test.sh
 
 Скрипт последовательно запускает: `gofmt`-контроль, `go vet ./...`, `go test -race ./...`,
 `sonya-convert -check`, сборку sidecar, `godot --headless --import` и headless-наборы
-`run_core_checks.gd`, `run_world_checks.gd`, `run_net_checks.gd`, `run_all.gd` и LAN-наборы:
+`run_ui_kit_checks.gd`, `run_core_checks.gd`, `run_world_checks.gd`, `run_net_checks.gd`,
+`run_rules_checks.gd`, `run_multiplayer_checks.gd`, `run_lan_e2e_checks.gd`,
+`run_lan_23levels_checks.gd`, `run_all.gd`:
 
 | Набор | Команда | Что проверяет |
 |---|---|---|
 | Go unit/race | `go test -race ./...` | соло-правила, `CoopSession` (все правила, кворум/отложенный кворум, гонки с тикером, 23 уровня на реальном манифесте, рандомизированные инварианты), `coop.*` через `HandleLine` (seq-кэш/replay, валидация, конкурентность), конвертер/палитры/`build_info`/`--check` |
+| Godot UI kit | `godot --headless --path godot --script res://tests/run_ui_kit_checks.gd` | токены «Стикербука Сони», контраст ролевых пар, шрифты, сгенерированные текстуры слайдера/переключателя, кнопка с глифом и двойным фокусным кольцом, бейдж, шесть палитр и стикеров кошки, вписывание итогов для 4 игроков, размеры 17 эталонных скриншотов 1440×960 |
 | Godot core | `godot --headless --path godot --script res://tests/run_core_checks.gd` | InputSetup/InputRouter, ContentCatalog, AudioService, SessionClient v2 с реальным sidecar (очередь, таймауты, отказ), App-сценарии: меню, PausedRun, result, ошибки, восстановление, настройки/цвет |
 | Godot world | `godot --headless --path godot --script res://tests/run_world_checks.gd` | загрузка всех 23 карт, коллизии/слои, предметы, HUD/миникарта, контроллер игрока, палитры, платформы, dynamic items, unlock/respawn/detach |
 | Godot net | `godot --headless --path godot --script res://tests/run_net_checks.gd` | LAN-протокол (encode/decode/схема снимка/совместимость, `player_name` в `join_request`), политика имени (нормализация, алфавит, лимиты, fallback), Loopback с потерями/джиттером/дублями, ENet smoke на localhost, LAN discovery (TTL/дедупликация/сокеты) |
@@ -196,15 +207,20 @@ bash tools/test.sh
 | Godot LAN 23 уровня | `godot --headless --path godot --script res://tests/run_lan_23levels_checks.gd` | test-only ускоритель (только в тестах): все 23 уровня через реальный сетевой цикл — `exit.reached` → кворум Go → `generation++` → барьер загрузки → пересборка миров хоста/гостя → снапшоты; финал — победа и итоговые таблицы у обоих; ручной прогон 23 уровней остаётся в M7 |
 | Godot e2e | `godot --headless --path godot --script res://tests/run_all.gd` | реальный App + GameWorld + sidecar: сбор монет/сердец/фруктов, стена, падение, пауза/продолжение, таймер, переход уровня, поражение, победа на всех 23 уровнях, краш sidecar и восстановление |
 
-Все перечисленные наборы, включая `run_rules_checks.gd`, `run_multiplayer_checks.gd`,
-`run_lan_e2e_checks.gd` и `run_lan_23levels_checks.gd`, входят в цикл `tools/test.sh`. Детерминированные LAN-тесты
+Все перечисленные наборы, включая `run_ui_kit_checks.gd`, `run_rules_checks.gd`,
+`run_multiplayer_checks.gd`, `run_lan_e2e_checks.gd` и `run_lan_23levels_checks.gd`, входят
+в цикл `tools/test.sh`. Детерминированные LAN-тесты
 используют Loopback и не зависят от реальной сети; ENet smoke и e2e проверяют сокетную
 пару на `127.0.0.1` (без внешней сети).
 
 Скриншоты (реальный рендер, 1440×960): `godot --windowed --resolution 1440x960 --path godot
 --script res://tests/capture_screens.gd` → `docs/screenshots/`. Скрипт также снимает
-диалог имени, лобби с именами, сетевой HUD и итоговую таблицу (`09_player_name_dialog.png`–
-`13_result_network_guest.png`), используя два экземпляра App и реальный ENet на localhost.
+диалог имени (обычный и с ошибкой), лобби с именами, экран подключения, сетевой HUD,
+общую паузу, итоговую таблицу и экран ошибки (`09_player_name_dialog.png`,
+`10_lobby_named_host.png`–`17_error_overlay.png`), используя два экземпляра App и
+реальный ENet на localhost. Снимки «до» сохранены в `docs/screenshots/baseline/`.
+На HiDPI-машине скрипт приводит кадр к 1440×960. Описание и таблица контраста —
+[docs/ui-stickerbook.md](docs/ui-stickerbook.md).
 
 Результаты последнего прогона и известные расхождения — в
 [docs/parity-report.md](docs/parity-report.md). Запуск, упаковка и диагностика —

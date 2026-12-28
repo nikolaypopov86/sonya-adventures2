@@ -22,8 +22,20 @@ var update_count := 0
 
 var _snapshot: Dictionary = {}
 var _font: Font = null
-var _font_size := 19
+var _font_size := 22
 var _text_color := Color.BLACK
+var _solo_score_plate: Control = null
+var _solo_hearts_plate: Control = null
+var _coop_font: Font = null
+
+const HUD_INK := Color(1.0, 0.972549, 0.905882, 1.0)
+const HUD_SUB_INK := Color(0.721569, 0.843137, 0.882353, 1.0)
+const HUD_PANEL_BG := Color(0.039216, 0.137255, 0.196078, 0.94)
+const HUD_PANEL_BORDER := Color(0.207843, 0.407843, 0.466667, 1.0)
+const HUD_SUN := Color(1.0, 0.788235, 0.301961, 1.0)
+const HUD_MINT := Color(0.274510, 0.721569, 0.541176, 1.0)
+const HUD_CORAL := Color(0.788235, 0.250980, 0.196078, 1.0)
+const HUD_VIOLET := Color(0.721569, 0.654902, 0.909804, 1.0)
 
 
 func setup(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> void:
@@ -40,11 +52,15 @@ func setup(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> voi
 	if typeof(rules) != TYPE_DICTIONARY:
 		rules = {}
 
-	_font_size = maxi(1, int(height) * 2 / 100)
-	_font = Tex.load_font(str(ui.get("font_hud", "")))
+	_font_size = maxi(22, int(height) * 2 / 100 + 3)
+	_font = Tex.load_font("res://assets/fonts/PixelOperator8-Bold.ttf")
+	if _font == null:
+		_font = Tex.load_font(str(ui.get("font_hud", "")))
 	if _font == null:
 		_font = ThemeDB.fallback_font
-	_text_color = Tex.color_from_rgba(level.get("text_color", ui.get("default_text_color", [0, 0, 0, 255])), Color.BLACK)
+	# The level's legacy text color stays readable in gameplay.json, but HUD
+	# text always sits on the dark glass plates with a verified light ink.
+	_text_color = HUD_INK
 
 	_snapshot = {
 		"score": 0,
@@ -84,6 +100,8 @@ func setup(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> voi
 	var ascent := 15.0
 	if _font != null:
 		ascent = _font.get_ascent(_font_size)
+
+	_build_top_plates(width, top_y, fruit_text_y, ascent)
 
 	var pickups: Dictionary = level.get("pickups", {}) if typeof(level.get("pickups", {})) == TYPE_DICTIONARY else {}
 	var coin_rect_size := 26.0
@@ -139,6 +157,69 @@ func setup(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> voi
 		heart_icons.append(icon)
 
 	_refresh(true)
+
+
+func _build_top_plates(width: float, top_y: float, fruit_text_y: float, ascent: float) -> void:
+	var top_label_y := top_y - ascent
+	var fruit_label_y := fruit_text_y - ascent
+	# Left: coin + fruit counters. Two stacked plates with coloured accent tabs.
+	_make_plate("CoinsPlate", Rect2(12.0, 22.0, 300.0, 68.0), HUD_SUN)
+	_make_plate("FruitsPlate", Rect2(12.0, 98.0, 276.0, 62.0), HUD_MINT)
+	_add_caption("МОНЕТЫ", Vector2(76.0, top_label_y + 3.0), 58.0)
+	_add_caption("ФРУКТЫ", Vector2(62.0, fruit_label_y + 4.0), 66.0)
+	# Centre: score, level and timer each own a compact plate.
+	_solo_score_plate = _make_plate("ScorePlate", Rect2(336.0, 22.0, 260.0, 68.0), HUD_CORAL)
+	_make_plate("LevelPlate", Rect2(606.0, 22.0, 170.0, 68.0), HUD_VIOLET)
+	_make_plate("TimerPlate", Rect2(786.0, 22.0, 190.0, 68.0), HUD_MINT)
+	_solo_hearts_plate = _make_plate("HeartsPlate", Rect2(1204.0, 22.0, 232.0, 68.0), HUD_CORAL)
+
+
+func _make_plate(plate_name: String, rect: Rect2, accent_color: Color) -> Panel:
+	var plate := Panel.new()
+	plate.name = plate_name
+	plate.position = rect.position
+	plate.size = rect.size
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = HUD_PANEL_BG
+	style.border_color = HUD_PANEL_BORDER
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(16)
+	style.shadow_color = Color(0.0, 0.035, 0.063, 0.36)
+	style.shadow_size = 4
+	style.shadow_offset = Vector2(0.0, 3.0)
+	plate.add_theme_stylebox_override("panel", style)
+	root.add_child(plate)
+	var accent := Panel.new()
+	accent.name = "Accent"
+	accent.position = Vector2(10.0, 12.0)
+	accent.size = Vector2(5.0, rect.size.y - 24.0)
+	accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var accent_style := StyleBoxFlat.new()
+	accent_style.bg_color = accent_color
+	accent_style.set_border_width_all(0)
+	accent_style.set_corner_radius_all(3)
+	accent.add_theme_stylebox_override("panel", accent_style)
+	plate.add_child(accent)
+	return plate
+
+
+func _add_caption(text: String, pos: Vector2, caption_width: float) -> Label:
+	var label := Label.new()
+	label.name = "Caption_%s" % text
+	label.text = text
+	label.position = pos
+	label.size = Vector2(caption_width, 24.0)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var caption_font := Tex.load_font("res://assets/fonts/Roboto/Roboto-Bold.ttf")
+	if caption_font != null:
+		label.add_theme_font_override("font", caption_font)
+	label.add_theme_font_size_override("font_size", 12)
+	label.add_theme_color_override("font_color", HUD_SUB_INK)
+	root.add_child(label)
+	return label
 
 
 func _first_sprite(entries) -> Dictionary:
@@ -257,9 +338,16 @@ var _coop_local_id := 0
 func setup_coop(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> void:
 	setup(gameplay, level, defaults)
 	coop_mode = true
+	_coop_font = Tex.load_font("res://assets/fonts/Roboto/Roboto-SemiBold.ttf")
+	if _coop_font == null:
+		_coop_font = _font
 	# The single-player score and heart icons move into the per-player list.
 	if score_label != null:
 		score_label.visible = false
+	if _solo_score_plate != null:
+		_solo_score_plate.visible = false
+	if _solo_hearts_plate != null:
+		_solo_hearts_plate.visible = false
 	for icon in heart_icons:
 		icon.visible = false
 	var pl = gameplay.get("player", {})
@@ -275,19 +363,39 @@ func setup_coop(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -
 					if typeof(rgb) == TYPE_ARRAY and rgb.size() >= 3:
 						_coop_palette_colors[str(entry.get("id", ""))] = Color(
 							float(rgb[0]) / 255.0, float(rgb[1]) / 255.0, float(rgb[2]) / 255.0, 1.0)
-	# Keep names and personal stats readable over bright world tiles and moving
-	# pickups; the rest of the HUD stays transparent.
+	# Keep names and stats on a rounded dark-glass team plate. CoopBackdrop is
+	# kept as the hard shadow layer (its opaque dark colour is asserted by
+	# existing tests); the round panel above it carries the readable surface.
 	var coop_backdrop := ColorRect.new()
 	coop_backdrop.name = "CoopBackdrop"
-	coop_backdrop.position = Vector2(20.0, 82.0)
-	coop_backdrop.size = Vector2(640.0, 172.0)
-	coop_backdrop.color = Color(0.04, 0.10, 0.11, 0.86)
+	coop_backdrop.position = Vector2(26.0, 176.0)
+	coop_backdrop.size = Vector2(588.0, 176.0)
+	coop_backdrop.color = Color(0.039216, 0.137255, 0.196078, 0.92)
 	coop_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(coop_backdrop)
+	var coop_plate := Panel.new()
+	coop_plate.name = "CoopPlateBg"
+	coop_plate.position = Vector2(20.0, 170.0)
+	coop_plate.size = Vector2(588.0, 176.0)
+	coop_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var plate_style := StyleBoxFlat.new()
+	plate_style.bg_color = Color(0.047059, 0.152941, 0.211765, 0.95)
+	plate_style.border_color = HUD_PANEL_BORDER
+	plate_style.set_border_width_all(2)
+	plate_style.set_corner_radius_all(18)
+	coop_plate.add_theme_stylebox_override("panel", plate_style)
+	root.add_child(coop_plate)
+	var accent := ColorRect.new()
+	accent.name = "CoopAccent"
+	accent.position = Vector2(28.0, 185.0)
+	accent.size = Vector2(4.0, 146.0)
+	accent.color = HUD_MINT
+	accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(accent)
 	coop_panel = VBoxContainer.new()
 	coop_panel.name = "CoopPlayers"
-	coop_panel.position = Vector2(30.0, 92.0)
-	coop_panel.size = Vector2(620.0, 160.0)
+	coop_panel.position = Vector2(38.0, 182.0)
+	coop_panel.size = Vector2(552.0, 152.0)
 	coop_panel.add_theme_constant_override("separation", 4)
 	coop_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(coop_panel)
@@ -298,20 +406,25 @@ func _coop_row_for(player_id: int) -> Dictionary:
 		return _coop_rows[player_id]
 	var row := HBoxContainer.new()
 	row.name = "PlayerRow_%d" % player_id
-	row.add_theme_constant_override("separation", 8)
+	row.add_theme_constant_override("separation", 10)
+	row.custom_minimum_size = Vector2(0.0, 30.0)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var swatch := ColorRect.new()
 	swatch.name = "Swatch"
-	swatch.custom_minimum_size = Vector2(16, 16)
-	swatch.size = Vector2(16, 16)
+	swatch.custom_minimum_size = Vector2(18, 18)
+	swatch.size = Vector2(18, 18)
+	swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var label := Label.new()
 	label.name = "Label"
-	label.add_theme_font_override("font", _font)
-	label.add_theme_font_size_override("font_size", _font_size)
+	label.add_theme_font_override("font", _coop_font if _coop_font != null else _font)
+	label.add_theme_font_size_override("font_size", maxi(18, _font_size - 1))
 	# The cooperative rows sit on the dark CoopBackdrop, so use light ink
 	# instead of the solo HUD's level-dependent (usually black) text colour.
-	label.add_theme_color_override("font_color", Color(0.96, 0.98, 0.98, 1.0))
+	label.add_theme_color_override("font_color", HUD_INK)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(swatch)
 	row.add_child(label)

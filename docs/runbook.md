@@ -39,15 +39,17 @@ bash tools/test.sh
 
 Порядок: `gofmt -l` → `go vet ./...` → `go test -race ./...` →
 `go run ./cmd/sonya-convert -check` → `tools/build-server.sh` → `godot --headless --import`
-→ `run_core_checks.gd`, `run_world_checks.gd`, `run_net_checks.gd`,
-`run_rules_checks.gd`, `run_all.gd` (фактический список — в цикле `tools/test.sh`; новые
-наборы подхватываются, если файл есть).
+→ `run_ui_kit_checks.gd`, `run_core_checks.gd`, `run_world_checks.gd`, `run_net_checks.gd`,
+`run_rules_checks.gd`, `run_multiplayer_checks.gd`, `run_lan_e2e_checks.gd`,
+`run_lan_23levels_checks.gd`, `run_all.gd` (фактический список — в цикле
+`tools/test.sh`; новые наборы подхватываются, если файл есть).
 
 Отдельные команды:
 
 ```bash
 go test -race -count=1 ./...
 go run ./cmd/sonya-convert -check
+godot --headless --path godot --script res://tests/run_ui_kit_checks.gd
 godot --headless --path godot --script res://tests/run_core_checks.gd
 godot --headless --path godot --script res://tests/run_world_checks.gd
 godot --headless --path godot --script res://tests/run_net_checks.gd
@@ -56,13 +58,13 @@ godot --headless --path godot --script res://tests/run_multiplayer_checks.gd
 godot --headless --path godot --script res://tests/run_lan_e2e_checks.gd
 godot --headless --path godot --script res://tests/run_lan_23levels_checks.gd
 godot --headless --path godot --script res://tests/run_all.gd
-# скриншоты (нужен дисплей):
+# скриншоты (нужен дисплей; 17 эталонов 1440×960, «до» — в docs/screenshots/baseline/):
 godot --windowed --resolution 1440x960 --path godot --script res://tests/capture_screens.gd
 ```
 
-Ориентиры на момент последней проверки: core 245/0, world 1210 assertions/0, net 298/0,
-rules 1082/0, multiplayer (сессия+мир+UI+бюджеты) 930/0, LAN e2e 80/0,
-LAN 23 уровня 221/0, integration 74/0;
+Ориентиры на момент последней проверки: UI kit 70/0, core 245/0, world 1210 assertions/0,
+net 317/0, rules 1082/0, multiplayer (сессия+мир+UI+бюджеты) 1016/0, LAN e2e 95/0,
+LAN 23 уровня 225/0, integration 74/0;
 Go-тесты — `ok` по всем пакетам (`internal/game` включает кооператив и 23 уровня).
 Точные числа растут вместе с тестами — смотрите итоговую строку каждого набора. В логах
 допустимы ERROR от намеренных `push_error` негативных тестов (`ContentCatalog: cannot
@@ -72,6 +74,15 @@ load level 999`, `GameWorld: ... build failed`), одно сообщение д�
 Тест core с временным shell-скриптом использует `user://`, а при недоступности
 пользовательского каталога (ограниченная CI-песочница) откатывается на игнорируемый
 `godot/.tmp_tests/`, поэтому проходит и там.
+
+Визуальный слой всех экранов вне уровня и HUD — «Стикербук Сони» (вариант B из
+`../ui.md`): токены, контраст, компоненты и галерея описаны в
+[ui-stickerbook.md](ui-stickerbook.md). `run_ui_kit_checks.gd` проверяет палитру и
+WCAG-пары, шрифты, сгенерированные текстуры, стикер-компоненты, шесть палитр кошки,
+вписывание итогов для четырёх игроков и размеры всех 17 PNG. При изменении интерфейса
+сначала переснимите эталоны `capture_screens.gd`, затем запускайте UI kit и полный
+`tools/test.sh`. На HiDPI-машине скрипт съёмки сам приводит кадр к 1440×960; прежние
+скриншоты сохранены в `docs/screenshots/baseline/` для сравнения «до/после».
 
 LAN-тесты (`run_net_checks.gd`, `run_rules_checks.gd`, `run_multiplayer_checks.gd`,
 `run_lan_e2e_checks.gd`) работают без реальной сети: детерминированные тесты двигают

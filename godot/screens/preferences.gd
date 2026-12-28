@@ -1,29 +1,26 @@
 extends Control
-## Preferences: two columns. Left — volumes and toggles (as before); right —
-## cat colour (six palettes with a preview) and the network section. Changes
-## apply immediately and live in memory only.
+## Preferences — two bright sticker cards: "Звук и экран" and "Соня и сеть".
+## Logic, signals, public getters and focus graphs stay compatible; only the
+## layout and material changed to Stickerbook.
 
 const UiKit := preload("res://screens/ui_kit.gd")
-const Tex = preload("res://world/texture_util.gd")
 
 const LOGICAL_WIDTH := 1440.0
 const LOGICAL_HEIGHT := 960.0
-const SLIDER_WIDTH := 1440.0 / 4.2
-const BUTTON_SIZE := Vector2(360, 64)
-const COLUMN_WIDTH := 520.0
-const LEFT_COLUMN_X := 120.0
-const RIGHT_COLUMN_X := 800.0
-const COLUMNS_TOP := 250.0
-const ROW_SEPARATION := 22
-const GROUP_INNER_SEPARATION := 8
-const PALETTE_BUTTON_SIZE := Vector2(232, 48)
+const CARD_TOP := 160.0
+const CARD_HEIGHT := 708.0
+const LEFT_CARD_X := 72.0
+const LEFT_CARD_WIDTH := 622.0
+const RIGHT_CARD_X := 722.0
+const RIGHT_CARD_WIDTH := 646.0
+const PALETTE_BUTTON_SIZE := Vector2(196, 46)
 const PALETTE_GRID_COLUMNS := 2
-const PREVIEW_SIZE := 128.0
-const NETWORK_BUTTON_SIZE := Vector2(232, 56)
-const TITLE_CENTER_Y := 150.0
+const PREVIEW_SIZE := 118.0
+const TITLE_CENTER_Y := 78.0
 
 var app = null
 
+var _gameplay: Dictionary = {}
 var _sound_slider: HSlider = null
 var _music_slider: HSlider = null
 var _timer_toggle: CheckButton = null
@@ -36,8 +33,8 @@ var _title_label: Label = null
 var _palette_label: Label = null
 var _palette_preview: TextureRect = null
 var _palette_grid: GridContainer = null
-var _palette_buttons: Dictionary = {}      # palette id -> Button
-var _palette_order: Array = []             # ids in visual order
+var _palette_buttons: Dictionary = {}
+var _palette_order: Array = []
 var _palette_entries: Array = []
 var _selected_palette := "orange"
 var _network_label: Label = null
@@ -53,140 +50,38 @@ func _ready() -> void:
 
 func _build() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	var gameplay: Dictionary = app.catalog.load_gameplay() if app != null else {}
-	theme = UiKit.make_theme(gameplay)
-	UiKit.add_background(self, gameplay)
+	_gameplay = app.catalog.load_gameplay() if app != null else {}
+	theme = UiKit.make_theme(_gameplay)
+	UiKit.add_background(self, _gameplay, "cards")
+	_palette_entries = _load_palette_entries(_gameplay)
+	_selected_palette = _initial_palette(app.preferences if app != null else {})
 
-	_title_label = UiKit.make_label("Приключения кошки Сони", UiKit.TITLE_FONT_SIZE)
-	_title_label.position = Vector2(0, TITLE_CENTER_Y - 40.0)
-	_title_label.size = Vector2(LOGICAL_WIDTH, 80)
+	# --- page heading ----------------------------------------------------
+	var heading_icon := UiKit.make_icon_tile("gear", UiKit.SUN, UiKit.INK, 64.0, 20)
+	heading_icon.position = Vector2(72, 40)
+	add_child(heading_icon)
+	_title_label = UiKit.make_label("Настройки", 64, UiKit.INK, "display", HORIZONTAL_ALIGNMENT_LEFT)
+	_title_label.name = "Title"
+	_title_label.position = Vector2(154, 30)
+	_title_label.size = Vector2(760, 86)
+	UiKit.add_outline(_title_label, 9, UiKit.CARD)
+	UiKit.add_shadow(_title_label, Vector2(4, 5))
 	add_child(_title_label)
+	var subtitle := UiKit.make_label(
+		"Звук, экран и твоя Соня — всё под рукой", 21, UiKit.INK, "semi", HORIZONTAL_ALIGNMENT_LEFT
+	)
+	subtitle.name = "Subtitle"
+	subtitle.position = Vector2(158, 112)
+	subtitle.size = Vector2(760, 32)
+	UiKit.add_outline(subtitle, 4, UiKit.CARD)
+	add_child(subtitle)
+	var page_badge := UiKit.make_badge("Стикербук Сони", "sun", "sparkle", 18)
+	page_badge.position = Vector2(1216, 48)
+	add_child(page_badge)
 
 	var prefs: Dictionary = app.preferences if app != null else {}
-	var left := VBoxContainer.new()
-	left.name = "PreferencesColumn"
-	left.add_theme_constant_override("separation", ROW_SEPARATION)
-	left.position = Vector2(LEFT_COLUMN_X, COLUMNS_TOP)
-	left.custom_minimum_size = Vector2(COLUMN_WIDTH, 0)
-	add_child(left)
-
-	# --- volume sliders -------------------------------------------------
-	var sound_group := _build_slider_group(
-		"Громкость эффектов", float(prefs.get("sound_volume", 1.0)), gameplay
-	)
-	left.add_child(sound_group["group"])
-	_sound_slider = sound_group["slider"]
-
-	var music_group := _build_slider_group(
-		"Громкость музыки", float(prefs.get("music_volume", 1.0)), gameplay
-	)
-	left.add_child(music_group["group"])
-	_music_slider = music_group["slider"]
-
-	# --- toggles ---------------------------------------------------------
-	var timer_group := _build_toggle_group("Игра с таймером", bool(prefs.get("timer_enabled", false)), gameplay)
-	left.add_child(timer_group["group"])
-	_timer_toggle = timer_group["toggle"]
-
-	var fullscreen_group := _build_toggle_group("Полный экран", bool(prefs.get("fullscreen", true)), gameplay)
-	left.add_child(fullscreen_group["group"])
-	_fullscreen_toggle = fullscreen_group["toggle"]
-
-	var vsync_group := _build_toggle_group("Вертикальная синхронизация", bool(prefs.get("vsync", true)), gameplay)
-	left.add_child(vsync_group["group"])
-	_vsync_toggle = vsync_group["toggle"]
-
-	# --- back button -----------------------------------------------------
-	var back_holder := HBoxContainer.new()
-	back_holder.alignment = BoxContainer.ALIGNMENT_CENTER
-	_back_button = UiKit.make_button("Назад", gameplay, BUTTON_SIZE)
-	back_holder.add_child(_back_button)
-	left.add_child(back_holder)
-
-	# --- right column: cat colour ---------------------------------------
-	var right := VBoxContainer.new()
-	right.name = "PreferencesRightColumn"
-	right.add_theme_constant_override("separation", 14)
-	right.position = Vector2(RIGHT_COLUMN_X, COLUMNS_TOP)
-	right.custom_minimum_size = Vector2(COLUMN_WIDTH, 0)
-	add_child(right)
-
-	_palette_label = UiKit.make_label("Цвет кошки", UiKit.menu_font_size(gameplay) + 6)
-	_palette_label.name = "PaletteLabel"
-	_palette_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	right.add_child(_palette_label)
-
-	_palette_entries = _load_palette_entries(gameplay)
-	_selected_palette = _initial_palette(prefs)
-
-	var palette_row := HBoxContainer.new()
-	palette_row.name = "PaletteRow"
-	palette_row.add_theme_constant_override("separation", 16)
-	right.add_child(palette_row)
-
-	var preview_holder := Control.new()
-	preview_holder.custom_minimum_size = Vector2(PREVIEW_SIZE + 16.0, PREVIEW_SIZE + 16.0)
-	palette_row.add_child(preview_holder)
-	_palette_preview = TextureRect.new()
-	_palette_preview.name = "PalettePreview"
-	_palette_preview.position = Vector2(8, 8)
-	_palette_preview.size = Vector2(PREVIEW_SIZE, PREVIEW_SIZE)
-	_palette_preview.custom_minimum_size = Vector2(PREVIEW_SIZE, PREVIEW_SIZE)
-	_palette_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_palette_preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_palette_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	preview_holder.add_child(_palette_preview)
-
-	_palette_grid = GridContainer.new()
-	_palette_grid.name = "PaletteGrid"
-	_palette_grid.columns = PALETTE_GRID_COLUMNS
-	_palette_grid.add_theme_constant_override("h_separation", 10)
-	_palette_grid.add_theme_constant_override("v_separation", 8)
-	palette_row.add_child(_palette_grid)
-	_build_palette_buttons(gameplay)
-
-	# --- right column: network ------------------------------------------
-	_network_label = UiKit.make_label("Сетевая игра", UiKit.menu_font_size(gameplay) + 6)
-	_network_label.name = "NetworkLabel"
-	_network_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	right.add_child(_network_label)
-
-	var network_row := HBoxContainer.new()
-	network_row.name = "NetworkButtons"
-	network_row.add_theme_constant_override("separation", 12)
-	right.add_child(network_row)
-	_network_create_button = UiKit.make_button("Создать игру", gameplay, NETWORK_BUTTON_SIZE)
-	_network_create_button.name = "CreateGameButton"
-	_network_join_button = UiKit.make_button("Подключиться", gameplay, NETWORK_BUTTON_SIZE)
-	_network_join_button.name = "JoinGameButton"
-	network_row.add_child(_network_create_button)
-	network_row.add_child(_network_join_button)
-
-	var port_row := HBoxContainer.new()
-	port_row.name = "NetworkPortRow"
-	port_row.add_theme_constant_override("separation", 10)
-	var port_label := UiKit.make_label("Порт для создания игры", UiKit.menu_font_size(gameplay))
-	port_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	port_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	port_row.add_child(port_label)
-	_network_port_field = LineEdit.new()
-	_network_port_field.name = "NetworkPortField"
-	_network_port_field.text = str(int(prefs.get("network_port", 45454)))
-	_network_port_field.max_length = 5
-	_network_port_field.custom_minimum_size = Vector2(110, 44)
-	_network_port_field.focus_mode = Control.FOCUS_ALL
-	_network_port_field.add_theme_font_size_override("font_size", UiKit.menu_font_size(gameplay) + 2)
-	port_row.add_child(_network_port_field)
-	right.add_child(port_row)
-
-	_network_hint = UiKit.make_label(
-		"Локальная сеть (LAN): 2–4 игрока, порт 45454", UiKit.menu_font_size(gameplay) - 4
-	)
-	_network_hint.name = "NetworkHint"
-	_network_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_network_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_network_hint.custom_minimum_size = Vector2(COLUMN_WIDTH, 0)
-	right.add_child(_network_hint)
+	_build_sound_card(prefs)
+	_build_cat_network_card(prefs)
 
 	_focusables = [_sound_slider, _music_slider, _timer_toggle, _fullscreen_toggle, _vsync_toggle, _back_button]
 	_wire_focus()
@@ -208,23 +103,255 @@ func _build() -> void:
 		call_deferred("_safe_grab_focus", _focusables[0])
 
 
+func _build_section_header(
+		icon_kind: String, icon_fill: Color, icon_tint: Color, title_text: String, subtitle_text: String
+) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(UiKit.make_icon_tile(icon_kind, icon_fill, icon_tint, 58.0, 18))
+	var text_column := VBoxContainer.new()
+	text_column.add_theme_constant_override("separation", 0)
+	text_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text_column.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(text_column)
+	var title := UiKit.make_label(title_text, 29, UiKit.INK, "bold", HORIZONTAL_ALIGNMENT_LEFT)
+	title.name = "SectionTitle"
+	text_column.add_child(title)
+	var subtitle := UiKit.make_label(subtitle_text, 18, UiKit.INK_SOFT, "regular", HORIZONTAL_ALIGNMENT_LEFT)
+	text_column.add_child(subtitle)
+	return row
+
+
+func _build_sound_card(prefs: Dictionary) -> void:
+	var card := UiKit.make_card(30, UiKit.CARD, UiKit.INK, 5, 28.0, 22.0, Vector2(8.0, 8.0))
+	card.name = "SoundCard"
+	card.position = Vector2(LEFT_CARD_X, CARD_TOP)
+	card.size = Vector2(LEFT_CARD_WIDTH, CARD_HEIGHT)
+	add_child(card)
+
+	var column := VBoxContainer.new()
+	column.name = "PreferencesColumn"
+	column.add_theme_constant_override("separation", 10)
+	card.add_child(column)
+	column.add_child(_build_section_header("sound", UiKit.SUN, UiKit.INK, "Звук и экран", "Настрой громкость и удобство игры"))
+	column.add_child(UiKit.make_divider())
+
+	var sound_group := _build_slider_group(
+		"Громкость эффектов", float(prefs.get("sound_volume", 1.0)), "sound", UiKit.CORAL, UiKit.WHITE
+	)
+	column.add_child(sound_group["group"])
+	_sound_slider = sound_group["slider"]
+
+	var music_group := _build_slider_group(
+		"Громкость музыки", float(prefs.get("music_volume", 1.0)), "music", UiKit.VIOLET, UiKit.WHITE
+	)
+	column.add_child(music_group["group"])
+	_music_slider = music_group["slider"]
+
+	column.add_child(UiKit.make_divider())
+
+	var timer_group := _build_toggle_group("Игра с таймером", bool(prefs.get("timer_enabled", false)), "timer", UiKit.MINT)
+	column.add_child(timer_group["group"])
+	_timer_toggle = timer_group["toggle"]
+
+	var fullscreen_group := _build_toggle_group("Полный экран", bool(prefs.get("fullscreen", true)), "screen", UiKit.SUN)
+	column.add_child(fullscreen_group["group"])
+	_fullscreen_toggle = fullscreen_group["toggle"]
+
+	var vsync_group := _build_toggle_group(
+		"Вертикальная синхронизация", bool(prefs.get("vsync", true)), "vsync", UiKit.VIOLET_LIGHT
+	)
+	column.add_child(vsync_group["group"])
+	_vsync_toggle = vsync_group["toggle"]
+
+	var left_tip_row := HBoxContainer.new()
+	left_tip_row.name = "SoundTipRow"
+	left_tip_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	column.add_child(left_tip_row)
+	left_tip_row.add_child(UiKit.make_pill(
+		"Изменения применяются сразу", "check", UiKit.MINT_PALE, UiKit.INK, 17, 15, 15.0, 8.0, false
+	))
+
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(spacer)
+
+	var footer := HBoxContainer.new()
+	footer.name = "BackRow"
+	footer.add_theme_constant_override("separation", 14)
+	footer.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_back_button = UiKit.make_button("Назад", _gameplay, Vector2(224, 60), "secondary", "back", 22)
+	_back_button.name = "BackButton"
+	footer.add_child(_back_button)
+	var footer_spacer := Control.new()
+	footer_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	footer.add_child(footer_spacer)
+	footer.add_child(UiKit.make_icon_tile("paw", UiKit.MINT, UiKit.INK, 38.0, 12))
+	footer.add_child(UiKit.make_icon_tile("heart", UiKit.CORAL, UiKit.WHITE, 38.0, 12))
+	footer.add_child(UiKit.make_icon_tile("star", UiKit.SUN, UiKit.INK, 38.0, 12))
+	column.add_child(footer)
+
+
+func _build_cat_network_card(prefs: Dictionary) -> void:
+	var card := UiKit.make_card(30, UiKit.CARD, UiKit.INK, 5, 28.0, 22.0, Vector2(8.0, 8.0))
+	card.name = "CatNetworkCard"
+	card.position = Vector2(RIGHT_CARD_X, CARD_TOP)
+	card.size = Vector2(RIGHT_CARD_WIDTH, CARD_HEIGHT)
+	add_child(card)
+
+	var column := VBoxContainer.new()
+	column.name = "PreferencesRightColumn"
+	column.add_theme_constant_override("separation", 8)
+	card.add_child(column)
+	column.add_child(_build_section_header(
+		"palette", UiKit.VIOLET, UiKit.WHITE, "Соня и сеть", "Выбери окрас и позови друзей"
+	))
+	column.add_child(UiKit.make_divider())
+
+	var palette_header := HBoxContainer.new()
+	palette_header.alignment = BoxContainer.ALIGNMENT_BEGIN
+	palette_header.add_theme_constant_override("separation", 8)
+	column.add_child(palette_header)
+	_palette_label = UiKit.make_label("Цвет кошки", 22, UiKit.INK, "bold", HORIZONTAL_ALIGNMENT_LEFT)
+	_palette_label.name = "PaletteLabel"
+	_palette_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	palette_header.add_child(_palette_label)
+	palette_header.add_child(UiKit.make_badge("6 окрасок", "light", "palette", 15))
+
+	var palette_row := HBoxContainer.new()
+	palette_row.name = "PaletteRow"
+	palette_row.add_theme_constant_override("separation", 14)
+	palette_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	column.add_child(palette_row)
+
+	var preview_panel := UiKit.make_card(28, UiKit.SUN_PALE, UiKit.INK, 3, 9.0, 9.0, Vector2(4.0, 4.0))
+	preview_panel.name = "PalettePreviewCard"
+	preview_panel.custom_minimum_size = Vector2(140.0, 144.0)
+	preview_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	palette_row.add_child(preview_panel)
+	_palette_preview = TextureRect.new()
+	_palette_preview.name = "PalettePreview"
+	_palette_preview.custom_minimum_size = Vector2(PREVIEW_SIZE, PREVIEW_SIZE)
+	_palette_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_palette_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_palette_preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_palette_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview_panel.add_child(_palette_preview)
+
+	_palette_grid = GridContainer.new()
+	_palette_grid.name = "PaletteGrid"
+	_palette_grid.columns = PALETTE_GRID_COLUMNS
+	_palette_grid.add_theme_constant_override("h_separation", 10)
+	_palette_grid.add_theme_constant_override("v_separation", 8)
+	_palette_grid.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	palette_row.add_child(_palette_grid)
+	_build_palette_buttons(_gameplay)
+
+	column.add_child(UiKit.make_divider())
+
+	var network_header := HBoxContainer.new()
+	network_header.alignment = BoxContainer.ALIGNMENT_BEGIN
+	network_header.add_theme_constant_override("separation", 8)
+	column.add_child(network_header)
+	_network_label = UiKit.make_label("Сетевая игра", 22, UiKit.INK, "bold", HORIZONTAL_ALIGNMENT_LEFT)
+	_network_label.name = "NetworkLabel"
+	_network_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	network_header.add_child(_network_label)
+	network_header.add_child(UiKit.make_badge("LAN • 2–4", "mint", "network", 15))
+
+	var network_row := HBoxContainer.new()
+	network_row.name = "NetworkButtons"
+	network_row.add_theme_constant_override("separation", 12)
+	column.add_child(network_row)
+	_network_create_button = UiKit.make_button(
+		"Создать игру", _gameplay, Vector2(276, 60), "primary", "play", 21
+	)
+	_network_create_button.name = "CreateGameButton"
+	_network_create_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_network_join_button = UiKit.make_button(
+		"Подключиться", _gameplay, Vector2(276, 60), "secondary", "network", 21
+	)
+	_network_join_button.name = "JoinGameButton"
+	_network_join_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	network_row.add_child(_network_create_button)
+	network_row.add_child(_network_join_button)
+
+	var port_row := HBoxContainer.new()
+	port_row.name = "NetworkPortRow"
+	port_row.add_theme_constant_override("separation", 10)
+	port_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	var port_label := UiKit.make_label("Порт для создания игры", 19, UiKit.INK, "semi", HORIZONTAL_ALIGNMENT_LEFT)
+	port_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	port_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	port_row.add_child(port_label)
+	_network_port_field = LineEdit.new()
+	_network_port_field.name = "NetworkPortField"
+	_network_port_field.text = str(int(prefs.get("network_port", 45454)))
+	_network_port_field.max_length = 5
+	_network_port_field.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_network_port_field.custom_minimum_size = Vector2(118, 50)
+	_network_port_field.focus_mode = Control.FOCUS_ALL
+	_network_port_field.add_theme_font_size_override("font_size", 22)
+	UiKit.add_focus_ring(_network_port_field)
+	port_row.add_child(_network_port_field)
+	column.add_child(port_row)
+
+	var hint_row := HBoxContainer.new()
+	hint_row.name = "NetworkHintRow"
+	hint_row.add_theme_constant_override("separation", 8)
+	hint_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	column.add_child(hint_row)
+	var hint_icon := UiKit.make_glyph("info", UiKit.INK_SOFT, 20.0)
+	hint_icon.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	hint_row.add_child(hint_icon)
+	_network_hint = UiKit.make_label(
+		"Локальная сеть (LAN): 2–4 игрока, порт 45454. Все игроки — одной сборки.",
+		16, UiKit.INK_SOFT, "regular", HORIZONTAL_ALIGNMENT_LEFT
+	)
+	_network_hint.name = "NetworkHint"
+	_network_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_network_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_network_hint.custom_minimum_size = Vector2(0, 38)
+	hint_row.add_child(_network_hint)
+
+	var sticker_row := HBoxContainer.new()
+	sticker_row.name = "CatStickerRow"
+	sticker_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	sticker_row.add_theme_constant_override("separation", 10)
+	column.add_child(sticker_row)
+	sticker_row.add_child(UiKit.make_icon_tile("star", UiKit.SUN, UiKit.INK, 42.0, 13))
+	sticker_row.add_child(UiKit.make_icon_tile("heart", UiKit.CORAL, UiKit.WHITE, 42.0, 13))
+	sticker_row.add_child(UiKit.make_icon_tile("paw", UiKit.MINT, UiKit.INK, 42.0, 13))
+	sticker_row.add_child(UiKit.make_icon_tile("sparkle", UiKit.VIOLET_LIGHT, UiKit.INK, 42.0, 13))
+
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(spacer)
+
+	var footer_row := HBoxContainer.new()
+	footer_row.name = "PreferencesFooter"
+	footer_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	column.add_child(footer_row)
+	var footer_pill := UiKit.make_pill(
+		"Настройки действуют до выхода из игры", "info", UiKit.CARD_ALT, UiKit.INK, 15, 13, 14.0, 6.0, false
+	)
+	footer_row.add_child(footer_pill)
+
+
 func _load_palette_entries(gameplay: Dictionary) -> Array:
-	var pl = gameplay.get("player", {})
-	if typeof(pl) == TYPE_DICTIONARY:
-		var palettes = pl.get("palettes", [])
-		if typeof(palettes) == TYPE_ARRAY and not palettes.is_empty():
-			var out: Array = []
-			for entry in palettes:
-				if typeof(entry) == TYPE_DICTIONARY and str(entry.get("id", "")) != "":
-					out.append(entry)
-			if not out.is_empty():
-				return out
-		var prefix := str(pl.get("sprite_prefix", "res://assets/tilesets/cat/cat"))
-		return [{
-			"id": "orange", "title": "Рыжая", "sprite_prefix": prefix,
-			"colors": {"shadow": [190, 93, 27], "main": [207, 101, 29], "light": [223, 113, 38]},
-		}]
-	return []
+	var out: Array = UiKit.palette_entries(gameplay)
+	if not out.is_empty():
+		return out
+	return [{
+		"id": "orange", "title": "Рыжая",
+		"sprite_prefix": "res://assets/tilesets/cat/cat",
+		"colors": {"shadow": [190, 93, 27], "main": [207, 101, 29], "light": [223, 113, 38]},
+	}]
 
 
 func _initial_palette(prefs: Dictionary) -> String:
@@ -238,10 +365,9 @@ func _initial_palette(prefs: Dictionary) -> String:
 func _build_palette_buttons(gameplay: Dictionary) -> void:
 	for entry in _palette_entries:
 		var id := str(entry.get("id", ""))
-		var button := UiKit.make_button(str(entry.get("title", id)), gameplay, PALETTE_BUTTON_SIZE)
+		var button := UiKit.make_button(str(entry.get("title", id)), gameplay, PALETTE_BUTTON_SIZE, "palette", "", 18)
 		button.name = "Palette_%s" % id
 		button.icon = _palette_swatch(id)
-		button.add_theme_font_size_override("font_size", UiKit.menu_font_size(gameplay) - 2)
 		button.pressed.connect(func() -> void: _select_palette(id))
 		_palette_grid.add_child(button)
 		_palette_buttons[id] = button
@@ -249,22 +375,11 @@ func _build_palette_buttons(gameplay: Dictionary) -> void:
 
 
 func _palette_swatch(id: String) -> Texture2D:
-	var color := _palette_color(id, "main")
-	var img := Image.create(12, 12, false, Image.FORMAT_RGBA8)
-	img.fill(color)
-	return ImageTexture.create_from_image(img)
+	return UiKit.make_swatch_texture(_palette_color(id, "main"), 22, UiKit.INK)
 
 
 func _palette_color(id: String, role: String) -> Color:
-	for entry in _palette_entries:
-		if str(entry.get("id", "")) != id:
-			continue
-		var colors = entry.get("colors", {})
-		if typeof(colors) == TYPE_DICTIONARY:
-			var rgb = colors.get(role, null)
-			if typeof(rgb) == TYPE_ARRAY and rgb.size() >= 3:
-				return Color(float(rgb[0]) / 255.0, float(rgb[1]) / 255.0, float(rgb[2]) / 255.0, 1.0)
-	return Color(0.81, 0.39, 0.11, 1.0)
+	return UiKit.palette_color({"player": {"palettes": _palette_entries}}, id, role)
 
 
 func _palette_prefix(id: String) -> String:
@@ -291,73 +406,78 @@ func _select_palette(id: String) -> void:
 
 
 func _refresh_palette_ui() -> void:
-	# The selected palette is marked by a text sign as well as by the preview,
-	# so the state is readable without relying on colour.
+	# The selected palette is marked by a text sign as well as by its colour.
 	for id in _palette_order:
 		var button: Button = _palette_buttons.get(id, null)
 		if button == null:
 			continue
 		var selected: bool = id == _selected_palette
 		button.text = ("✓ " if selected else "") + _palette_title(id)
-		var style := StyleBoxFlat.new()
-		style.bg_color = Color(0.30, 0.47, 0.47, 1.0) if selected else Color(0.184314, 0.309804, 0.309804, 1.0)
-		style.border_color = Color(1, 1, 1, 1) if selected else Color(1, 1, 1, 0.0)
-		style.set_border_width_all(2 if selected else 0)
-		style.set_corner_radius_all(0)
-		style.content_margin_left = 12.0
-		style.content_margin_right = 12.0
-		style.content_margin_top = 6.0
-		style.content_margin_bottom = 6.0
-		button.add_theme_stylebox_override("normal", style)
+		UiKit.style_palette_button(button, selected)
 	if _palette_preview != null and is_instance_valid(_palette_preview):
-		var prefix := _palette_prefix(_selected_palette)
-		var tex: Texture2D = null
-		if prefix != "":
-			tex = Tex.load_texture("%s_idle0.png" % prefix)
-		_palette_preview.texture = tex
+		var gameplay_arg := {"player": {"palettes": _palette_entries}}
+		_palette_preview.texture = UiKit.cat_sticker_texture(gameplay_arg, _selected_palette, "idle0")
 
 
-func _build_slider_group(label_text: String, value: float, gameplay: Dictionary) -> Dictionary:
+func _build_slider_group(
+		label_text: String, value: float, icon_kind: String, fill: Color, icon_tint: Color
+) -> Dictionary:
 	var group := VBoxContainer.new()
-	group.add_theme_constant_override("separation", GROUP_INNER_SEPARATION)
-	var label := UiKit.make_label(label_text, UiKit.menu_font_size(gameplay))
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	group.add_child(label)
+	group.add_theme_constant_override("separation", 6)
+	var top_row := HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 10)
+	group.add_child(top_row)
+	var label := UiKit.make_label(label_text, 21, UiKit.INK, "semi", HORIZONTAL_ALIGNMENT_LEFT)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_row.add_child(label)
+	var value_label := UiKit.make_label("%d / 10" % int(round(clampf(value, 0.0, 1.0) * 10.0)), 20, UiKit.INK, "bold", HORIZONTAL_ALIGNMENT_RIGHT)
+	value_label.name = "SliderValue"
+	value_label.custom_minimum_size = Vector2(72, 0)
+	top_row.add_child(value_label)
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
+	row.add_theme_constant_override("separation", 12)
 	row.alignment = BoxContainer.ALIGNMENT_BEGIN
-	var min_label := UiKit.make_label("0", UiKit.menu_font_size(gameplay))
-	var max_label := UiKit.make_label("10", UiKit.menu_font_size(gameplay))
+	group.add_child(row)
+	row.add_child(UiKit.make_icon_tile(icon_kind, fill, icon_tint, 46.0, 14))
 	var slider := HSlider.new()
 	slider.min_value = 0.0
 	slider.max_value = 1.0
 	slider.step = 0.1
 	slider.value = clampf(value, 0.0, 1.0)
-	slider.custom_minimum_size = Vector2(SLIDER_WIDTH, 32)
+	slider.custom_minimum_size = Vector2(0.0, 42.0)
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	slider.focus_mode = Control.FOCUS_ALL
 	slider.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	row.add_child(min_label)
+	UiKit.add_focus_ring(slider)
 	row.add_child(slider)
-	row.add_child(max_label)
-	group.add_child(row)
-	return {"group": group, "slider": slider}
+	slider.value_changed.connect(func(v: float) -> void:
+		value_label.text = "%d / 10" % int(round(v * 10.0)))
+	return {"group": group, "slider": slider, "value_label": value_label}
 
 
-func _build_toggle_group(label_text: String, value: bool, gameplay: Dictionary) -> Dictionary:
+func _build_toggle_group(label_text: String, value: bool, icon_kind: String, tile_fill: Color) -> Dictionary:
 	var group := HBoxContainer.new()
-	group.add_theme_constant_override("separation", 10)
+	group.add_theme_constant_override("separation", 12)
 	group.alignment = BoxContainer.ALIGNMENT_BEGIN
-	var label := UiKit.make_label(label_text, UiKit.menu_font_size(gameplay))
+	group.add_child(UiKit.make_icon_tile(icon_kind, tile_fill, UiKit.INK, 46.0, 14))
+	var label := UiKit.make_label(label_text, 21, UiKit.INK, "semi", HORIZONTAL_ALIGNMENT_LEFT)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	group.add_child(label)
+	var state_label := UiKit.make_label("Вкл" if value else "Выкл", 18, UiKit.INK_SOFT, "bold", HORIZONTAL_ALIGNMENT_RIGHT)
+	state_label.custom_minimum_size = Vector2(42, 0)
+	state_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	group.add_child(state_label)
 	var toggle := CheckButton.new()
 	toggle.button_pressed = value
 	toggle.focus_mode = Control.FOCUS_ALL
-	toggle.custom_minimum_size = Vector2(48, 32)
+	toggle.custom_minimum_size = Vector2(70, 42)
 	toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	group.add_child(label)
+	UiKit.add_focus_ring(toggle)
+	toggle.toggled.connect(func(pressed: bool) -> void:
+		state_label.text = "Вкл" if pressed else "Выкл")
 	group.add_child(toggle)
 	return {"group": group, "toggle": toggle}
 
@@ -365,8 +485,7 @@ func _build_toggle_group(label_text: String, value: bool, gameplay: Dictionary) 
 func _wire_focus() -> void:
 	# Left column keeps the original wrapping up/down chain: sliders keep
 	# left/right for value changes. The right column is a second wrapping
-	# chain (palette buttons, then the network buttons); left/right crosses
-	# between the columns.
+	# chain (palette buttons, then the network controls); left/right crosses.
 	var count := _focusables.size()
 	for i in count:
 		var node: Control = _focusables[i]
