@@ -64,6 +64,7 @@ var spawn := Vector2.ZERO
 var player_z := 0
 var _wall_unlocked := false
 var _minimap_texture: Texture2D = null
+var _hud_opacity := 0.92
 
 # injected
 var _catalog = null
@@ -142,7 +143,10 @@ func _read_roster_entries(p_roster: Array, fallback_colors: Dictionary) -> void:
 	roster.sort_custom(func(a, b) -> bool: return int(a["player_id"]) < int(b["player_id"]))
 
 
-func configure_host(catalog, p_level_number: int, p_roster: Array, p_local_player_id: int, input_router, rules, net, audio, p_match_id: String = "") -> void:
+func configure_host(
+		catalog, p_level_number: int, p_roster: Array, p_local_player_id: int, input_router,
+		rules, net, audio, p_match_id: String = "", p_hud_opacity: float = 0.92
+) -> void:
 	role = "host"
 	_catalog = catalog
 	level_number = p_level_number
@@ -153,6 +157,7 @@ func configure_host(catalog, p_level_number: int, p_roster: Array, p_local_playe
 	_net = net
 	_audio = audio
 	match_id = p_match_id
+	_hud_opacity = clampf(p_hud_opacity, 0.2, 1.0)
 	_configured = true
 	_active = true
 	_view = {}
@@ -165,7 +170,10 @@ func configure_host(catalog, p_level_number: int, p_roster: Array, p_local_playe
 		_build()
 
 
-func configure_guest(catalog, p_level_number: int, p_roster: Array, p_local_player_id: int, input_router, net, audio) -> void:
+func configure_guest(
+		catalog, p_level_number: int, p_roster: Array, p_local_player_id: int, input_router,
+		net, audio, p_hud_opacity: float = 0.92
+) -> void:
 	role = "guest"
 	_catalog = catalog
 	level_number = p_level_number
@@ -174,6 +182,7 @@ func configure_guest(catalog, p_level_number: int, p_roster: Array, p_local_play
 	_input_router = input_router
 	_net = net
 	_audio = audio
+	_hud_opacity = clampf(p_hud_opacity, 0.2, 1.0)
 	_configured = true
 	_active = true
 	_buffer.clear()
@@ -396,6 +405,7 @@ func _setup_hud() -> void:
 		"coins_total": coins.size(),
 		"fruits_total": fruits.size(),
 		"total_players": roster.size(),
+		"panel_opacity": _hud_opacity,
 	})
 	_overlay_label = Label.new()
 	_overlay_label.name = "StatusOverlay"
@@ -417,9 +427,17 @@ func _setup_minimap() -> void:
 	minimap = MinimapScript.new()
 	minimap.name = "Minimap"
 	add_child(minimap)
-	minimap.setup(gameplay, level, moving_platforms, _minimap_texture)
+	minimap.setup(gameplay, level, moving_platforms, _minimap_texture, _hud_opacity)
 	minimap.setup_coop_markers(local_player_id)
 	minimap.set_open(false)
+
+
+func set_hud_opacity(value: float) -> void:
+	_hud_opacity = clampf(value, 0.2, 1.0)
+	if hud != null and is_instance_valid(hud) and hud.has_method("set_panel_opacity"):
+		hud.set_panel_opacity(_hud_opacity)
+	if minimap != null and is_instance_valid(minimap) and minimap.has_method("set_panel_opacity"):
+		minimap.set_panel_opacity(_hud_opacity)
 
 
 func _clamp_camera(pos: Vector2) -> Vector2:

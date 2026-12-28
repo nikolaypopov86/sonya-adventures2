@@ -372,6 +372,17 @@ func get_world():
 	return _world if _world != null and is_instance_valid(_world) else null
 
 
+func set_hud_opacity(value: float) -> void:
+	if _world != null and is_instance_valid(_world) and _world.has_method("set_hud_opacity"):
+		_world.set_hud_opacity(value)
+
+
+func _hud_panel_opacity() -> float:
+	if app != null and app.has_method("hud_panel_opacity"):
+		return float(app.hud_panel_opacity())
+	return 0.92
+
+
 func get_session():
 	return _session
 
@@ -673,7 +684,10 @@ func _build_host_world(generation: int, level: int, roster: Array) -> void:
 	world.local_eliminated.connect(_on_world_local_status)
 	world.local_at_exit.connect(_on_world_local_status)
 	_world = world
-	world.configure_host(_catalog(), level, roster, 1, _input_router(), _rules, _session, _audio(), _session.get_match_id())
+	world.configure_host(
+		_catalog(), level, roster, 1, _input_router(), _rules, _session, _audio(),
+		_session.get_match_id(), _hud_panel_opacity()
+	)
 	add_child(world)
 	if _world != world or not is_instance_valid(world):
 		return
@@ -752,7 +766,10 @@ func _on_session_level_load_requested(generation: int, level: int, roster: Array
 	world.name = "NetworkWorld"
 	world.build_failed.connect(_on_guest_world_build_failed)
 	_world = world
-	world.configure_guest(_catalog(), level, roster, _session.get_local_player_id(), _input_router(), _session, _audio())
+	world.configure_guest(
+		_catalog(), level, roster, _session.get_local_player_id(), _input_router(),
+		_session, _audio(), _hud_panel_opacity()
+	)
 	add_child(world)
 	if _world != world or not is_instance_valid(world):
 		return

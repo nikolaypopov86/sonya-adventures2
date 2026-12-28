@@ -742,14 +742,21 @@ func _test_app_smoke() -> void:
 	_check(app.get_screen_kind() == "preferences", "app: preferences screen opens")
 	var prefs_screen = app.get_current_screen()
 	_check(prefs_screen != null and prefs_screen.size == Vector2(1440, 960), "app: preferences screen fills the 1440x960 logical viewport")
-	_check(prefs_screen != null and prefs_screen.get_sound_slider() != null and prefs_screen.get_music_slider() != null, "app: preferences has both volume sliders")
+	_check(prefs_screen != null and prefs_screen.get_sound_slider() != null and prefs_screen.get_music_slider() != null \
+		and prefs_screen.get_hud_transparency_slider() != null,
+		"app: preferences has both volume sliders and the panel transparency slider")
 	_check(prefs_screen != null and prefs_screen.get_timer_toggle() != null and prefs_screen.get_fullscreen_toggle() != null and prefs_screen.get_vsync_toggle() != null, "app: preferences has all three toggles")
 	_check(prefs_screen != null and prefs_screen.get_back_button() != null and prefs_screen.get_back_button().text == "Назад", "app: preferences back button is 'Назад'")
 	_check(prefs_screen != null and absf(prefs_screen.get_sound_slider().value - 1.0) < 0.001, "app: sound slider reflects the default volume")
+	_check(prefs_screen != null and absf(prefs_screen.get_hud_transparency_slider().value - 0.1) < 0.001 \
+		and absf(prefs_screen.get_hud_transparency_slider().step - 0.1) < 0.001,
+		"app: panel transparency slider defaults to 1/10 and uses the volume-slider scale")
 	if prefs_screen != null:
 		var down_ok: bool = prefs_screen.get_sound_slider().get_focus_neighbor(SIDE_BOTTOM) == prefs_screen.get_sound_slider().get_path_to(prefs_screen.get_music_slider())
+		var hud_down_ok: bool = prefs_screen.get_hud_transparency_slider().get_focus_neighbor(SIDE_BOTTOM) == prefs_screen.get_hud_transparency_slider().get_path_to(prefs_screen.get_timer_toggle())
+		var music_hud_ok: bool = prefs_screen.get_music_slider().get_focus_neighbor(SIDE_BOTTOM) == prefs_screen.get_music_slider().get_path_to(prefs_screen.get_hud_transparency_slider())
 		var wrap_ok: bool = prefs_screen.get_back_button().get_focus_neighbor(SIDE_BOTTOM) == prefs_screen.get_back_button().get_path_to(prefs_screen.get_sound_slider())
-		_check(down_ok and wrap_ok, "app: preferences rows are wired for up/down focus navigation (wrapping)")
+		_check(down_ok and music_hud_ok and hud_down_ok and wrap_ok, "app: preferences rows are wired for up/down focus navigation (wrapping) with transparency between music and toggles")
 	_check(prefs_screen != null and root.gui_get_focus_owner() == prefs_screen.get_sound_slider(), "app: preferences focuses the first slider")
 	if prefs_screen != null:
 		prefs_screen.get_timer_toggle().button_pressed = true
@@ -762,6 +769,11 @@ func _test_app_smoke() -> void:
 		prefs_screen.get_music_slider().value = 0.3
 		await process_frame
 		_check(absf(float(app.preferences.get("music_volume", -1.0)) - 0.3) < 0.001 and absf(app.audio.get_music_volume() - 0.3) < 0.001, "app: music slider updates preferences and audio")
+		prefs_screen.get_hud_transparency_slider().value = 0.5
+		await process_frame
+		_check(absf(float(app.preferences.get("hud_transparency", -1.0)) - 0.5) < 0.001 \
+			and absf(app.hud_panel_opacity() - 0.6) < 0.001,
+			"app: panel transparency slider updates preferences and maps 0.5 to 0.6 panel opacity")
 		prefs_screen.get_fullscreen_toggle().button_pressed = false
 		prefs_screen.get_vsync_toggle().button_pressed = false
 		await process_frame
@@ -793,6 +805,10 @@ func _test_app_smoke() -> void:
 	_check(app.get_game_screen() != null and app.get_game_screen().get_world() == world, "app: game screen hosts the active world")
 	_check(app.audio.is_music_playing(), "app: music plays on the game screen")
 	_check(not app.has_paused_run(), "app: has_paused_run false during play")
+	_check(world.hud != null and world.minimap != null \
+		and absf(world.hud.get_panel_opacity() - 0.6) < 0.001 \
+		and absf(world.minimap.get_panel_opacity() - 0.6) < 0.001,
+		"app: new solo world HUD/minimap inherit 0.6 opacity from the 0.5 transparency preference")
 
 	# snapshot polling at ~10 Hz (view_received fires for every snapshot)
 	var poll := {"views": 0}
@@ -815,6 +831,23 @@ func _test_app_smoke() -> void:
 	_check(not app.audio.is_music_playing(), "app: music stops in the main menu")
 	var menu2 = app.get_current_screen()
 	_check(menu2 != null and menu2.has_method("get_button_texts") and menu2.get_button_texts() == ["Продолжить", "Новая игра", "Настройки", "Выход"], "app: Continue button appears with a paused run")
+	# Panel transparency can be changed from Settings while a run is paused;
+	# the detached paused world updates immediately.
+	app.open_preferences()
+	await process_frame
+	await process_frame
+	var paused_prefs = app.get_current_screen()
+	_check(paused_prefs != null and app.get_screen_kind() == "preferences", "app: preferences opens while a run is paused")
+	paused_prefs.get_hud_transparency_slider().value = 0.0
+	await process_frame
+	_check(paused != null and absf(paused.hud.get_panel_opacity() - 1.0) < 0.001 \
+		and absf(paused.minimap.get_panel_opacity() - 1.0) < 0.001,
+		"app: changing panel transparency while paused updates the paused HUD/minimap immediately")
+	paused_prefs.get_back_button().pressed.emit()
+	await process_frame
+	await process_frame
+	_check(app.get_screen_kind() == "menu" and app.get_paused_world() == paused,
+		"app: back from preferences returns to the menu with the paused run intact")
 	poll["views"] = 0
 	await create_timer(0.35).timeout
 	_check(poll["views"] == 0, "app: snapshot polling stops while paused")

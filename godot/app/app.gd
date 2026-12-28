@@ -27,6 +27,8 @@ const PlayerNameDialogScript := preload("res://screens/player_name_dialog.gd")
 
 const UI_LAYER := 20
 const SNAPSHOT_INTERVAL := 0.1
+const DEFAULT_HUD_TRANSPARENCY := 0.1
+const MIN_HUD_PANEL_OPACITY := 0.2
 
 # --- public state (tests and screens read these) ----------------------------
 var catalog = null            # ContentCatalog
@@ -290,6 +292,31 @@ func set_music_volume(v: float) -> void:
 		audio.set_music_volume(value)
 
 
+## HUD panel transparency is a real preference (0 = opaque, 1 = max
+## transparency). The panel alpha spans 1.0..0.2; the default 0.1 maps to
+## 0.92, close to the original HUD plates.
+func hud_transparency() -> float:
+	return clampf(float(preferences.get("hud_transparency", DEFAULT_HUD_TRANSPARENCY)), 0.0, 1.0)
+
+
+func hud_panel_opacity() -> float:
+	return 1.0 - (1.0 - MIN_HUD_PANEL_OPACITY) * hud_transparency()
+
+
+func set_hud_transparency(v: float) -> void:
+	preferences["hud_transparency"] = clampf(v, 0.0, 1.0)
+	_apply_hud_opacity()
+
+
+func _apply_hud_opacity() -> void:
+	var opacity := hud_panel_opacity()
+	for world in [_active_world, _paused_world]:
+		if world != null and is_instance_valid(world) and world.has_method("set_hud_opacity"):
+			world.set_hud_opacity(opacity)
+	if network_flow != null and is_instance_valid(network_flow) and network_flow.has_method("set_hud_opacity"):
+		network_flow.set_hud_opacity(opacity)
+
+
 ## Selected cat palette (validated against the content palette list). Unknown
 ## ids fall back to orange; the choice applies to new solo and network games,
 ## never to an already running one.
@@ -436,7 +463,10 @@ func _build_world(level: int, view: Dictionary) -> void:
 	_active_world = world
 	# configure() may be called before the node enters the tree; the world builds
 	# in _ready(), after the parameters are stored.
-	world.configure(catalog, level, session_client, input_router, audio, view, palette_id())
+	world.configure(
+		catalog, level, session_client, input_router, audio, view,
+		palette_id(), hud_panel_opacity()
+	)
 	if _active_world != world or not is_instance_valid(world):
 		_build_in_progress = false
 		return
@@ -1166,6 +1196,7 @@ func _default_preferences() -> Dictionary:
 		"timer_enabled": bool(rules.get("default_timer_enabled", false)),
 		"fullscreen": true,
 		"vsync": true,
+		"hud_transparency": DEFAULT_HUD_TRANSPARENCY,
 		"cat_palette": "orange",
 		"network_port": 45454,
 		"player_name": "",

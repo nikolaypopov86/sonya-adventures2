@@ -111,6 +111,8 @@ func _run() -> void:
 	# --- host creates the lobby through the real navigation path -----------
 	_host_app.preferences["network_port"] = PORT
 	_host_app.preferences["timer_enabled"] = false
+	_host_app.preferences["hud_transparency"] = 0.5
+	_guest_app.preferences["hud_transparency"] = 0.5
 	var entered: bool = await _enter_network_mode(_host_app, "create", HOST_NAME)
 	_check(entered, "e2e: host enters the name before the lobby is created")
 	var ok: bool = await _wait_until(func() -> bool: return _host_app.get_screen_kind() == "lobby", 5.0)
@@ -198,6 +200,9 @@ func _run() -> void:
 	_check_eq(guest_world.level_number, 1, "e2e: guest replica is on level 1")
 	_check_eq(host_world.players.size(), 2, "e2e: host simulates two cats")
 	_check_eq(guest_world.players.size(), 2, "e2e: guest replica has two cats")
+	_check(absf(host_world.hud.get_panel_opacity() - 0.6) < 0.001 and absf(guest_world.hud.get_panel_opacity() - 0.6) < 0.001 \
+		and absf(host_world.minimap.get_panel_opacity() - 0.6) < 0.001 and absf(guest_world.minimap.get_panel_opacity() - 0.6) < 0.001,
+		"e2e: host/guest HUD and minimap inherit the 0.5 transparency preference (0.6 opacity)")
 	_check(_guest_app.get_screen_kind() == "" and _guest_app.get_game_screen() != null and _guest_app.get_game_screen().get_world() == guest_world, "e2e: guest game screen shows the network world")
 	_check(_host_app.get_game_screen() != null and _host_app.get_game_screen().get_world() == host_world, "e2e: host game screen shows the network world")
 	_check(not guest_world._last_applied_snapshot.is_empty(), "e2e: guest receives snapshots")

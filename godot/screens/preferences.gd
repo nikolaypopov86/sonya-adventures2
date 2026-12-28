@@ -23,6 +23,7 @@ var app = null
 var _gameplay: Dictionary = {}
 var _sound_slider: HSlider = null
 var _music_slider: HSlider = null
+var _hud_transparency_slider: HSlider = null
 var _timer_toggle: CheckButton = null
 var _fullscreen_toggle: CheckButton = null
 var _vsync_toggle: CheckButton = null
@@ -83,7 +84,10 @@ func _build() -> void:
 	_build_sound_card(prefs)
 	_build_cat_network_card(prefs)
 
-	_focusables = [_sound_slider, _music_slider, _timer_toggle, _fullscreen_toggle, _vsync_toggle, _back_button]
+	_focusables = [
+		_sound_slider, _music_slider, _hud_transparency_slider,
+		_timer_toggle, _fullscreen_toggle, _vsync_toggle, _back_button,
+	]
 	_wire_focus()
 	_refresh_palette_ui()
 
@@ -91,6 +95,7 @@ func _build() -> void:
 	# screen never fires application callbacks.
 	_sound_slider.value_changed.connect(func(value: float) -> void: app.set_sound_volume(value))
 	_music_slider.value_changed.connect(func(value: float) -> void: app.set_music_volume(value))
+	_hud_transparency_slider.value_changed.connect(func(value: float) -> void: app.set_hud_transparency(value))
 	_timer_toggle.toggled.connect(func(pressed: bool) -> void: app.set_timer_enabled(pressed))
 	_fullscreen_toggle.toggled.connect(func(pressed: bool) -> void: app.apply_fullscreen(pressed))
 	_vsync_toggle.toggled.connect(func(pressed: bool) -> void: app.apply_vsync(pressed))
@@ -149,6 +154,12 @@ func _build_sound_card(prefs: Dictionary) -> void:
 	)
 	column.add_child(music_group["group"])
 	_music_slider = music_group["slider"]
+
+	var panels_group := _build_slider_group(
+		"Прозрачность интерфейса", float(prefs.get("hud_transparency", 0.1)), "screen", UiKit.MINT, UiKit.INK
+	)
+	column.add_child(panels_group["group"])
+	_hud_transparency_slider = panels_group["slider"]
 
 	column.add_child(UiKit.make_divider())
 
@@ -546,6 +557,10 @@ func get_sound_slider() -> HSlider:
 
 func get_music_slider() -> HSlider:
 	return _music_slider
+
+
+func get_hud_transparency_slider() -> HSlider:
+	return _hud_transparency_slider
 
 
 func get_timer_toggle() -> CheckButton:

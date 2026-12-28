@@ -46,6 +46,7 @@ var _configured := false
 var _built := false
 var _initial_view: Dictionary = {}
 var _palette_id := "orange"
+var _hud_opacity := 0.92
 
 # --- runtime state ---
 var _active := true
@@ -75,13 +76,17 @@ var _coin_elapsed := 0.0
 var _coin_frame := 0
 
 
-func configure(catalog, p_level_number: int, session, input_router, audio, initial_view: Dictionary, palette_id: String = "orange") -> void:
+func configure(
+		catalog, p_level_number: int, session, input_router, audio, initial_view: Dictionary,
+		palette_id: String = "orange", p_hud_opacity: float = 0.92
+) -> void:
 	_catalog = catalog
 	level_number = p_level_number
 	_session = session
 	_input_router = input_router
 	_audio = audio
 	_palette_id = palette_id if palette_id != "" else "orange"
+	_hud_opacity = clampf(p_hud_opacity, 0.2, 1.0)
 	_initial_view = initial_view.duplicate(true) if typeof(initial_view) == TYPE_DICTIONARY else {}
 	_configured = true
 	# configure() may be called before or after add_child().
@@ -230,6 +235,7 @@ func _setup_hud() -> void:
 		"coins_collected": 0,
 		"fruits_collected": 0,
 		"timer_text": "--:--",
+		"panel_opacity": _hud_opacity,
 	})
 
 
@@ -237,8 +243,16 @@ func _setup_minimap(texture: Texture2D) -> void:
 	minimap = MinimapScript.new()
 	minimap.name = "Minimap"
 	add_child(minimap)
-	minimap.setup(gameplay, level, moving_platforms, texture)
+	minimap.setup(gameplay, level, moving_platforms, texture, _hud_opacity)
 	minimap.set_open(false)
+
+
+func set_hud_opacity(value: float) -> void:
+	_hud_opacity = clampf(value, 0.2, 1.0)
+	if hud != null and is_instance_valid(hud) and hud.has_method("set_panel_opacity"):
+		hud.set_panel_opacity(_hud_opacity)
+	if minimap != null and is_instance_valid(minimap) and minimap.has_method("set_panel_opacity"):
+		minimap.set_panel_opacity(_hud_opacity)
 
 
 # ---------------------------------------------------------------------------

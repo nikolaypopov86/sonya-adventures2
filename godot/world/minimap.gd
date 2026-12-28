@@ -8,6 +8,8 @@ const MARKER_SIZE := 4.0
 const PLATFORM_MARKER_SIZE := 4.0
 const BORDER_WIDTH := 2.0
 const PLATFORM_MARKER_COLOR := Color(1.0, 0.5, 0.0, 1.0)
+const DEFAULT_PANEL_OPACITY := 0.92
+const MIN_PANEL_OPACITY := 0.2
 
 var root: Control = null
 var map_rect: TextureRect = null
@@ -22,12 +24,18 @@ var _open := false
 var _marker_color := Color(1.0, 0.0, 1.0, 1.0)
 var _platform_refs: Array = []
 var _has_texture := false
+var _frame_style: StyleBoxFlat = null
+var _panel_opacity := DEFAULT_PANEL_OPACITY
 
 
-func setup(gameplay: Dictionary, level: Dictionary, platforms: Array, texture: Texture2D) -> void:
+func setup(
+		gameplay: Dictionary, level: Dictionary, platforms: Array, texture: Texture2D,
+		p_panel_opacity: float = DEFAULT_PANEL_OPACITY
+) -> void:
 	layer = 5
 	visible = false
 	_open = false
+	_panel_opacity = clampf(p_panel_opacity, MIN_PANEL_OPACITY, 1.0)
 	map_size = Vector2(float(level.get("width_px", 800.0)), float(level.get("height_px", 640.0)))
 	if map_size.x <= 0.0:
 		map_size.x = 1.0
@@ -86,10 +94,11 @@ func setup(gameplay: Dictionary, level: Dictionary, platforms: Array, texture: T
 	frame.size = Vector2(maxf(1.0, frame_right - frame_left), maxf(1.0, frame_bottom - frame_top))
 	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var frame_style := StyleBoxFlat.new()
-	frame_style.bg_color = Color(0.039216, 0.137255, 0.196078, 0.94)
+	frame_style.bg_color = Color(0.039216, 0.137255, 0.196078, _panel_opacity)
 	frame_style.border_color = Color(0.207843, 0.407843, 0.466667, 1.0)
 	frame_style.set_border_width_all(2)
 	frame_style.set_corner_radius_all(16)
+	_frame_style = frame_style
 	frame.add_theme_stylebox_override("panel", frame_style)
 	root.add_child(frame)
 	var title := Label.new()
@@ -167,6 +176,19 @@ func update_platforms(platforms: Array = []) -> void:
 		if p == null or not is_instance_valid(p):
 			continue
 		platform_markers[i].position = _map_point(p.position) - Vector2(PLATFORM_MARKER_SIZE, PLATFORM_MARKER_SIZE) * 0.5
+
+
+func set_panel_opacity(value: float) -> void:
+	_panel_opacity = clampf(value, MIN_PANEL_OPACITY, 1.0)
+	if _frame_style == null:
+		return
+	var background := _frame_style.bg_color
+	background.a = _panel_opacity
+	_frame_style.bg_color = background
+
+
+func get_panel_opacity() -> float:
+	return _panel_opacity
 
 
 func set_open(open: bool) -> void:
