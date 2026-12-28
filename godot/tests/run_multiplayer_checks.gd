@@ -1604,11 +1604,18 @@ func _test_network_world_guest() -> void:
 	_check_eq(w.hud.coop_mode, true, "world-guest: HUD is in cooperative mode")
 	_check(w.hud.get_coop_row(1) != null and w.hud.get_coop_row(2) != null, "world-guest: HUD has rows for all players")
 	_check(w.hud.get_coop_label_text(1).find("Хозяин") >= 0, "world-guest: HUD row names the host")
-	var coop_row_label = w.hud.get_coop_row(1).get_node_or_null("Label")
-	var coop_backdrop = w.hud.root.get_node_or_null("CoopBackdrop")
-	_check(coop_backdrop != null and coop_backdrop.color.a >= 0.8 \
+	var coop_row = w.hud.get_coop_row(1)
+	var coop_row_label = coop_row.find_child("Label", true, false) if coop_row != null else null
+	var coop_plate = coop_row.find_child("RowPlate", true, false) if coop_row != null else null
+	var coop_plate_style = coop_plate.get_theme_stylebox("panel") if coop_plate != null else null
+	_check(w.hud.root.get_node_or_null("CoopBackdrop") == null, "world-guest: cooperative HUD uses per-player plates instead of one large backdrop")
+	_check(coop_plate_style is StyleBoxFlat and (coop_plate_style as StyleBoxFlat).bg_color.a >= 0.8 \
+		and (coop_plate_style as StyleBoxFlat).bg_color.get_luminance() < 0.1 \
 		and coop_row_label != null and coop_row_label.get_theme_color("font_color").get_luminance() > 0.8,
-		"world-guest: cooperative HUD has a dark backdrop and light label ink for readable names")
+		"world-guest: cooperative HUD row plate is dark and label ink is light")
+	w.hud.set_opacity(0.4)
+	_check(absf((coop_plate_style as StyleBoxFlat).bg_color.a - 0.4) < 0.001, "world-guest: HUD opacity applies to cooperative row plates")
+	w.hud.set_opacity(0.86)
 	_check(w.hud.get_coop_label_text(2).find("▶") >= 0, "world-guest: HUD marks the local player row")
 	_check(w.hud.get_coop_label_text(1).find("▶") < 0, "world-guest: remote row has no local marker")
 	_check(w.hud.get_coop_label_text(1).find("Очки: 10") >= 0, "world-guest: HUD shows personal score")

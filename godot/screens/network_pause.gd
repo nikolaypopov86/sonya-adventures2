@@ -1,20 +1,21 @@
 extends Control
-## Network pause / leave dialog. Host: "Пауза" with "Продолжить" and
+## Network pause / leave dialog (Night Forest): scrim + centered dark card.
+## Host: "Пауза" with amber primary "Продолжить" and danger
 ## "Завершить игру для всех". Guest: "Игра приостановлена хозяином" (or the
-## "Покинуть игру?" dialog when pressing Escape while running) with
-## "Покинуть игру" / "Остаться".
+## "Покинуть игру?" dialog when pressing Escape while running) with the safe
+## action "Остаться" as primary and "Покинуть игру" as danger.
 
 const UiKit := preload("res://screens/ui_kit.gd")
 
-const LOGICAL_WIDTH := 1440.0
-const BUTTON_SIZE := Vector2(360, 64)
-const DIM_COLOR := Color(0, 0, 0, 0.6)
+const CARD_WIDTH := 620.0
+const BUTTON_SIZE := Vector2(360, 56)
 
 var app = null
 var flow = null
 var is_host := true
 var guest_paused := true
 
+var _card: PanelContainer = null
 var _title_label: Label = null
 var _hint_label: Label = null
 var _resume_button: Button = null
@@ -39,22 +40,23 @@ func _build() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var gameplay: Dictionary = app.catalog.load_gameplay() if app != null else {}
 	theme = UiKit.make_theme(gameplay)
-	var dim := ColorRect.new()
-	dim.name = "Dim"
-	dim.color = DIM_COLOR
-	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(dim)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	UiKit.make_scrim(self, "Dim")
 
 	var center := CenterContainer.new()
 	center.name = "Center"
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	_card = UiKit.make_panel("card", 32.0, 28.0)
+	_card.name = "PauseCard"
+	_card.custom_minimum_size = Vector2(CARD_WIDTH, 0.0)
+	center.add_child(_card)
+
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 22)
-	box.custom_minimum_size = Vector2(560.0, 0.0)
-	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	center.add_child(box)
+	box.name = "Content"
+	box.add_theme_constant_override("separation", 18)
+	_card.add_child(box)
 
 	if is_host:
 		_title_text = "Пауза"
@@ -62,43 +64,59 @@ func _build() -> void:
 		_title_text = "Игра приостановлена хозяином"
 	else:
 		_title_text = "Покинуть игру?"
-	_title_label = UiKit.make_label(_title_text, UiKit.TITLE_FONT_SIZE - 6)
+	_title_label = UiKit.make_heading(_title_text, 36, UiKit.TEXT, HORIZONTAL_ALIGNMENT_LEFT)
 	_title_label.name = "Title"
+	_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_title_label.custom_minimum_size = Vector2(CARD_WIDTH - 64.0, 0.0)
 	box.add_child(_title_label)
+
 	_hint_label = UiKit.make_label(
 		"Соединение продолжает работать на паузе" if is_host else "Остальные игроки продолжают, если вы выйдете",
-		UiKit.menu_font_size(gameplay) + 2)
+		UiKit.BODY_FONT_SIZE, UiKit.MUTED, HORIZONTAL_ALIGNMENT_LEFT, "regular")
 	_hint_label.name = "Hint"
 	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hint_label.custom_minimum_size = Vector2(CARD_WIDTH - 64.0, 0.0)
 	box.add_child(_hint_label)
 
+	box.add_child(UiKit.make_divider())
+
+	var buttons := VBoxContainer.new()
+	buttons.name = "Buttons"
+	buttons.add_theme_constant_override("separation", 12)
+	box.add_child(buttons)
+
 	if is_host:
-		_resume_button = UiKit.make_button("Продолжить", gameplay, BUTTON_SIZE)
+		_resume_button = UiKit.make_button("Продолжить", gameplay, BUTTON_SIZE, "primary")
 		_resume_button.name = "ResumeButton"
+		_resume_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		_resume_button.pressed.connect(func() -> void:
 			if app != null:
 				app.network_pause_resume())
-		box.add_child(_resume_button)
-		_abort_button = UiKit.make_button("Завершить игру для всех", gameplay, BUTTON_SIZE)
+		buttons.add_child(_resume_button)
+		buttons.add_child(UiKit.make_divider())
+		_abort_button = UiKit.make_button("Завершить игру для всех", gameplay, BUTTON_SIZE, "danger")
 		_abort_button.name = "AbortButton"
+		_abort_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		_abort_button.pressed.connect(func() -> void:
 			if app != null:
 				app.network_pause_abort())
-		box.add_child(_abort_button)
+		buttons.add_child(_abort_button)
 		_first_focus = _resume_button
 	else:
-		_leave_button = UiKit.make_button("Покинуть игру", gameplay, BUTTON_SIZE)
-		_leave_button.name = "LeaveButton"
-		_leave_button.pressed.connect(func() -> void:
-			if app != null:
-				app.network_pause_leave())
-		box.add_child(_leave_button)
-		_stay_button = UiKit.make_button("Остаться", gameplay, BUTTON_SIZE)
+		_stay_button = UiKit.make_button("Остаться", gameplay, BUTTON_SIZE, "primary")
 		_stay_button.name = "StayButton"
+		_stay_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		_stay_button.pressed.connect(func() -> void:
 			if app != null:
 				app.hide_network_pause())
-		box.add_child(_stay_button)
+		buttons.add_child(_stay_button)
+		_leave_button = UiKit.make_button("Покинуть игру", gameplay, BUTTON_SIZE, "danger")
+		_leave_button.name = "LeaveButton"
+		_leave_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		_leave_button.pressed.connect(func() -> void:
+			if app != null:
+				app.network_pause_leave())
+		buttons.add_child(_leave_button)
 		_first_focus = _stay_button
 	if _first_focus != null:
 		call_deferred("_safe_grab_focus", _first_focus)

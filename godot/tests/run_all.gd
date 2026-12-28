@@ -317,7 +317,7 @@ func _test_vertical_slice() -> void:
 			_check(str(view_over["reason"]) == "no_lives", "game over reason is no_lives")
 			var result_screen = _app.get_current_screen()
 			_check(result_screen.get_heading_text() == "Кошечка Соня устала и ушла спать", "game over heading")
-			_check(result_screen.get_reason_text() == "Закончились жизни", "game over reason text")
+			_check(result_screen.get_reason_text() == "", "game over has no 'lives are over' reason text")
 			_check(str(result_screen.get_score_text()).begins_with("Ваш результат: "), "result screen shows the score")
 			_check(_app.get_active_world() == null and not _app.has_paused_run(), "terminal state frees worlds and PausedRun")
 			var menu_btn: Button = result_screen.get_menu_button()

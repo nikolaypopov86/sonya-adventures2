@@ -1,16 +1,17 @@
 extends Control
-## Modal error overlay: dimmed background, message and the only safe action
-## ("В меню"). Shown for transport failures and world build failures.
+## Modal error overlay (Night Forest): scrim, centered dark card with a calm
+## human heading, the reason as body text and the only safe action ("В меню").
 
 const UiKit := preload("res://screens/ui_kit.gd")
 
-const DIM_COLOR := Color(0, 0, 0, 0.65)
-const BUTTON_SIZE := Vector2(360, 64)
-const MESSAGE_WIDTH := 1100.0
+const CARD_WIDTH := 760.0
+const BUTTON_SIZE := Vector2(240, 56)
+const TITLE_TEXT := "Не получилось продолжить"
 
 var app = null
 var message: String = ""
 
+var _card: PanelContainer = null
 var _title_label: Label = null
 var _message_label: Label = null
 var _menu_button: Button = null
@@ -24,37 +25,40 @@ func _build() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var gameplay: Dictionary = app.catalog.load_gameplay() if app != null else {}
 	theme = UiKit.make_theme(gameplay)
-
-	var dim := ColorRect.new()
-	dim.name = "Dim"
-	dim.color = DIM_COLOR
-	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(dim)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	UiKit.make_scrim(self)
 
 	var center := CenterContainer.new()
 	center.name = "Center"
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 24)
-	box.custom_minimum_size = Vector2(MESSAGE_WIDTH, 0)
-	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	center.add_child(box)
+	_card = UiKit.make_panel("card", 32.0, 28.0)
+	_card.name = "ErrorCard"
+	_card.custom_minimum_size = Vector2(CARD_WIDTH, 0.0)
+	center.add_child(_card)
 
-	_title_label = UiKit.make_label("Произошла ошибка", UiKit.TITLE_FONT_SIZE)
+	var box := VBoxContainer.new()
+	box.name = "Content"
+	box.add_theme_constant_override("separation", 18)
+	_card.add_child(box)
+
+	_title_label = UiKit.make_heading(TITLE_TEXT, 36, UiKit.TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	_title_label.name = "Title"
 	box.add_child(_title_label)
 
-	_message_label = UiKit.make_label(message, 26)
+	_message_label = UiKit.make_label(message, 22, UiKit.TEXT, HORIZONTAL_ALIGNMENT_LEFT, "regular")
 	_message_label.name = "Message"
 	_message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_message_label.custom_minimum_size = Vector2(MESSAGE_WIDTH, 0)
+	_message_label.custom_minimum_size = Vector2(CARD_WIDTH - 64.0, 0.0)
+	_message_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_child(_message_label)
 
+	box.add_child(UiKit.make_divider())
+
 	var holder := HBoxContainer.new()
-	holder.alignment = BoxContainer.ALIGNMENT_CENTER
-	_menu_button = UiKit.make_button("В меню", gameplay, BUTTON_SIZE)
+	holder.alignment = BoxContainer.ALIGNMENT_END
+	_menu_button = UiKit.make_button("В меню", gameplay, BUTTON_SIZE, "primary")
 	_menu_button.name = "MenuButton"
 	_menu_button.pressed.connect(_on_menu_pressed)
 	holder.add_child(_menu_button)
@@ -71,6 +75,10 @@ func set_message(text: String) -> void:
 
 func get_message() -> String:
 	return message
+
+
+func get_title_text() -> String:
+	return _title_label.text if _title_label != null else TITLE_TEXT
 
 
 func _on_menu_pressed() -> void:

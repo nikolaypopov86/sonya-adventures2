@@ -1162,14 +1162,29 @@ func _test_hud_minimap(catalog) -> void:
 	_expect(hud.heart_icons.size() == 7, "HUD has 7 heart icon slots (max_lives)")
 	_expect(hud.coin_icon.texture != null and hud.fruit_icon.texture != null and hud.heart_icons.size() > 0 and hud.heart_icons[0].texture != null, "HUD coin/fruit/heart icons use textures (no emoji)")
 	_expect(hud.root.size.is_equal_approx(Vector2(1440, 960)), "HUD logical Control size is 1440x960")
-	_expect(hud.score_label.position.x == 360.0, "HUD score label x = 360 (width*10/40)")
-	_expect(absf(hud.coins_label.position.x - 1440.0 * 4.0 / 42.0) < 0.01, "HUD coins label x = width*4/42")
-	_expect(hud.level_label.position.x + hud.level_label.size.x * 0.5 == 684.0, "HUD level label centered at x = 684")
-	_expect(hud.timer_label.position.x + hud.timer_label.size.x * 0.5 == 864.0, "HUD timer label centered at x = 864")
-	_expect(hud.coin_icon.position.x == 30.0, "HUD coin icon x = width/48")
-	_expect(hud.score_label.position.y < 80.0 and hud.score_label.position.y > 30.0, "HUD top row placed near the top (Godot Y-down of source top_y=892)")
-	_expect(hud.fruits_label.position.y < 150.0 and hud.fruits_label.position.y > 90.0, "HUD fruit row placed under the top row (Godot Y-down of source y=825)")
-	_expect(hud.heart_icons[0].position.y < 60.0, "HUD hearts placed at the top-right")
+	_expect(hud.coin_plate != null and hud.fruit_plate != null and hud.score_plate != null \
+		and hud.level_plate != null and hud.timer_plate != null and hud.hearts_plate != null, "HUD top row is built from named dark plates")
+	_expect(hud.coin_icon.custom_minimum_size == Vector2(24, 24) and hud.fruit_icon.custom_minimum_size == Vector2(24, 24) \
+		and hud.coin_icon.size == hud.fruit_icon.size, "HUD coin and fruit icons share one 24x24 size")
+	await process_frame
+	await process_frame
+	var top_plates: Array = [hud.coin_plate, hud.fruit_plate, hud.score_plate, hud.level_plate, hud.timer_plate, hud.hearts_plate]
+	var top_y: float = (top_plates[0] as Control).get_global_rect().position.y
+	var aligned_ok := true
+	for plate in top_plates:
+		var rect: Rect2 = (plate as Control).get_global_rect()
+		if absf(rect.position.y - top_y) > 0.5 or absf(rect.size.y - 40.0) > 0.5:
+			aligned_ok = false
+	_expect(aligned_ok, "HUD top-row plates are aligned on one 40 px row")
+	_expect(hud.coin_plate.get_global_rect().position.x < hud.fruit_plate.get_global_rect().position.x \
+		and hud.fruit_plate.get_global_rect().position.x < hud.score_plate.get_global_rect().position.x, "HUD left group orders coins, fruits, score")
+	var group_center: float = (hud.level_plate.get_global_rect().position.x + hud.timer_plate.get_global_rect().end.x) * 0.5
+	_expect(absf(group_center - 720.0) <= 1.0, "HUD level+timer group is horizontally centred (got %.1f)" % group_center)
+	_expect(absf(hud.hearts_plate.get_global_rect().end.x - (1440.0 - 16.0)) <= 1.0, "HUD hearts plate is right-aligned to the edge margin")
+	var coins_center_dy: float = hud.coins_label.get_global_rect().get_center().y - hud.coin_plate.get_global_rect().get_center().y
+	var fruits_center_dy: float = hud.fruits_label.get_global_rect().get_center().y - hud.fruit_plate.get_global_rect().get_center().y
+	_expect((hud.coins_label.get_theme_color("font_color") as Color).get_luminance() > 0.8 \
+		and absf(coins_center_dy) < 1.0 and absf(fruits_center_dy) < 1.0, "HUD labels use light ink vertically centred inside their plates")
 	var before: int = hud.update_count
 	world.apply_view(view)
 	_expect(hud.update_count == before, "HUD does not refresh when the view snapshot is unchanged")
@@ -1193,6 +1208,40 @@ func _test_hud_minimap(catalog) -> void:
 		if icon.visible:
 			visible_hearts += 1
 	_expect(visible_hearts == 0, "HUD hides all hearts at lives=0")
+
+	# Dynamic plate width: longer numbers grow the plate without overlapping
+	# neighbours; the hearts plate shrinks to the visible heart count.
+	var coin_w: float = hud.coin_plate.get_global_rect().size.x
+	var view4: Dictionary = view.duplicate(true)
+	view4["coins"] = {"collected": 1234, "total": 5678}
+	view4["fruits"] = {"collected": 1234, "total": 5678}
+	world.apply_view(view4)
+	await process_frame
+	await process_frame
+	_expect(hud.coin_plate.get_global_rect().size.x > coin_w + 1.0, "HUD plate width is dynamic and grows with longer numbers")
+	_expect(hud.coin_plate.get_global_rect().end.x <= hud.fruit_plate.get_global_rect().position.x + 0.5 \
+		and hud.fruit_plate.get_global_rect().end.x <= hud.score_plate.get_global_rect().position.x + 0.5, "HUD dynamic plates keep their gap and never overlap")
+	var hearts_w: float = hud.hearts_plate.get_global_rect().size.x
+	view4["lives"] = 2
+	world.apply_view(view4)
+	await process_frame
+	await process_frame
+	_expect(hud.hearts_plate.get_global_rect().size.x < hearts_w, "HUD hearts plate shrinks to the visible heart count")
+
+	# HUD opacity: plate backgrounds only, clamped to 0.2..1.0.
+	hud.set_opacity(0.4)
+	var alpha_ok := true
+	for plate in top_plates:
+		var sb = (plate as Control).get_theme_stylebox("panel")
+		if not (sb is StyleBoxFlat) or absf((sb as StyleBoxFlat).bg_color.a - 0.4) > 0.001:
+			alpha_ok = false
+	_expect(alpha_ok, "HUD set_opacity applies to every plate background")
+	_expect(absf((hud.score_label.get_theme_color("font_color") as Color).a - 1.0) < 0.001, "HUD text stays fully opaque when plate opacity changes")
+	hud.set_opacity(0.01)
+	_expect(absf(hud.get_hud_opacity() - 0.2) < 0.001 and absf((hud.coin_plate.get_theme_stylebox("panel") as StyleBoxFlat).bg_color.a - 0.2) < 0.001, "HUD opacity clamps to 0.2")
+	hud.set_opacity(5.0)
+	_expect(absf(hud.get_hud_opacity() - 1.0) < 0.001 and absf((hud.coin_plate.get_theme_stylebox("panel") as StyleBoxFlat).bg_color.a - 1.0) < 0.001, "HUD opacity clamps to 1.0")
+	hud.set_opacity(0.86)
 
 	# --- minimap ---
 	var mm = world.minimap

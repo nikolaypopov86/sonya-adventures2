@@ -1,6 +1,14 @@
-# HUD: CanvasLayer with a 1440x960 logical Control tree.
-# Layout follows ui/hud.py formulas. Emoji glyphs are replaced by texture icons
-# (coin_0, fruit atlas region, heart atlas region) — documented deviation.
+# HUD: CanvasLayer with a 1440x960 logical Control tree (Night Forest).
+#
+# Layout: one top row of compact dark plates — left: coins, fruits, score;
+# centre: level, timer; right: hearts (solo only). Every plate is a
+# PanelContainer sized by its content (dynamic width) on a shared 40 px row,
+# so numbers growing from "0/63" to "12/63" never collide with neighbours.
+# Coin and fruit icons share one 24 px size. In cooperative mode the personal
+# score/hearts plates are hidden and each player gets a compact dark plate
+# under the top row (no single large backdrop). Plate background alpha is the
+# user's "Прозрачность HUD" preference (0.2..1.0, default 0.86); text and
+# icons stay fully opaque so readability does not depend on the setting.
 extends CanvasLayer
 
 const Tex = preload("res://world/texture_util.gd")
@@ -8,6 +16,24 @@ const Tex = preload("res://world/texture_util.gd")
 const LOGICAL_W := 1440.0
 const LOGICAL_H := 960.0
 const MAX_HEARTS := 7
+
+const PLATE_RADIUS := 4
+const PLATE_PAD_H := 12.0
+const PLATE_PAD_V := 6.0
+const PLATE_HEIGHT := 40.0
+const PLATE_GAP := 8.0
+const EDGE_MARGIN := 16.0
+const TOP_MARGIN := 12.0
+const ICON_SIZE := 24.0
+const ICON_GAP := 8.0
+const HEART_GAP := 2.0
+
+const HUD_INK := Color("f6f1e5")
+const HUD_GOLD := Color("ffc857")
+const HUD_SURFACE_RGB := Color(10.0 / 255.0, 26.0 / 255.0, 28.0 / 255.0)
+const PLATE_ALPHA_DEFAULT := 0.86
+const PLATE_ALPHA_MIN := 0.2
+const PLATE_ALPHA_MAX := 1.0
 
 var root: Control = null
 var score_label: Label = null
@@ -20,36 +46,50 @@ var fruit_icon: TextureRect = null
 var heart_icons: Array = []
 var update_count := 0
 
+# Named plates (ui.md §6.9); also used by tests and by set_opacity().
+var coin_plate: PanelContainer = null
+var fruit_plate: PanelContainer = null
+var score_plate: PanelContainer = null
+var level_plate: PanelContainer = null
+var timer_plate: PanelContainer = null
+var hearts_plate: PanelContainer = null
+
 var _snapshot: Dictionary = {}
 var _font: Font = null
 var _font_size := 19
-var _text_color := Color.BLACK
+var _text_color := HUD_INK
+var _width := LOGICAL_W
+var _height := LOGICAL_H
+var _plate_alpha := PLATE_ALPHA_DEFAULT
+var _plates: Array = []
+var _top_left: HBoxContainer = null
+var _top_center: CenterContainer = null
+var _top_right: HBoxContainer = null
 
 
-func setup(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> void:
+func setup(gameplay: Dictionary, _level: Dictionary, defaults: Dictionary) -> void:
 	layer = 10
 	var vp = gameplay.get("viewport", {})
 	if typeof(vp) != TYPE_DICTIONARY:
 		vp = {}
-	var width := float(vp.get("width", LOGICAL_W))
-	var height := float(vp.get("height", LOGICAL_H))
+	_width = float(vp.get("width", LOGICAL_W))
+	_height = float(vp.get("height", LOGICAL_H))
 	var ui = gameplay.get("ui", {})
 	if typeof(ui) != TYPE_DICTIONARY:
 		ui = {}
-	var rules = gameplay.get("rules", {})
-	if typeof(rules) != TYPE_DICTIONARY:
-		rules = {}
 
-	_font_size = maxi(1, int(height) * 2 / 100)
+	_font_size = maxi(1, int(_height) * 2 / 100)
 	_font = Tex.load_font(str(ui.get("font_hud", "")))
 	if _font == null:
 		_font = ThemeDB.fallback_font
-	_text_color = Tex.color_from_rgba(level.get("text_color", ui.get("default_text_color", [0, 0, 0, 255])), Color.BLACK)
+	# HUD text always uses the readable light ink of the dark plates, never
+	# the level's default_text_color (which is usually black on bright tiles).
+	_text_color = HUD_INK
 
 	_snapshot = {
 		"score": 0,
 		"lives": 0,
-		"level": int(defaults.get("level", level.get("number", 1))),
+		"level": int(defaults.get("level", 1)),
 		"coins_collected": 0,
 		"coins_total": int(defaults.get("coins_total", 0)),
 		"fruits_collected": 0,
@@ -63,83 +103,150 @@ func setup(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> voi
 	root = Control.new()
 	root.name = "HudRoot"
 	root.position = Vector2.ZERO
-	root.size = Vector2(width, height)
+	root.size = Vector2(_width, _height)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# Source ui/hud.py uses Arcade's Y-up screen coordinates (baselines measured
-	# from the bottom). Godot is Y-down, so convert every baseline:
-	#   godot_baseline = height - source_y
-	# top_y=892 -> 68, fruit symbol 816 -> 144, fruit text 825 -> 135.
-	var top_y := height - float(int(height) * 93 / 100)
-	var fruit_symbol_y := height - float(int(height) * 85 / 100)
-	var fruit_text_y := height - float(int(height) * 86 / 100)
-	var score_x := width * 10.0 / 40.0                # 360
-	var coins_x := width * 4.0 / 42.0                 # 137
-	var level_x := width * 19.0 / 40.0                # 684
-	var timer_x := width * 24.0 / 40.0                # 864
-	var lives_right := width - width / 200.0          # 1433
-	var coin_symbol_x := width / 48.0                 # 30
-	var fruit_symbol_x := width / 66.0                # 21.8
-	var ascent := 15.0
-	if _font != null:
-		ascent = _font.get_ascent(_font_size)
-
-	var pickups: Dictionary = level.get("pickups", {}) if typeof(level.get("pickups", {})) == TYPE_DICTIONARY else {}
-	var coin_rect_size := 26.0
-	var fruit_rect_size := 32.0
-	var heart_rect_size := 28.0
-
-	# --- coin icon + "collected/total" ---
-	var coin_sprite := _first_sprite(pickups.get("coins", []))
-	coin_icon = _make_icon(coin_sprite, "res://assets/tilesets/coins/coin_0.png", [0, 0, 16, 16], coin_rect_size)
-	coin_icon.name = "CoinIcon"
-	coin_icon.position = Vector2(coin_symbol_x, top_y - coin_rect_size)
-	root.add_child(coin_icon)
-
-	coins_label = _make_label("0/0", Vector2(coins_x, top_y - ascent), 220.0, HORIZONTAL_ALIGNMENT_LEFT)
-	coins_label.name = "CoinsLabel"
-	root.add_child(coins_label)
-
-	# --- score ---
-	score_label = _make_label("Score: 0", Vector2(score_x, top_y - ascent), 300.0, HORIZONTAL_ALIGNMENT_LEFT)
-	score_label.name = "ScoreLabel"
-	root.add_child(score_label)
-
-	# --- level (centered) ---
-	level_label = _make_label("Lvl: 1", Vector2(level_x - 100.0, top_y - ascent), 200.0, HORIZONTAL_ALIGNMENT_CENTER)
-	level_label.name = "LevelLabel"
-	root.add_child(level_label)
-
-	# --- timer (centered) ---
-	timer_label = _make_label("--:--", Vector2(timer_x - 100.0, top_y - ascent), 200.0, HORIZONTAL_ALIGNMENT_CENTER)
-	timer_label.name = "TimerLabel"
-	root.add_child(timer_label)
-
-	# --- fruit icon + "collected/total" ---
-	var fruit_sprite := _first_sprite(pickups.get("fruits", []))
-	fruit_icon = _make_icon(fruit_sprite, "res://assets/tilesets/fruit.png", [0, 0, 16, 16], fruit_rect_size)
-	fruit_icon.name = "FruitIcon"
-	fruit_icon.position = Vector2(fruit_symbol_x, fruit_symbol_y - fruit_rect_size)
-	root.add_child(fruit_icon)
-
-	fruits_label = _make_label("0/0", Vector2(coins_x, fruit_text_y - ascent), 220.0, HORIZONTAL_ALIGNMENT_LEFT)
-	fruits_label.name = "FruitsLabel"
-	root.add_child(fruits_label)
-
-	# --- lives as red heart icons, right-aligned at x ~ 1433 ---
-	var heart_sprite := _first_sprite(pickups.get("hearts", []))
-	var heart_spacing := heart_rect_size + 2.0
-	for i in MAX_HEARTS:
-		var icon := _make_icon(heart_sprite, "res://assets/tilesets/heart_16x16.png", [0, 0, 16, 16], heart_rect_size)
-		icon.name = "HeartIcon_%d" % i
-		icon.position = Vector2(lives_right - heart_rect_size - float(i) * heart_spacing, top_y - heart_rect_size)
-		icon.visible = false
-		root.add_child(icon)
-		heart_icons.append(icon)
-
+	_plates.clear()
+	_build_top_row(_level)
+	_layout_top_right()
 	_refresh(true)
 
+
+# ---------------------------------------------------------------------------
+# Top row: left / centre / right groups of dynamic plates
+# ---------------------------------------------------------------------------
+
+func _build_top_row(level: Dictionary) -> void:
+	var pickups: Dictionary = level.get("pickups", {}) if typeof(level.get("pickups", {})) == TYPE_DICTIONARY else {}
+
+	# --- left group: coins, fruits, score ------------------------------
+	_top_left = HBoxContainer.new()
+	_top_left.name = "TopLeft"
+	_top_left.position = Vector2(EDGE_MARGIN, TOP_MARGIN)
+	_top_left.add_theme_constant_override("separation", int(PLATE_GAP))
+	_top_left.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_top_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_top_left)
+
+	coin_icon = _make_icon(_first_sprite(pickups.get("coins", [])), "res://assets/tilesets/coins/coin_0.png", [0, 0, 16, 16], ICON_SIZE)
+	coin_icon.name = "CoinIcon"
+	coins_label = _make_label("0/0", HORIZONTAL_ALIGNMENT_LEFT)
+	coins_label.name = "CoinsLabel"
+	coin_plate = _make_icon_plate("CoinsPlate", coin_icon, coins_label)
+	_top_left.add_child(coin_plate)
+
+	fruit_icon = _make_icon(_first_sprite(pickups.get("fruits", [])), "res://assets/tilesets/fruit.png", [0, 0, 16, 16], ICON_SIZE)
+	fruit_icon.name = "FruitIcon"
+	fruits_label = _make_label("0/0", HORIZONTAL_ALIGNMENT_LEFT)
+	fruits_label.name = "FruitsLabel"
+	fruit_plate = _make_icon_plate("FruitsPlate", fruit_icon, fruits_label)
+	_top_left.add_child(fruit_plate)
+
+	score_label = _make_label("Score: 0", HORIZONTAL_ALIGNMENT_LEFT)
+	score_label.name = "ScoreLabel"
+	score_plate = _make_label_plate("ScorePlate", score_label)
+	_top_left.add_child(score_plate)
+
+	# --- centre group: level, timer ------------------------------------
+	_top_center = CenterContainer.new()
+	_top_center.name = "TopCenter"
+	_top_center.position = Vector2(0.0, TOP_MARGIN)
+	_top_center.size = Vector2(_width, PLATE_HEIGHT)
+	_top_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_top_center)
+	var center_box := HBoxContainer.new()
+	center_box.name = "CenterGroup"
+	center_box.add_theme_constant_override("separation", int(PLATE_GAP))
+	center_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	center_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_center.add_child(center_box)
+
+	level_label = _make_label("Lvl: 1", HORIZONTAL_ALIGNMENT_CENTER)
+	level_label.name = "LevelLabel"
+	level_plate = _make_label_plate("LevelPlate", level_label)
+	center_box.add_child(level_plate)
+
+	timer_label = _make_label("--:--", HORIZONTAL_ALIGNMENT_CENTER)
+	timer_label.name = "TimerLabel"
+	timer_plate = _make_label_plate("TimerPlate", timer_label)
+	center_box.add_child(timer_plate)
+
+	# --- right group: hearts -------------------------------------------
+	_top_right = HBoxContainer.new()
+	_top_right.name = "TopRight"
+	_top_right.position = Vector2(_width - EDGE_MARGIN, TOP_MARGIN)
+	_top_right.alignment = BoxContainer.ALIGNMENT_END
+	_top_right.add_theme_constant_override("separation", int(PLATE_GAP))
+	_top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_top_right)
+
+	hearts_plate = _make_plate("HeartsPlate")
+	var heart_row := HBoxContainer.new()
+	heart_row.name = "HeartsRow"
+	heart_row.add_theme_constant_override("separation", int(HEART_GAP))
+	heart_row.alignment = BoxContainer.ALIGNMENT_END
+	heart_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hearts_plate.add_child(heart_row)
+	var heart_sprite := _first_sprite(pickups.get("hearts", []))
+	for i in MAX_HEARTS:
+		var icon := _make_icon(heart_sprite, "res://assets/tilesets/heart_16x16.png", [0, 0, 16, 16], ICON_SIZE)
+		icon.name = "HeartIcon_%d" % i
+		icon.visible = false
+		heart_row.add_child(icon)
+		heart_icons.append(icon)
+	_top_right.add_child(hearts_plate)
+
+
+func _plate_style() -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(HUD_SURFACE_RGB.r, HUD_SURFACE_RGB.g, HUD_SURFACE_RGB.b, _plate_alpha)
+	sb.set_corner_radius_all(PLATE_RADIUS)
+	sb.content_margin_left = PLATE_PAD_H
+	sb.content_margin_right = PLATE_PAD_H
+	sb.content_margin_top = PLATE_PAD_V
+	sb.content_margin_bottom = PLATE_PAD_V
+	return sb
+
+
+func _make_plate(plate_name: String, height: float = PLATE_HEIGHT) -> PanelContainer:
+	var plate := PanelContainer.new()
+	plate.name = plate_name
+	plate.custom_minimum_size = Vector2(0.0, height)
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plate.add_theme_stylebox_override("panel", _plate_style())
+	_plates.append(plate)
+	return plate
+
+
+func _make_icon_plate(plate_name: String, icon: TextureRect, label: Label) -> PanelContainer:
+	var plate := _make_plate(plate_name)
+	var row := HBoxContainer.new()
+	row.name = "Content"
+	row.add_theme_constant_override("separation", int(ICON_GAP))
+	row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(icon)
+	row.add_child(label)
+	plate.add_child(row)
+	return plate
+
+
+func _make_label_plate(plate_name: String, label: Label) -> PanelContainer:
+	var plate := _make_plate(plate_name)
+	var row := HBoxContainer.new()
+	row.name = "Content"
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(label)
+	plate.add_child(row)
+	return plate
+
+
+# ---------------------------------------------------------------------------
+# Content helpers
+# ---------------------------------------------------------------------------
 
 func _first_sprite(entries) -> Dictionary:
 	if typeof(entries) == TYPE_ARRAY and entries.size() > 0:
@@ -151,13 +258,11 @@ func _first_sprite(entries) -> Dictionary:
 	return {}
 
 
-func _make_label(text: String, pos: Vector2, width: float, align: int) -> Label:
+func _make_label(text: String, align: int = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
 	var label := Label.new()
 	label.text = text
-	label.position = pos
-	label.size = Vector2(width, float(_font_size) + 8.0)
 	label.horizontal_alignment = align
-	label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.clip_text = false
 	if _font != null:
@@ -186,10 +291,40 @@ func _make_icon(sprite: Dictionary, fallback_path: String, fallback_region: Arra
 	rect.texture = tex
 	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	rect.custom_minimum_size = Vector2(icon_size, icon_size)
 	rect.size = Vector2(icon_size, icon_size)
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return rect
 
+
+# ---------------------------------------------------------------------------
+# Opacity preference ("Прозрачность HUD", 0.2..1.0)
+# ---------------------------------------------------------------------------
+
+## Applies the user's opacity to every HUD plate background (solo and coop).
+## Values outside 0.2..1.0 are clamped. Text and icons keep full opacity.
+func set_opacity(value: float) -> void:
+	_plate_alpha = clampf(value, PLATE_ALPHA_MIN, PLATE_ALPHA_MAX)
+	_apply_plate_opacity()
+
+
+func get_hud_opacity() -> float:
+	return _plate_alpha
+
+
+func _apply_plate_opacity() -> void:
+	for plate in _plates:
+		if plate == null or not is_instance_valid(plate):
+			continue
+		var sb = plate.get_theme_stylebox("panel")
+		if sb is StyleBoxFlat:
+			(sb as StyleBoxFlat).bg_color = Color(HUD_SURFACE_RGB.r, HUD_SURFACE_RGB.g, HUD_SURFACE_RGB.b, _plate_alpha)
+
+
+# ---------------------------------------------------------------------------
+# View updates
+# ---------------------------------------------------------------------------
 
 # Update from a Go View dictionary; only changed values cause a refresh.
 func apply_view(view: Dictionary) -> void:
@@ -234,22 +369,32 @@ func _refresh(_force: bool) -> void:
 	var lives := clampi(int(_snapshot.get("lives", 0)), 0, MAX_HEARTS)
 	for i in heart_icons.size():
 		heart_icons[i].visible = i < lives
+	_layout_top_right()
+
+
+## Right-aligns the hearts group to the top-right edge. Its width follows the
+## number of visible hearts because the plate is sized by its content.
+func _layout_top_right() -> void:
+	if _top_right == null or not is_instance_valid(_top_right):
+		return
+	_top_right.reset_size()
+	_top_right.position = Vector2(_width - EDGE_MARGIN - _top_right.size.x, TOP_MARGIN)
 
 
 func get_snapshot() -> Dictionary:
 	return _snapshot.duplicate(true)
 
 
-# --- cooperative mode (LAN): shared top row + per-player list ---------------
+# --- cooperative mode (LAN): shared top row + per-player plates -------------
 # Solo setup()/apply_view() keep working unchanged. In LAN mode the single
-# score/hearts row is hidden and a compact list under the top row shows each
-# player's colour swatch, label, personal lives/score and status. The local
-# player's row carries a "▶" marker as well as the palette colour, so rows are
-# distinguishable without relying on colour alone.
+# score/hearts plates are hidden; under the shared top row each player gets a
+# compact dark plate with colour swatch, name, personal hearts/score and
+# status. The local player's row carries a "▶" marker as well as the palette
+# colour, so rows are distinguishable without relying on colour alone.
 
 var coop_mode := false
-var coop_panel: Control = null
-var _coop_rows: Dictionary = {}            # player_id -> {row, label, swatch}
+var coop_panel: VBoxContainer = null
+var _coop_rows: Dictionary = {}            # player_id -> {row, plate, label, swatch}
 var _coop_palette_colors: Dictionary = {}  # palette id -> Color
 var _coop_local_id := 0
 
@@ -257,9 +402,13 @@ var _coop_local_id := 0
 func setup_coop(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> void:
 	setup(gameplay, level, defaults)
 	coop_mode = true
-	# The single-player score and heart icons move into the per-player list.
+	# Personal score/hearts move into the per-player plates.
+	if score_plate != null:
+		score_plate.visible = false
 	if score_label != null:
 		score_label.visible = false
+	if hearts_plate != null:
+		hearts_plate.visible = false
 	for icon in heart_icons:
 		icon.visible = false
 	var pl = gameplay.get("player", {})
@@ -275,19 +424,9 @@ func setup_coop(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -
 					if typeof(rgb) == TYPE_ARRAY and rgb.size() >= 3:
 						_coop_palette_colors[str(entry.get("id", ""))] = Color(
 							float(rgb[0]) / 255.0, float(rgb[1]) / 255.0, float(rgb[2]) / 255.0, 1.0)
-	# Keep names and personal stats readable over bright world tiles and moving
-	# pickups; the rest of the HUD stays transparent.
-	var coop_backdrop := ColorRect.new()
-	coop_backdrop.name = "CoopBackdrop"
-	coop_backdrop.position = Vector2(20.0, 82.0)
-	coop_backdrop.size = Vector2(640.0, 172.0)
-	coop_backdrop.color = Color(0.04, 0.10, 0.11, 0.86)
-	coop_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(coop_backdrop)
 	coop_panel = VBoxContainer.new()
 	coop_panel.name = "CoopPlayers"
-	coop_panel.position = Vector2(30.0, 92.0)
-	coop_panel.size = Vector2(620.0, 160.0)
+	coop_panel.position = Vector2(EDGE_MARGIN, TOP_MARGIN + PLATE_HEIGHT + PLATE_GAP)
 	coop_panel.add_theme_constant_override("separation", 4)
 	coop_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(coop_panel)
@@ -298,25 +437,42 @@ func _coop_row_for(player_id: int) -> Dictionary:
 		return _coop_rows[player_id]
 	var row := HBoxContainer.new()
 	row.name = "PlayerRow_%d" % player_id
-	row.add_theme_constant_override("separation", 8)
+	row.alignment = BoxContainer.ALIGNMENT_BEGIN
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# A wrapper with expand-fill keeps the plate at its content width
+	# (left-aligned) instead of stretching it across the whole panel.
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var plate := _make_plate("RowPlate", 34.0)
+	plate.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	row.add_child(plate)
+
+	var content := HBoxContainer.new()
+	content.name = "RowContent"
+	content.add_theme_constant_override("separation", 8)
+	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plate.add_child(content)
+
 	var swatch := ColorRect.new()
 	swatch.name = "Swatch"
-	swatch.custom_minimum_size = Vector2(16, 16)
-	swatch.size = Vector2(16, 16)
+	swatch.custom_minimum_size = Vector2(14, 14)
+	swatch.size = Vector2(14, 14)
+	swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(swatch)
+
 	var label := Label.new()
 	label.name = "Label"
 	label.add_theme_font_override("font", _font)
 	label.add_theme_font_size_override("font_size", _font_size)
-	# The cooperative rows sit on the dark CoopBackdrop, so use light ink
-	# instead of the solo HUD's level-dependent (usually black) text colour.
-	label.add_theme_color_override("font_color", Color(0.96, 0.98, 0.98, 1.0))
+	label.add_theme_color_override("font_color", HUD_INK)
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(swatch)
-	row.add_child(label)
+	content.add_child(label)
+
 	coop_panel.add_child(row)
-	var entry := {"row": row, "label": label, "swatch": swatch}
+	var entry := {"row": row, "plate": plate, "label": label, "swatch": swatch}
 	_coop_rows[player_id] = entry
 	return entry
 
@@ -389,6 +545,8 @@ func apply_coop_view(view: Dictionary, local_player_id: int) -> void:
 	for pid in _coop_rows.keys():
 		if not seen.has(pid):
 			(_coop_rows[pid]["row"] as Control).visible = false
+	if coop_panel != null and is_instance_valid(coop_panel):
+		coop_panel.reset_size()
 
 
 const _COOP_FALLBACK_COLOR := Color(0.81, 0.39, 0.11, 1.0)

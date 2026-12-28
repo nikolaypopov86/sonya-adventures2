@@ -46,6 +46,7 @@ var _configured := false
 var _built := false
 var _initial_view: Dictionary = {}
 var _palette_id := "orange"
+var hud_opacity := 0.86
 
 # --- runtime state ---
 var _active := true
@@ -231,6 +232,14 @@ func _setup_hud() -> void:
 		"fruits_collected": 0,
 		"timer_text": "--:--",
 	})
+	hud.set_opacity(hud_opacity)
+
+
+## Visual preference ("Прозрачность HUD", 0.2..1.0): plate background alpha.
+func set_hud_opacity(value: float) -> void:
+	hud_opacity = clampf(value, 0.2, 1.0)
+	if hud != null and is_instance_valid(hud) and hud.has_method("set_opacity"):
+		hud.set_opacity(hud_opacity)
 
 
 func _setup_minimap(texture: Texture2D) -> void:

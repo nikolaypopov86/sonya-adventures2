@@ -27,7 +27,7 @@
 | `SAND_FRICTION` | 0.17 | `gameplay.physics.friction_sand` | `world/player.gd` (замедление на песке) |
 | `BASE_LVL` | 1 | `gameplay.rules.start_level` | Go `game.Rules.StartLevel` (через embedded `gameplay.json`) |
 | `BASE_LIFE_POINTS` | 5 | `gameplay.rules.start_lives` | Go `game.Rules.StartLives` |
-| `MENU_BACKGROUND_COLOR` | 135,206,235 | `gameplay.ui.menu_background_color`, clear color в `project.godot` | `App`, экраны меню/настроек/результата |
+| `MENU_BACKGROUND_COLOR` | 135,206,235 | `gameplay.ui.menu_background_color` (ключ сохранён), clear color в `project.godot` | Конвертер/совместимость контента; экраны меню с 2026-12-29 рисует тёмная тема «Ночной лес» (`screens/ui_kit.gd`), ключ ею не используется |
 | `MINIMAP_BACKGROUND_COLOR` | 239,222,205 | `gameplay.ui.minimap.background_color` | конвертер (фон `content/minimap/*.png`) |
 | `MINIMAP_WIDTH_PART` | 0.3 | `gameplay.ui.minimap.width_part` | `world/minimap.gd` |
 | `MINIMAP_SPRITE_LISTS` | Background,Platforms,Water,Moving Sprites,Foreground,Sand,Ice | `gameplay.ui.minimap.layers` (без `Moving Sprites`) | конвертер запекает перечисленные tile-слои; `Moving Sprites` рисуются маркерами в `world/minimap.gd` |
@@ -35,10 +35,10 @@
 | `MINIMAP_POS_Y` | 1 | `gameplay.ui.minimap.pos_top = true` | `world/minimap.gd` |
 | `TIMER_SECONDS` | 120 | не переносится | Исходник берёт время уровня из свойства `seconds` карты (`LevelWorld.timer_seconds`), глобальное значение не используется |
 | `TIMER_ON` | 0 | `gameplay.rules.default_timer_enabled = false` | `preferences.timer_enabled`, команда `session.create {timer_enabled}` |
-| `FONT_NAME` | Pixel Operator 8 | `gameplay.ui.font_hud` → `res://assets/fonts/PixelOperator8.ttf` | `world/hud.gd` |
-| `FONT_COLOR` | 0,0,0,255 | `gameplay.ui.default_text_color` | HUD (фактически цвет берётся из `text_color` карты; default — запасной) |
-| `MENU_FONT_NAMES` | Roboto Bold | `gameplay.ui.font_menu` → `res://assets/fonts/Roboto/Roboto-Bold.ttf` | экраны меню/настроек/результата |
-| `MENU_FONT_SIZE` | 20 | `gameplay.ui.menu_font_size` | экраны меню/настроек/результата |
+| `FONT_NAME` | Pixel Operator 8 | `gameplay.ui.font_hud` → `res://assets/fonts/PixelOperator8.ttf` | `world/hud.gd` (19 логических px); кириллица без глифов в шрифте рендерится Roboto-фолбэком |
+| `FONT_COLOR` | 0,0,0,255 | `gameplay.ui.default_text_color` (ключ сохранён) | Конвертер/совместимость; HUD с 2026-12-29 всегда использует светлый `#F6F1E5` на тёмных плашках и не зависит от `text_color` карты |
+| `MENU_FONT_NAMES` | Roboto Bold | `gameplay.ui.font_menu` → `res://assets/fonts/Roboto/Roboto-Bold.ttf` (ключ сохранён) | Тема «Ночной лес» в `screens/ui_kit.gd` сама подключает Roboto Regular/SemiBold/Bold и PixelOperator8-Bold для заголовков; `font_menu` не читается темой |
+| `MENU_FONT_SIZE` | 20 | `gameplay.ui.menu_font_size` | Базовый размер шрифта темы (кнопки, поля, подписи) |
 
 ## 2. Константы `core/settings.py`, `game/*.py`, `ui/*.py`, перенесённые без `.env`
 
@@ -73,3 +73,13 @@
 Для каждого уровня Go получает из embedded-манифеста: `number`, `timer_seconds` (из
 свойства `seconds` карты), `coins_total`, `fruits_total`, `hearts_total`, `has_wall`,
 `next_level`. Правила и переходы уровней в GDScript не дублируются.
+
+## 4. Настройки интерфейса, добавленные в Godot (не из исходника)
+
+| Ключ | Значение | Где | Назначение |
+|---|---|---|---|
+| `hud_opacity` | 0.86 | `App.preferences`, экран «Настройки» → «Прозрачность HUD» (бегунок 0.2–1.0, шаг 0.01) | Альфа фона всех плашек HUD (соло и LAN); `App.set_hud_opacity(v)` зажимает диапазон и сразу применяет к активному, приостановленному и сетевому миру. Текст и иконки не меняются. В памяти до выхода |
+
+Дизайн-обоснование интерфейса — `../ui.md` (вариант C «Ночной лес»). Палитра, роли кнопок,
+фокус, карточки и поля заданы только в `godot/screens/ui_kit.gd`; экраны не дублируют
+цвета. HUD использует те же тёмные поверхности, что и меню, но без карточек поверх уровня.

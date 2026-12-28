@@ -426,9 +426,9 @@ menu/result/preferences.
 
 ### `app/app.gd` — composition root (class_name optional)
 Creates ScreenHost (Control), ContentCatalog, AudioService, InputRouter, ProcessSupervisor,
-SessionClient, preferences (Dictionary: music_volume, sound_volume, timer_enabled,
+SessionClient, preferences (Dictionary: music_volume, sound_volume, hud_opacity, timer_enabled,
 fullscreen, vsync — defaults from gameplay config: rules.default_timer_enabled, audio
-volumes, fullscreen=true, vsync=true). **No autoloads.** Owns `_active_world`, `_paused_world`,
+volumes, hud_opacity=0.86, fullscreen=true, vsync=true). **No autoloads.** Owns `_active_world`, `_paused_world`,
 `_current_screen`, session state machine. Calls `InputSetup.install()` first,
 `input_router.reset()` on every transition.
 
@@ -478,25 +478,36 @@ Flow:
   `func get_paused_world()`.
 
 ### Screens (`screens/*.gd`, optional thin `.tscn`)
-* `main_menu.gd` (Control): background menu color; title "Приключения кошки Сони";
+* `main_menu.gd` (Control): тёмный фон «Ночной лес» (`ui_kit.add_background`, затемнённый
+  кадр осеннего уровня); title "Приключения кошки Сони" и подзаголовок слева вверху;
   buttons "Продолжить" (only if `app.has_paused_run()`), "Новая игра", "Настройки", "Выход";
   focus first button (grab_focus), mouse clicks work, `ui_cancel` nothing/quit? (keep).
-  Buttons 360×64, centered column, offset -80 px. Emits through App methods.
-* `preferences.gd` (Control): title; sliders "Громкость эффектов", "Громкость музыки"
-  (0..1, step 0.1, width 1440/3.5); CheckButtons "Игра с таймером", "Полный экран",
-  "Вертикальная синхронизация"; button "Назад". Apply immediately on `value_changed`/
-  `toggled`. Keyboard focus navigation works (Slider adjusts with ui_left/right,
+  Buttons 360×64, вертикальный список слева у safe-margin 96 px (primary — «Новая игра»/
+  «Продолжить», «Выход» — quiet под разделителем); спрайт Сони в выбранной палитре 7×
+  (nearest) как декор. Emits through App methods.
+* `preferences.gd` (Control): title "Настройки"; two dark panels ("Звук и экран" and
+  "Соня и сеть"); sliders "Громкость эффектов", "Громкость музыки" (0..1, step 0.1) and
+  "Прозрачность HUD" (0.2..1.0, step 0.01, default 0.86, current value shown as a number);
+  CheckButtons "Игра с таймером", "Полный экран", "Вертикальная синхронизация" with a
+  text "Вкл/Выкл" state; button "Назад". Apply immediately on `value_changed`/
+  `toggled`. `set_hud_opacity(v)` clamps 0.2..1.0, stores `preferences["hud_opacity"]` and
+  updates the active/paused/LAN world HUD (plate background alpha only). Keyboard focus navigation works (Slider adjusts with ui_left/right,
   CheckButton toggles with ui_accept); `ui_cancel` → main menu.
 * `game_screen.gd` (Control/Node): host for a GameWorld; `func attach_world(world: Node)`,
   `func detach_world() -> Node` (removes from tree without freeing; returns it),
   `func get_world() -> Node`; relays `world.back_requested` → signal `back_requested`.
   No rules logic.
 * `result_screen.gd` (Control): `func configure(heading: String, reason: String, score: int)`;
-  heading + reason text ("Закончилось время"/"Закончились жизни" for game_over, empty for
-  victory) + "Ваш результат: N" + button "В меню"; focus button; ui_cancel → menu.
+  heading + reason text ("Закончилось время" for game_over/time_up; empty for
+  game_over/no_lives and for victory — the loss message has no "lives are over" phrase) +
+  "Ваш результат: N" + button "В меню"; focus button; ui_cancel → menu.
 * Error overlay can live in `screens/error_overlay.gd`.
-* Colors: menu bg rgb(135,206,235); titles white; fonts from gameplay.ui.font_menu
-  (Roboto Bold 20 for buttons/labels, title 48). Use `Theme` or per-control overrides.
+* Visual language: ui.md variant C "Ночной лес", tokens and components in
+  `screens/ui_kit.gd` (bg #0D1A21, panels #17313A/#203D46, line #34535C, text #F4F1E8,
+  muted #A6BABD, primary amber #FFC857 with ink #15120C, secondary teal #67D5C5, focus
+  #FFE08A, radius 4, thin 1–2 px lines, no shadows). PixelOperator8-Bold for headings/HUD,
+  Roboto for labels/body. `gameplay.ui.menu_background_color` stays in content for
+  compatibility but the theme ignores it.
 * Window/title: project.godot:
   `[application] config/name="Приключения кошки Сони"`, main scene res://main.tscn,
   features `PackedStringArray("4.8", "GL Compatibility")`;
@@ -638,15 +649,18 @@ func get_hud_snapshot() -> Dictionary       # {"score","lives","level","coins_co
   (`player.get_body_rect()`, the visible cat hit box offset below the frame centre);
   pickup rect centered at pickup position 16×16; Rect2.intersects. Source collects all
   overlapping pickups in a tick. Do not collect hearts when lives == max_lives.
-* HUD (`world/hud.gd`, CanvasLayer + Control 1440×960 logical): source layout formulas
-  (hud.py): top_y = 960*93//100, default font 19px PixelOperator8; "Score: N" at x≈360;
-  coins "collected/total" at x≈137 with coin icon left; "Lvl: N" centered x≈684; timer
-  centered x≈864; fruits "collected/total" at x≈137, y≈960*86//100 with fruit icon;
-  lives as red heart icons anchored top-right (x≈1433), count = view.lives, up to
-  max_lives 7. Use texture icons (coin_0, fruit region, heart region from
-  `assets/tilesets/heart_16x16.png`/fruit atlas — pick visible cells) instead of emoji
-  (documented deviation; emoji font rendering is not guaranteed). Text color = level
-  `text_color` (rgba array). Update only when view changes; expose snapshot values for tests.
+* HUD (`world/hud.gd`, CanvasLayer + Control 1440×960 logical): dark "Night Forest"
+  plates (radius 4, 12×6 padding, 40 px row, 8 px gaps) in one top row — left: coins,
+  fruits, "Score: N"; centre: "Lvl: N", timer; right: hearts. Plates are
+  PanelContainers sized by their content (dynamic width), so longer numbers never
+  overlap. Coin and fruit icons share one 24×24 size; hearts are 24×24, count =
+  view.lives (up to max_lives 7). Text is always HUD ink #F6F1E5 in 19 px PixelOperator8
+  (never the level's `text_color`). Use texture icons (coin_0, fruit region, heart region)
+  instead of emoji. `set_opacity(v)`/`get_hud_opacity()` clamp 0.2..1.0 and change only
+  plate background alpha (default 0.86); App passes `preferences["hud_opacity"]` to new
+  worlds. Cooperative mode hides score/hearts plates and renders one compact dark plate
+  per player under the top row (no single large CoopBackdrop). Update only when view
+  changes; expose snapshot values for tests.
 * Minimap (`world/minimap.gd`): CanvasLayer above HUD? Source minimap drawn before HUD, so
   below HUD. Image from `level.minimap_texture` (TextureRect, stretch STRETCH_SCALE, size
   computed: width = 1440*0.3 = 432, height = 432 * map_h/map_w), position per config
@@ -957,14 +971,21 @@ localhost, имена в лобби/HUD/тегах/итогах, 95 провер
 * `godot/screens/lobby_screen.gd` — общий экран лобби для хоста и гостя
   (`var app`, `var flow`, `var role := "host"`): `apply_state(state)` показывает игроков
   (подпись/цвет/готовность/метка хоста), адрес и порт (`get_address_text()`), статус и
-  предупреждение об автодетекте; кнопки хоста «Начать игру»/«Закрыть лобби», переключатель
+  предупреждение об автодетекте; занятые строки — карточки с образцом цвета, именем,
+  статусом и цветом, свободные слоты — «Ждём игрока» (`get_empty_slot_count()`); кнопки
+  хоста «Начать игру» (primary, disabled с пояснением в hint)/«Закрыть лобби» (danger), переключатель
   таймера, выбор свободного цвета; для гостя «Готов»/«Не готов», цвет и «Выйти».
+  Взятый другим цвет помечен «(занят)» и disabled; собственный — `✓` и янтарной рамкой.
+  Если сфокусированная кнопка стала disabled, фокус переносится на доступную.
   Геттеры для тестов: `get_title_text()`, `get_status_text()`, `get_address_text()`,
   `get_start_button()`, `get_close_button()`, `get_ready_button()`, `get_leave_button()`,
-  `get_timer_toggle()`, `get_color_button(id)`, `gameplay()`.
-* `godot/screens/network_join.gd` — экран подключения гостя (`app`, `flow`): список
-  найденных лобби (до 6 кнопок, `games_changed` → `_on_games_changed`), ручной ввод
-  IPv4+порта (`LineEdit`), кнопка «Подключиться», «Назад», статус ошибок/таймаута
+  `get_timer_toggle()`, `get_color_button(id)`, `get_player_row_text(id)` (имя/статус/цвет),
+  `gameplay()`. `get_player_row_text` возвращает полную строку, хотя в вёрстке цвет
+  вынесен в отдельную muted-колонку.
+* `godot/screens/network_join.gd` — экран подключения гостя (`app`, `flow`) в две колонки:
+  слева найденные лобби (до 6 кнопок, `games_changed` → `_on_games_changed`, пустое
+  состояние «пока никого — введите IP вручную»), справа ручной ввод IPv4+порта
+  (`LineEdit`), кнопка «Подключиться» (primary), «Назад», статус ошибок/таймаута
   (`_on_join_failed`). Геттеры: `get_status_text()`, `get_ip_field()`, `get_port_field()`,
   `get_connect_button()`, `get_back_button()`, `get_game_buttons()`,
   `get_list_label_text()`.

@@ -732,8 +732,8 @@ func _test_app_smoke() -> void:
 		_check(not buttons.is_empty() and root.gui_get_focus_owner() == buttons[0], "app: first main-menu button has keyboard focus")
 		_check(not buttons.is_empty() and buttons[0].size == Vector2(360, 64), "app: menu buttons are 360x64")
 		if buttons.size() == 3:
-			# Centered column: total height 3*64 + 2*20 = 232, centre at 560.
-			_check(absf(buttons[0].global_position.x - 540.0) < 0.5 and absf(buttons[1].global_position.y - buttons[0].global_position.y - 84.0) < 0.5, "app: menu buttons are centred in a 360x64 column with 20 px spacing")
+			# Night Forest: vertical action list on the left (safe margin 96).
+			_check(absf(buttons[0].global_position.x - 96.0) < 0.5 and absf(buttons[1].global_position.y - buttons[0].global_position.y - 84.0) < 0.5, "app: menu buttons are a 360x64 column at the left safe margin with 20 px spacing")
 
 	# --- preferences ----------------------------------------------------
 	app.open_preferences()
@@ -767,6 +767,22 @@ func _test_app_smoke() -> void:
 		await process_frame
 		_check(app.preferences.get("fullscreen", true) == false and app.preferences.get("vsync", true) == false, "app: fullscreen/vsync toggles update preferences (headless-safe)")
 		_check(DisplayServer.get_name() == "headless", "app: running headless (fullscreen/vsync calls were guarded)")
+		# HUD background opacity: slider 0.2..1.0, number shown, clamping.
+		var opacity_slider: HSlider = prefs_screen.get_hud_opacity_slider()
+		_check(opacity_slider != null, "app: preferences has the HUD opacity slider")
+		if opacity_slider != null:
+			_check(absf(opacity_slider.min_value - 0.2) < 0.001 and absf(opacity_slider.max_value - 1.0) < 0.001, "app: HUD opacity slider range is 0.2..1.0")
+			_check(absf(opacity_slider.step - 0.01) < 0.001, "app: HUD opacity slider step is 0.01")
+			_check(absf(opacity_slider.value - 0.86) < 0.001, "app: HUD opacity slider reflects the 0.86 default")
+			opacity_slider.value = 0.5
+			await process_frame
+			_check(absf(float(app.preferences.get("hud_opacity", -1.0)) - 0.5) < 0.001, "app: HUD opacity slider updates preferences")
+			_check(prefs_screen.get_hud_opacity_label() != null and prefs_screen.get_hud_opacity_label().text == "0.50", "app: HUD opacity value is shown as a number")
+		app.set_hud_opacity(0.05)
+		_check(absf(app.get_hud_opacity() - 0.2) < 0.001, "app: HUD opacity clamps low values to 0.2")
+		app.set_hud_opacity(2.0)
+		_check(absf(app.get_hud_opacity() - 1.0) < 0.001, "app: HUD opacity clamps high values to 1.0")
+		app.set_hud_opacity(0.5)
 	app.open_main_menu()
 	await process_frame
 	await process_frame
@@ -786,6 +802,7 @@ func _test_app_smoke() -> void:
 		return
 	var world = app.get_active_world()
 	_check(world != null and int(world.level_number) == 1, "app: active world is level 1")
+	_check(world != null and world.hud != null and absf(world.hud.get_hud_opacity() - 0.5) < 0.001, "app: HUD opacity preference reaches the active world's HUD")
 	_check(app.get_last_status() == "running", "app: session status is running")
 	_check(app.session_client.has_session(), "app: session alive after new game")
 	_check(app.get_screen_kind() == "", "app: menu hidden while the game is visible")
@@ -858,7 +875,7 @@ func _test_app_smoke() -> void:
 	_check(app.get_active_world() == null and app.get_paused_world() == null, "app: both worlds are freed at game over")
 	var rs = app.get_current_screen()
 	_check(rs != null and rs.has_method("get_heading_text") and rs.get_heading_text() == "Кошечка Соня устала и ушла спать", "app: game over heading matches the source")
-	_check(rs != null and rs.has_method("get_reason_text") and rs.get_reason_text() == "Закончились жизни", "app: game over reason for no_lives")
+	_check(rs != null and rs.has_method("get_reason_text") and rs.get_reason_text() == "", "app: game over for no_lives has no 'lives are over' reason")
 	_check(rs != null and rs.has_method("get_score_text") and rs.get_score_text().begins_with("Ваш результат: "), "app: result screen shows 'Ваш результат: N'")
 	_check(app.get_last_status() == "game_over", "app: last status is game_over")
 	_check(not app.audio.is_music_playing(), "app: music stops on the result screen")

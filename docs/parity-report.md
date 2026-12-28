@@ -1,6 +1,7 @@
 # Parity report — миграция «Приключений кошки Сони» на Go + Godot
 
-Проверяемая версия: **0.2.0**. Дата прогона: 2026-12-28. Среда проверки: macOS (Apple M4, arm64), Godot 4.8.stable
+Проверяемая версия: **0.2.0**. Дата прогона: 2026-12-29 (после перехода на интерфейс
+«Ночной лес», вариант C из `../ui.md`). Среда проверки: macOS (Apple M4, arm64), Godot 4.8.stable
 (`6b1d9928d`), Go 1.27.5, Compatibility renderer / Metal. Исходник для сравнения:
 `../sonya-adventures@cea9def` (не изменялся).
 
@@ -10,8 +11,8 @@
 |---|---|---|
 | Правила партии, таймер, состояния, переходы | ✅ | Go unit-тесты (включая матрицу «состояние × команда»), `-race`, e2e через реальный sidecar |
 | Контент: 23 карты, счётчики, свойства, слои | ✅ | Golden-тесты конвертера, `sonya-convert -check`, Godot world-checks по всем картам |
-| Полный игровой цикл в Godot с Go sidecar | ✅ | `run_all.gd` (74 проверки), `run_core_checks.gd` (245), `run_world_checks.gd` (1210) |
-| UI: меню, настройки, HUD, миникарта, результат | ✅ (визуально проверено скриншотами) | `docs/screenshots/*.png`, core/world checks |
+| Полный игровой цикл в Godot с Go sidecar | ✅ | `run_all.gd` (74 проверки), `run_core_checks.gd` (254), `run_world_checks.gd` (1216) |
+| UI: меню, настройки, HUD, миникарта, результат | ✅ (визуально проверено скриншотами) | Тема «Ночной лес» и HUD на тёмных плашках; `docs/screenshots/*.png`, core/world/multiplayer checks |
 | «Продолжить» (PausedRun) без потери состояния мира | ✅ | e2e: та же инстанция `GameWorld`, позиция/жизни/очки/предметы/стена/таймер сохраняются |
 | Отказ sidecar: пауза мира, ошибка, восстановление | ✅ | core checks (таймаут, очередь, kill), e2e (kill → overlay → новая игра на новом PID) |
 | Паритет физических метрик с Pymunk ±5–10% | ⚠️ не измерен на живом Python-эталоне | Контроллер выведен из констант исходника и проверен unit-сценой; см. §5 |
@@ -29,15 +30,15 @@ go test -race -count=1 ./...                    OK  (~45 s)
 go run ./cmd/sonya-convert -check               check OK (23 levels, 182 layer PNGs, 23 minimaps, 81 assets)
 bash tools/build-server.sh                      godot/bin/sonya-server (darwin/arm64), linux/amd64, windows/amd64
 godot --headless --path godot --import          OK
-run_core_checks.gd                              245 passed, 0 failed
-run_world_checks.gd                             1210 assertions, 0 failures, ~11.6 s
+run_core_checks.gd                              254 passed, 0 failed
+run_world_checks.gd                             1216 assertions, 0 failures, ~11.6 s
 run_net_checks.gd                               317 passed, 0 failed, 0 skipped
 run_rules_checks.gd                             1082 passed, 0 failed
-run_multiplayer_checks.gd                       1016 passed, 0 failed
+run_multiplayer_checks.gd                       1018 passed, 0 failed
 run_lan_e2e_checks.gd                           95 passed, 0 failed
 run_lan_23levels_checks.gd                      225 passed, 0 failed
 run_all.gd                                      74 passed, 0 failed
-capture_screens.gd (windowed 1440x960)          13 screenshots
+capture_screens.gd (windowed 1440x960)          15 screenshots (1440x960 each)
 ```
 
 Покрытие Go: `internal/game` 96.6%, `internal/server` 94.0%. Единственные ERROR-строки в
@@ -188,13 +189,20 @@ Pymunk-тело игрока создавалось один раз по кад�
 1. **Слои** — запечённые PNG + `Sprite2D` вместо `TileMapLayer` (ADR-003); коллизии — из
    объединённых прямоугольников JSON. Визуал детерминирован, `map_23` со встроенными
    tileset’ами не требует особой логики в Godot.
-2. **HUD** — иконки монеты/фрукта/сердца текстурами вместо emoji; HUD и миникарта
-   переведены из Y-up исходника в Y-down Godot (верхняя строка — 68 px от верха,
-   фрукты — 118/144, сердца справа сверху; миникарта — 120 px от верха, 432 px ширины).
-   Это подтверждено скриншотами.
+2. **HUD** — иконки монеты/фрукта/сердца текстурами вместо emoji. По `ui.md` (вариант C)
+   HUD перекомпонован: один выровненный верхний ряд тёмных плашек динамического размера
+   (слева монеты, фрукты и счёт; по центру уровень и таймер; справа сердца), монеты и
+   фрукты — одного размера 24×24, текст — светлый `#F6F1E5` на фоне плашек, а не
+   `text_color` уровня. В кооперативе — отдельная плашка на игрока под верхним рядом.
+   Это осознанное визуальное отклонение от координатных формул `ui/hud.py`; миникарта
+   сохранена (Y-down: 120 px от верха, 432 px ширины). Подтверждено скриншотами и
+   world/multiplayer checks.
 3. **Настройки** — стандартные `CheckButton` Godot вместо `UITextureToggle` с
-   `grey_check.png`; названия/раскладка/поведение сохранены. Значения не переживают
-   перезапуск (как в исходнике).
+   `grey_check.png`; экран перекомпонован в две тёмные панели («Звук и экран» / «Соня и
+   сеть»), значения слайдеров показаны числом, у переключателей есть текст «Вкл/Выкл».
+   Добавлена новая настройка **«Прозрачность HUD»** (0.2–1.0, шаг 0.01, по умолчанию
+   0.86): меняет только фон плашек HUD в активном, приостановленном и LAN-мире; текст и
+   иконки остаются непрозрачными. Значения по-прежнему не переживают перезапуск.
 4. **Пауза/авторитет фактов** — мир двигается и шлёт факты Go только при `status=running`;
    факты отправляются только при `session.is_idle()` и не более одного в полёте (для
    `pickups` так требует план; для `player.fell`/`exit.reached` — строже, ради
@@ -231,8 +239,23 @@ Pymunk-тело игрока создавалось один раз по кад�
     фиксированный по idle0, как в Pymunk-исходнике. Это расширение паритета по запросу
     пользователя (видимые границы кошки и тайла); физические константы прыжка при этом
     соответствуют исходнику (замер 38.75 / 17.62 px). Полностью прозрачные тайлы не дают
-    коллайдера, движущиеся платформы и dynamic items используют `hitbox` видимой части
-    тайла; для старого контента без полигонов остаётся прямоугольный fallback.
+   коллайдера, движущиеся платформы и dynamic items используют `hitbox` видимой части
+   тайла; для старого контента без полигонов остаётся прямоугольный fallback.
+16. **Интерфейс «Ночной лес»** (`../ui.md`, вариант C) — все экраны меню, настроек, имени,
+    лобби, подключения, паузы, ошибки и итогов используют единую тёмную тему из
+    `godot/screens/ui_kit.gd`: фон `#0D1A21`, панели `#17313A/#203D46`, текст `#F4F1E8`,
+    primary `#FFC857`, secondary `#67D5C5`, фокус `#FFE08A`, радиус 4 px, тонкие линии
+    без теней. Фон menu-экранов — затемнённый кадр осеннего уровня (nearest) под вуалью.
+    `gameplay.ui.menu_background_color`, `default_text_color` и `font_menu` оставлены в
+    контенте для совместимости конвертера и тестов, но тема их не использует.
+17. **Прозрачность HUD** — новая пользовательская настройка, которой нет в исходнике:
+    `App.preferences["hud_opacity"]` (0.86 по умолчанию), `App.set_hud_opacity(v)`
+    зажимает 0.2..1.0, `Hud.set_opacity(v)`/`get_hud_opacity()` меняют только альфу фона
+    плашек. `GameWorld`/`NetworkWorld` получают значение через `set_hud_opacity` при
+    создании и при изменении настроек.
+18. **Текст поражения** — по запросу пользователя из game_over убрана фраза
+    «Закончились жизни» (соло и LAN): остаётся заголовок, а для таймера — причина
+    «Закончилось время». Победа и отмена матча не изменились.
 
 ## 7. Что осталось проверить вручную (на целевых ОС)
 
@@ -253,21 +276,26 @@ Pymunk-тело игрока создавалось один раз по кад�
       «залипания» клавиш (маппинг и reset проверены автотестами).
 - [ ] Ручная визуальная сверка с исходным Arcade-клиентом (скриншоты 1440×960): цвета
       слоёв/тонирование, HUD, миникарта; при необходимости — косметические правки.
+- [ ] Проверить «Прозрачность HUD» на 0.2, 0.86 и 1.0 в соло и LAN (текст/иконки
+      остаются читаемыми), длинные имена (16 символов) в лобби/HUD/итогах и фокус
+      клавиатуры/геймпада на всех переработанных экранах.
 
 ## 8. Скриншоты
 
 | Файл | Что показано |
 |---|---|
-| [01_main_menu.png](screenshots/01_main_menu.png) | главное меню (Новая игра / Настройки / Выход) |
-| [02_gameplay_level1.png](screenshots/02_gameplay_level1.png) | уровень 1: мир, HUD сверху, сердца справа |
+| [01_main_menu.png](screenshots/01_main_menu.png) | главное меню «Ночной лес»: заголовок и вертикальный список слева, янтарная primary «Новая игра» |
+| [02_gameplay_level1.png](screenshots/02_gameplay_level1.png) | уровень 1: мир, выровненный ряд тёмных плашек HUD, сердца справа |
 | [03_gameplay_minimap.png](screenshots/03_gameplay_minimap.png) | миникарта по N (сверху справа) |
-| [04_gameplay_score.png](screenshots/04_gameplay_score.png) | HUD после сбора монет |
-| [05_main_menu_continue.png](screenshots/05_main_menu_continue.png) | меню с «Продолжить» после паузы |
-| [06_preferences.png](screenshots/06_preferences.png) | настройки: громкости, таймер, fullscreen, VSync, цвет кошки и сетевой раздел |
-| [07_game_over.png](screenshots/07_game_over.png) | поражение с причиной и счётом |
+| [04_gameplay_score.png](screenshots/04_gameplay_score.png) | HUD после сбора монет (динамические плашки) |
+| [05_main_menu_continue.png](screenshots/05_main_menu_continue.png) | меню с primary «Продолжить» после паузы |
+| [06_preferences.png](screenshots/06_preferences.png) | настройки: две панели, громкости, «Прозрачность HUD» 0.86, переключатели «Вкл/Выкл», цвет кошки и сетевой раздел |
+| [07_game_over.png](screenshots/07_game_over.png) | поражение: заголовок и счёт в янтарной плашке, без фразы про закончившиеся жизни |
 | [08_gameplay_level2.png](screenshots/08_gameplay_level2.png) | уровень 2 (зимний tileset), HUD |
 | [09_player_name_dialog.png](screenshots/09_player_name_dialog.png) | модальный диалог «Имя персонажа» поверх настроек |
-| [10_lobby_named_host.png](screenshots/10_lobby_named_host.png) | лобби хоста с выбранным именем до подключения гостя |
-| [11_lobby_named_guest.png](screenshots/11_lobby_named_guest.png) | лобби гостя: имена обоих игроков, цвета и готовность |
-| [12_gameplay_network_guest.png](screenshots/12_gameplay_network_guest.png) | сетевой матч глазами гостя: HUD с именами и теги над кошками |
-| [13_result_network_guest.png](screenshots/13_result_network_guest.png) | итоговая таблица сетевого матча с именами игроков |
+| [10_lobby_named_host.png](screenshots/10_lobby_named_host.png) | лобби хоста: состав, пустые слоты «Ждём игрока», выбор цвета и заблокированный старт с пояснением |
+| [11_lobby_named_guest.png](screenshots/11_lobby_named_guest.png) | лобби гостя: имена обоих игроков, цвета, «(занят)» и готовность |
+| [12_gameplay_network_guest.png](screenshots/12_gameplay_network_guest.png) | сетевой матч глазами гостя: плашка на игрока под верхним рядом HUD и теги над кошками |
+| [13_result_network_guest.png](screenshots/13_result_network_guest.png) | итоговая таблица сетевого матча: строки-карточки, локальная строка с ▶ и янтарной рамкой |
+| [14_network_join.png](screenshots/14_network_join.png) | экран подключения: найденные лобби слева, ручной ввод IP/порта справа |
+| [15_network_pause_guest.png](screenshots/15_network_pause_guest.png) | пауза глазами гостя: карточка на затемнении, primary «Остаться» и danger «Покинуть игру» |

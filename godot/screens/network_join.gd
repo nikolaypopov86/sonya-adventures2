@@ -1,19 +1,27 @@
 extends Control
-## "Подключиться": auto-discovered LAN lobbies (refreshed by LanDiscovery with
-## a 3 s TTL) plus manual IPv4:port entry as an equal fallback. Never resolves
-## host names (IPv4 literal only), never blocks the UI.
+## "Подключиться" (Night Forest): two dark columns — auto-discovered LAN
+## lobbies on the left and manual IPv4:port entry on the right. Discovery is
+## refreshed by LanDiscovery (3 s TTL). Never resolves host names (IPv4 literal
+## only), never blocks the UI.
 
 const UiKit := preload("res://screens/ui_kit.gd")
 const PlayerName := preload("res://net/player_name.gd")
 
 const LOGICAL_WIDTH := 1440.0
 const LOGICAL_HEIGHT := 960.0
-const BUTTON_SIZE := Vector2(320, 60)
-const EDIT_NAME_BUTTON_SIZE := Vector2(200, 48)
-const GAME_BUTTON_SIZE := Vector2(900, 56)
-const TITLE_Y := 110.0
-const NAME_TOP := 155.0
-const LIST_TOP := 250.0
+const SAFE_MARGIN := 96.0
+const TITLE_POS := Vector2(96, 50)
+const NAME_POS := Vector2(600, 70)
+const NAME_SIZE := Vector2(600, 32)
+const EDIT_NAME_BUTTON_SIZE := Vector2(128, 44)
+const EDIT_NAME_BUTTON_POS := Vector2(1216, 64)
+const LIST_PANEL_POS := Vector2(96, 146)
+const LIST_PANEL_SIZE := Vector2(760, 596)
+const MANUAL_PANEL_POS := Vector2(888, 146)
+const MANUAL_PANEL_SIZE := Vector2(456, 596)
+const BUTTON_SIZE := Vector2(240, 56)
+const GAME_BUTTON_SIZE := Vector2(712, 56)
+const BACK_BUTTON_POS := Vector2(96, 824)
 const MAX_GAME_BUTTONS := 6
 
 var app = null
@@ -23,6 +31,7 @@ var _status_text := ""
 var _games: Array = []
 var _game_buttons: Array = []
 var _games_box: VBoxContainer = null
+var _empty_hint: Label = null
 var _status_label: Label = null
 var _ip_field: LineEdit = null
 var _port_field: LineEdit = null
@@ -65,85 +74,124 @@ func _build() -> void:
 	theme = UiKit.make_theme(gameplay)
 	UiKit.add_background(self, gameplay)
 
-	var title := UiKit.make_label("Подключиться к игре", UiKit.TITLE_FONT_SIZE)
-	title.position = Vector2(0, TITLE_Y - 40.0)
-	title.size = Vector2(LOGICAL_WIDTH, 80.0)
+	var title := UiKit.make_heading("Подключиться", 48, UiKit.TEXT, HORIZONTAL_ALIGNMENT_LEFT)
+	title.name = "Title"
+	title.position = TITLE_POS
+	title.size = Vector2(460.0, 64.0)
 	add_child(title)
 
-	_name_label = UiKit.make_label("", UiKit.menu_font_size(gameplay) + 2)
+	_name_label = UiKit.make_label("", 22, UiKit.SECONDARY, HORIZONTAL_ALIGNMENT_RIGHT, "semibold")
 	_name_label.name = "PlayerNameLabel"
-	_name_label.position = Vector2(160.0, NAME_TOP + 2.0)
-	_name_label.size = Vector2(860.0, 44.0)
-	_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_name_label.position = NAME_POS
+	_name_label.size = NAME_SIZE
+	_name_label.clip_text = true
+	_name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	add_child(_name_label)
 
-	_edit_name_button = UiKit.make_button("Изменить", gameplay, EDIT_NAME_BUTTON_SIZE)
+	_edit_name_button = UiKit.make_button("Изменить", gameplay, EDIT_NAME_BUTTON_SIZE, "secondary")
 	_edit_name_button.name = "EditNameButton"
-	_edit_name_button.position = Vector2(1050.0, NAME_TOP)
+	_edit_name_button.position = EDIT_NAME_BUTTON_POS
 	_edit_name_button.size = EDIT_NAME_BUTTON_SIZE
 	_edit_name_button.pressed.connect(_on_edit_name_pressed)
 	add_child(_edit_name_button)
 
-	_list_label = UiKit.make_label("Найденные игры в локальной сети:", UiKit.menu_font_size(gameplay) + 2)
+	# --- left column: discovered lobbies --------------------------------
+	var list_panel := UiKit.make_panel("card", 24.0, 22.0)
+	list_panel.name = "LobbyListPanel"
+	list_panel.position = LIST_PANEL_POS
+	list_panel.size = LIST_PANEL_SIZE
+	list_panel.custom_minimum_size = LIST_PANEL_SIZE
+	add_child(list_panel)
+	var left := VBoxContainer.new()
+	left.name = "LobbyListContent"
+	left.add_theme_constant_override("separation", 12)
+	list_panel.add_child(left)
+
+	_list_label = UiKit.make_label("Найденные игры в локальной сети:", 24, UiKit.TEXT, HORIZONTAL_ALIGNMENT_LEFT, "bold")
 	_list_label.name = "ListLabel"
-	_list_label.position = Vector2(160.0, LIST_TOP - 30.0)
-	_list_label.size = Vector2(1120.0, 34.0)
-	_list_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	add_child(_list_label)
+	_list_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_list_label.custom_minimum_size = Vector2(GAME_BUTTON_SIZE.x, 0.0)
+	left.add_child(_list_label)
+	left.add_child(UiKit.make_divider())
 
 	_games_box = VBoxContainer.new()
 	_games_box.name = "GamesBox"
-	_games_box.position = Vector2(160.0, LIST_TOP + 10.0)
 	_games_box.add_theme_constant_override("separation", 8)
-	add_child(_games_box)
+	left.add_child(_games_box)
 
-	var manual_y := LIST_TOP + 10.0 + float(MAX_GAME_BUTTONS) * (GAME_BUTTON_SIZE.y + 8.0) + 16.0
-	var manual_label := UiKit.make_label("Ручной ввод адреса (IPv4):", UiKit.menu_font_size(gameplay) + 2)
-	manual_label.position = Vector2(160.0, manual_y)
-	manual_label.size = Vector2(500.0, 34.0)
-	manual_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	add_child(manual_label)
+	_empty_hint = UiKit.make_label(
+		"Пока никого. Включите игру у хозяина или введите IP-адрес вручную справа.",
+		UiKit.BODY_FONT_SIZE, UiKit.MUTED, HORIZONTAL_ALIGNMENT_LEFT, "regular"
+	)
+	_empty_hint.name = "EmptyHint"
+	_empty_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_empty_hint.custom_minimum_size = Vector2(GAME_BUTTON_SIZE.x, 0.0)
+	_empty_hint.visible = false
+	left.add_child(_empty_hint)
 
-	_ip_field = LineEdit.new()
+	# --- right column: manual address -----------------------------------
+	var manual_panel := UiKit.make_panel("card", 24.0, 22.0)
+	manual_panel.name = "ManualPanel"
+	manual_panel.position = MANUAL_PANEL_POS
+	manual_panel.size = MANUAL_PANEL_SIZE
+	manual_panel.custom_minimum_size = MANUAL_PANEL_SIZE
+	add_child(manual_panel)
+	var right := VBoxContainer.new()
+	right.name = "ManualContent"
+	right.add_theme_constant_override("separation", 10)
+	manual_panel.add_child(right)
+
+	right.add_child(UiKit.make_label("Ввести адрес", 24, UiKit.TEXT, HORIZONTAL_ALIGNMENT_LEFT, "bold"))
+	right.add_child(UiKit.make_divider())
+
+	right.add_child(UiKit.make_label("IP-адрес", UiKit.CAPTION_FONT_SIZE, UiKit.MUTED, HORIZONTAL_ALIGNMENT_LEFT, "regular"))
+	_ip_field = UiKit.make_field("192.168.1.10", 22, 52.0)
 	_ip_field.name = "IpField"
-	_ip_field.placeholder_text = "192.168.1.10"
 	_ip_field.text = "192.168.1.10"
 	_ip_field.max_length = 15
-	_ip_field.custom_minimum_size = Vector2(360, 52)
-	_ip_field.position = Vector2(160.0, manual_y + 42.0)
-	_ip_field.size = Vector2(360.0, 52.0)
-	_ip_field.add_theme_font_size_override("font_size", UiKit.menu_font_size(gameplay) + 4)
-	add_child(_ip_field)
+	_ip_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_child(_ip_field)
 
-	_port_field = LineEdit.new()
+	right.add_child(UiKit.make_label("Порт", UiKit.CAPTION_FONT_SIZE, UiKit.MUTED, HORIZONTAL_ALIGNMENT_LEFT, "regular"))
+	_port_field = UiKit.make_field("45454", 22, 52.0)
 	_port_field.name = "PortField"
 	_port_field.text = "45454"
 	_port_field.max_length = 5
-	_port_field.custom_minimum_size = Vector2(140, 52)
-	_port_field.position = Vector2(540.0, manual_y + 42.0)
-	_port_field.size = Vector2(140.0, 52.0)
-	_port_field.add_theme_font_size_override("font_size", UiKit.menu_font_size(gameplay) + 4)
-	add_child(_port_field)
+	_port_field.custom_minimum_size = Vector2(160.0, 52.0)
+	_port_field.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	right.add_child(_port_field)
 
-	_connect_button = UiKit.make_button("Подключиться", gameplay, BUTTON_SIZE)
+	var connect_gap := Control.new()
+	connect_gap.custom_minimum_size = Vector2(0.0, 4.0)
+	connect_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right.add_child(connect_gap)
+
+	_connect_button = UiKit.make_button("Подключиться", gameplay, BUTTON_SIZE, "primary")
 	_connect_button.name = "ConnectButton"
-	_connect_button.position = Vector2(710.0, manual_y + 38.0)
-	_connect_button.size = BUTTON_SIZE
+	_connect_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_connect_button.pressed.connect(_on_connect_pressed)
-	add_child(_connect_button)
+	right.add_child(_connect_button)
 
-	_back_button = UiKit.make_button("Назад", gameplay, BUTTON_SIZE)
+	var firewall_hint := UiKit.make_label(
+		"Локальная сеть (LAN): 2–4 игрока. Если не удаётся подключиться, проверьте firewall (UDP 45454).",
+		UiKit.CAPTION_FONT_SIZE, UiKit.MUTED, HORIZONTAL_ALIGNMENT_LEFT, "regular"
+	)
+	firewall_hint.name = "FirewallHint"
+	firewall_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	firewall_hint.custom_minimum_size = Vector2(400.0, 0.0)
+	right.add_child(firewall_hint)
+
+	_back_button = UiKit.make_button("Назад", gameplay, BUTTON_SIZE, "secondary")
 	_back_button.name = "BackButton"
-	_back_button.position = Vector2(160.0, 850.0)
+	_back_button.position = BACK_BUTTON_POS
 	_back_button.size = BUTTON_SIZE
 	_back_button.pressed.connect(_on_back_pressed)
 	add_child(_back_button)
 
-	_status_label = UiKit.make_label("", UiKit.menu_font_size(gameplay) + 2)
+	_status_label = UiKit.make_label("", 20, UiKit.DANGER, HORIZONTAL_ALIGNMENT_LEFT, "semibold")
 	_status_label.name = "StatusLabel"
-	_status_label.position = Vector2(160.0, 790.0)
-	_status_label.size = Vector2(1120.0, 40.0)
-	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_status_label.position = Vector2(96.0, 776.0)
+	_status_label.size = Vector2(1248.0, 34.0)
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(_status_label)
 
@@ -182,22 +230,26 @@ func _on_games_changed(games: Array) -> void:
 		if typeof(g) != TYPE_DICTIONARY:
 			continue
 		var timer_text := "таймер" if bool(g.get("timer_enabled", false)) else "без таймера"
-		var text := "%s  —  %d/%d  —  %s:%d  —  %s" % [
+		var text := "%s   ·   %d/%d   ·   %s:%d   ·   %s" % [
 			str(g.get("host_label", "Хозяин")), int(g.get("players", 1)),
 			int(g.get("max_players", 4)), str(g.get("address", "")),
 			int(g.get("port", 45454)), timer_text,
 		]
-		var button := UiKit.make_button(text, gameplay, GAME_BUTTON_SIZE)
+		var button := UiKit.make_button(text, gameplay, GAME_BUTTON_SIZE, "secondary")
 		button.name = "GameButton_%d" % i
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.add_theme_font_size_override("font_size", UiKit.menu_font_size(gameplay) - 2)
 		var rec: Dictionary = g.duplicate(true)
 		button.pressed.connect(func() -> void: _connect_to_game(rec))
 		_games_box.add_child(button)
 		_game_buttons.append(button)
 	if count == 0 and _list_label != null:
-		_list_label.text = "Найденные игры в локальной сети: пока никого. Обновите список или введите IP вручную."
+		_list_label.text = "Найденные игры в локальной сети: пока никого — введите IP вручную справа"
 	elif _list_label != null:
 		_list_label.text = "Найденные игры в локальной сети (%d):" % count
+	if _empty_hint != null:
+		_empty_hint.visible = count == 0
 	_wire_focus()
 
 
@@ -241,7 +293,7 @@ func _try_connect() -> bool:
 		_set_status("Порт должен быть числом от 1 до 65535")
 		return false
 	_set_connecting(true)
-	_set_status("Подключение к %s:%d…" % [ip, port])
+	_set_status("Подключение к %s:%d…" % [ip, port], "info")
 	var preferred := "orange"
 	if app != null and app.has_method("palette_id"):
 		preferred = str(app.palette_id())
@@ -257,7 +309,7 @@ func _connect_to_game(rec: Dictionary) -> void:
 	if flow == null:
 		return
 	_set_connecting(true)
-	_set_status("Подключение к %s:%d…" % [str(rec.get("address", "")), int(rec.get("port", 45454))])
+	_set_status("Подключение к %s:%d…" % [str(rec.get("address", "")), int(rec.get("port", 45454))], "info")
 	var preferred := "orange"
 	if app != null and app.has_method("palette_id"):
 		preferred = str(app.palette_id())
@@ -347,10 +399,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		_on_back_pressed()
 
 
-func _set_status(text: String) -> void:
+func _set_status(text: String, tone: String = "error") -> void:
 	_status_text = text
 	if _status_label != null:
 		_status_label.text = text
+		_status_label.add_theme_color_override("font_color", UiKit.SECONDARY if tone == "info" else UiKit.DANGER)
 
 
 func get_status_text() -> String:

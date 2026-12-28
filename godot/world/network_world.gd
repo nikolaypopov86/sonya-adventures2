@@ -89,6 +89,7 @@ var _coin_elapsed := 0.0
 var _coin_frame := 0
 var _palette_colors: Dictionary = {}  # palette id -> Color(main)
 var _labels_by_id: Dictionary = {}
+var hud_opacity := 0.86
 
 # host state
 var _view: Dictionary = {}
@@ -397,6 +398,7 @@ func _setup_hud() -> void:
 		"fruits_total": fruits.size(),
 		"total_players": roster.size(),
 	})
+	hud.set_opacity(hud_opacity)
 	_overlay_label = Label.new()
 	_overlay_label.name = "StatusOverlay"
 	_overlay_label.text = ""
@@ -411,6 +413,13 @@ func _setup_hud() -> void:
 	_overlay_label.add_theme_constant_override("outline_size", 4)
 	_overlay_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.root.add_child(_overlay_label)
+
+
+## Visual preference ("Прозрачность HUD", 0.2..1.0): plate background alpha.
+func set_hud_opacity(value: float) -> void:
+	hud_opacity = clampf(value, 0.2, 1.0)
+	if hud != null and is_instance_valid(hud) and hud.has_method("set_opacity"):
+		hud.set_opacity(hud_opacity)
 
 
 func _setup_minimap() -> void:

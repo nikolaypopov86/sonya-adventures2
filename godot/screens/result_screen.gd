@@ -1,15 +1,17 @@
 extends Control
-## Result screen shown for game over and victory.
+## Result screen (Night Forest) shown for game over, victory and cancelled LAN
+## matches. Solo: heading + optional reason + one amber score badge. Coop: a
+## sorted table of player rows; the local player's row is highlighted and
+## marked with "▶ ".
 
 const UiKit := preload("res://screens/ui_kit.gd")
 
 const LOGICAL_WIDTH := 1440.0
-const BUTTON_SIZE := Vector2(360, 64)
-## Heading baseline: Arcade y = height * 2/3 from the bottom -> 960 - 640 = 320.
-const HEADING_CENTER_Y := 320.0
-const REASON_CENTER_Y := 400.0
-const SCORE_CENTER_Y := 524.0
-const BUTTON_CENTER_Y := 606.0
+const LOGICAL_HEIGHT := 960.0
+const CONTENT_WIDTH := 1000.0
+const CONTENT_X := (LOGICAL_WIDTH - CONTENT_WIDTH) / 2.0
+const BUTTON_SIZE := Vector2(300, 56)
+const BUTTON_CENTER_Y := 850.0
 
 var app = null
 var heading: String = ""
@@ -19,10 +21,11 @@ var score: int = 0
 var _heading_label: Label = null
 var _reason_label: Label = null
 var _score_label: Label = null
+var _score_panel: PanelContainer = null
 var _menu_button: Button = null
 
 # Cooperative result table (LAN): all players that started the match, sorted
-# by score; solo configure() keeps the single "Ваш результат" view unchanged.
+# by score; solo configure() keeps the single "Ваш результат" badge.
 var _coop_mode := false
 var _coop_players: Array = []
 var _coop_local_id := 0
@@ -48,6 +51,8 @@ func configure(p_heading: String, p_reason: String, p_score: int) -> void:
 		_reason_label.visible = reason != ""
 	if _score_label != null and is_instance_valid(_score_label):
 		_score_label.text = "Ваш результат: %d" % score
+	if _score_panel != null and is_instance_valid(_score_panel):
+		_score_panel.visible = not _coop_mode
 
 
 ## Cooperative result: heading/reason plus a table of all players sorted by
@@ -70,6 +75,8 @@ func configure_coop(p_heading: String, p_reason: String, p_players: Array, p_loc
 	if _reason_label != null and is_instance_valid(_reason_label):
 		_reason_label.text = reason
 		_reason_label.visible = reason != ""
+	if _score_panel != null and is_instance_valid(_score_panel):
+		_score_panel.visible = false
 	if _coop_box != null and is_instance_valid(_coop_box):
 		_fill_coop_table()
 
@@ -80,27 +87,33 @@ func _build() -> void:
 	theme = UiKit.make_theme(gameplay)
 	UiKit.add_background(self, gameplay)
 
-	_heading_label = UiKit.make_label(heading, UiKit.TITLE_FONT_SIZE)
+	_heading_label = UiKit.make_heading(heading, 44, UiKit.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	_heading_label.name = "Heading"
 	_heading_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_heading_label.position = Vector2(40, HEADING_CENTER_Y - 40.0)
-	_heading_label.size = Vector2(LOGICAL_WIDTH - 80.0, 80)
+	_heading_label.position = Vector2(160.0, 84.0)
+	_heading_label.size = Vector2(LOGICAL_WIDTH - 320.0, 104.0)
 	add_child(_heading_label)
 
-	_reason_label = UiKit.make_label(reason, 28)
+	_reason_label = UiKit.make_label(reason, UiKit.BODY_FONT_SIZE, UiKit.MUTED, HORIZONTAL_ALIGNMENT_CENTER, "regular")
 	_reason_label.name = "Reason"
-	_reason_label.position = Vector2(0, REASON_CENTER_Y - 20.0)
-	_reason_label.size = Vector2(LOGICAL_WIDTH, 40)
+	_reason_label.position = Vector2(160.0, 196.0)
+	_reason_label.size = Vector2(LOGICAL_WIDTH - 320.0, 34.0)
 	_reason_label.visible = reason != ""
 	add_child(_reason_label)
 
-	_score_label = UiKit.make_label("Ваш результат: %d" % score, UiKit.TITLE_FONT_SIZE)
+	# Solo score badge: amber number on a raised dark plate.
+	_score_panel = UiKit.make_panel("raised", 36.0, 22.0)
+	_score_panel.name = "ScorePanel"
+	_score_panel.position = Vector2((LOGICAL_WIDTH - 620.0) / 2.0, 320.0)
+	_score_panel.size = Vector2(620.0, 116.0)
+	_score_panel.custom_minimum_size = Vector2(620.0, 116.0)
+	add_child(_score_panel)
+	_score_label = UiKit.make_heading("Ваш результат: %d" % score, 40, UiKit.HUD_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
 	_score_label.name = "Score"
-	_score_label.position = Vector2(0, SCORE_CENTER_Y - 30.0)
-	_score_label.size = Vector2(LOGICAL_WIDTH, 60)
-	add_child(_score_label)
+	_score_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_score_panel.add_child(_score_label)
 
-	_menu_button = UiKit.make_button("В меню", gameplay, BUTTON_SIZE)
+	_menu_button = UiKit.make_button("В меню", gameplay, BUTTON_SIZE, "primary")
 	_menu_button.name = "MenuButton"
 	_menu_button.position = Vector2((LOGICAL_WIDTH - BUTTON_SIZE.x) / 2.0, BUTTON_CENTER_Y - BUTTON_SIZE.y / 2.0)
 	_menu_button.size = BUTTON_SIZE
@@ -108,7 +121,7 @@ func _build() -> void:
 	add_child(_menu_button)
 	if _coop_mode:
 		_build_coop_table(gameplay)
-		_menu_button.position = Vector2((LOGICAL_WIDTH - BUTTON_SIZE.x) / 2.0, 800.0)
+		_score_panel.visible = false
 	call_deferred("_safe_grab_focus", _menu_button)
 
 
@@ -126,18 +139,20 @@ func _load_palette_titles(gameplay: Dictionary) -> void:
 
 func _build_coop_table(gameplay: Dictionary) -> void:
 	_load_palette_titles(gameplay)
-	if _score_label != null:
-		_score_label.visible = false
 	_coop_box = VBoxContainer.new()
 	_coop_box.name = "CoopTable"
-	_coop_box.position = Vector2(220.0, SCORE_CENTER_Y - 90.0)
-	_coop_box.size = Vector2(1000.0, 360.0)
+	_coop_box.position = Vector2(CONTENT_X, 264.0)
+	_coop_box.custom_minimum_size = Vector2(CONTENT_WIDTH, 0.0)
 	_coop_box.add_theme_constant_override("separation", 8)
 	add_child(_coop_box)
-	var header := UiKit.make_label("Цвет  —  Игрок  —  Очки  —  Статус", 24)
+	var header_row := HBoxContainer.new()
+	header_row.name = "CoopHeaderRow"
+	header_row.add_theme_constant_override("separation", 0)
+	_coop_box.add_child(header_row)
+	var header := UiKit.make_label("  Цвет  ·  Игрок  ·  Очки  ·  Статус", UiKit.CAPTION_FONT_SIZE, UiKit.MUTED, HORIZONTAL_ALIGNMENT_LEFT, "regular")
 	header.name = "CoopHeader"
-	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_coop_box.add_child(header)
+	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header_row.add_child(header)
 	_fill_coop_table()
 
 
@@ -155,14 +170,23 @@ func _fill_coop_table() -> void:
 		var status := str(p.get("status", ""))
 		if status == "":
 			status = "выбыл" if bool(p.get("eliminated", false)) else "в игре"
-		var marker := "▶ " if pid == _coop_local_id else "  "
-		var text := "%s%s  —  %s  —  %d  —  %s" % [
+		var is_local := pid == _coop_local_id
+		var marker := "▶ " if is_local else "  "
+		var text := "%s%s  ·  %s  ·  %d  ·  %s" % [
 			marker, color_title, str(p.get("label", "Игрок %d" % pid)),
 			int(p.get("score", 0)), status,
 		]
-		var label := UiKit.make_label(text, 26)
+		var label := UiKit.make_label(text, 24, UiKit.TEXT, HORIZONTAL_ALIGNMENT_LEFT, "regular")
 		label.name = "CoopRow_%d" % pid
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		label.custom_minimum_size = Vector2(CONTENT_WIDTH, 56.0)
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if is_local:
+			label.add_theme_stylebox_override("normal", UiKit.make_card_style(
+				16.0, 12.0, UiKit.SURFACE_RAISED, UiKit.PRIMARY, UiKit.RADIUS, 2))
+			label.add_theme_color_override("font_color", UiKit.TEXT)
+		else:
+			label.add_theme_stylebox_override("normal", UiKit.make_card_style(
+				16.0, 12.0, UiKit.SURFACE, UiKit.LINE, UiKit.RADIUS, 1))
 		_coop_box.add_child(label)
 		_coop_labels.append(label)
 

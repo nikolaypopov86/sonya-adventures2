@@ -180,6 +180,15 @@
 `game/player.py`, `game/minimap.py`, `ui/hud.py`). Копия файла — в
 `internal/content/embedded/gameplay.json`.
 
+Примечание об интерфейсе (2026-12-29): после перехода на вариант C «Ночной лес» из
+`../ui.md` экраны меню рисуются темой `godot/screens/ui_kit.gd`, а не значениями
+`ui.menu_background_color`/`ui.font_menu`; ключи оставлены в контенте для совместимости
+конвертера, `sonya-convert -check` и тестов. HUD использует `ui.font_hud` и собственные
+тёмные плашки со светлым текстом `#F6F1E5`: цвета `ui.default_text_color` и
+`text_color` карты на цвет текста HUD больше не влияют. «Прозрачность HUD» — пользовательская
+настройка `App.preferences["hud_opacity"]` (0.2–1.0, по умолчанию 0.86), в `gameplay.json`
+она не хранится.
+
 `player.hitboxes.idle` (16 полигонов) и `player.hitboxes.walk` (32 полигона) — видимый
 хитбокс каждого кадра анимации кота: выпуклые полигоны в **пикселях текстуры относительно
 центра кадра 32×32** (Y вниз), вычисленные по alpha-каналу PNG алгоритмом Arcade «simple

@@ -11,6 +11,7 @@ const ProcessSupervisorScript := preload("res://app/process_supervisor.gd")
 const SessionClientScript := preload("res://app/session_client.gd")
 const InputRouterScript := preload("res://app/input_router.gd")
 const AudioServiceScript := preload("res://app/audio_service.gd")
+const UiKit := preload("res://screens/ui_kit.gd")
 const NetProtocol := preload("res://net/net_protocol.gd")
 const PlayerName := preload("res://net/player_name.gd")
 const GameWorldScript := preload("res://world/game_world.gd")
@@ -290,6 +291,30 @@ func set_music_volume(v: float) -> void:
 		audio.set_music_volume(value)
 
 
+## HUD background opacity (ui.md variant C): 0.2..1.0, default 0.86. Applies to
+## the active, paused and LAN worlds immediately; text/icons stay opaque.
+func set_hud_opacity(v: float) -> void:
+	var value := clampf(v, UiKit.HUD_OPACITY_MIN, UiKit.HUD_OPACITY_MAX)
+	preferences["hud_opacity"] = value
+	_apply_hud_opacity(value)
+
+
+func get_hud_opacity() -> float:
+	var raw = preferences.get("hud_opacity", UiKit.HUD_OPACITY_DEFAULT)
+	return clampf(float(raw), UiKit.HUD_OPACITY_MIN, UiKit.HUD_OPACITY_MAX)
+
+
+func _apply_hud_opacity(value: float) -> void:
+	if _active_world != null and is_instance_valid(_active_world) and _active_world.has_method("set_hud_opacity"):
+		_active_world.set_hud_opacity(value)
+	if _paused_world != null and is_instance_valid(_paused_world) and _paused_world.has_method("set_hud_opacity"):
+		_paused_world.set_hud_opacity(value)
+	if network_flow != null and is_instance_valid(network_flow) and network_flow.has_method("get_world"):
+		var net_world = network_flow.get_world()
+		if net_world != null and is_instance_valid(net_world) and net_world.has_method("set_hud_opacity"):
+			net_world.set_hud_opacity(value)
+
+
 ## Selected cat palette (validated against the content palette list). Unknown
 ## ids fall back to orange; the choice applies to new solo and network games,
 ## never to an already running one.
@@ -431,6 +456,8 @@ func _build_world(level: int, view: Dictionary) -> void:
 	_ensure_game_screen()
 	var world = GameWorldScript.new()
 	world.name = "GameWorld"
+	if world.has_method("set_hud_opacity"):
+		world.set_hud_opacity(get_hud_opacity())
 	if world.has_signal("build_failed"):
 		world.build_failed.connect(_on_world_build_failed.bind(world))
 	_active_world = world
@@ -502,7 +529,7 @@ func _handle_terminal(view: Dictionary, status: String) -> void:
 		if str(view.get("reason", "")) == "time_up":
 			reason = "Закончилось время"
 		else:
-			reason = "Закончились жизни"
+			reason = ""
 	else:
 		heading = "Ура! Соня прошла все приключения!"
 		reason = ""
@@ -1000,6 +1027,8 @@ func _on_network_world_ready(world, _level: int) -> void:
 	if world == null or not is_instance_valid(world):
 		return
 	_network_game_active = true
+	if world.has_method("set_hud_opacity"):
+		world.set_hud_opacity(get_hud_opacity())
 	_clear_ui_screen()
 	_ensure_game_screen()
 	_game_screen.attach_world(world)
@@ -1076,7 +1105,7 @@ func _on_network_result(kind: String, reason: String, players: Array) -> void:
 				reason_text = "Закончилось время"
 			else:
 				heading = "Все кошки выбыли"
-				reason_text = "Закончились жизни"
+				reason_text = ""
 		"cancelled":
 			heading = "Матч прерван хозяином"
 			match reason:
@@ -1163,6 +1192,7 @@ func _default_preferences() -> Dictionary:
 	return {
 		"music_volume": clampf(float(audio_cfg.get("music_volume", 1.0)), 0.0, 1.0),
 		"sound_volume": clampf(float(audio_cfg.get("sound_volume", 1.0)), 0.0, 1.0),
+		"hud_opacity": UiKit.HUD_OPACITY_DEFAULT,
 		"timer_enabled": bool(rules.get("default_timer_enabled", false)),
 		"fullscreen": true,
 		"vsync": true,

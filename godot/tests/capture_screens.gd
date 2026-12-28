@@ -37,6 +37,10 @@ func _capture(file_name: String) -> void:
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var image: Image = root.get_texture().get_image()
+	# Reference shots are always 1440x960 logical pixels, even on HiDPI
+	# displays or when the window was fullscreen-sized.
+	if image.get_width() != 1440 or image.get_height() != 960:
+		image.resize(1440, 960, Image.INTERPOLATE_LANCZOS)
 	var path := _out_dir.path_join(file_name)
 	var err := image.save_png(path)
 	print("capture %s -> %s (%dx%d) err=%d" % [file_name, path, image.get_width(), image.get_height(), err])
@@ -65,6 +69,7 @@ func _run() -> void:
 	var packed: PackedScene = load(MAIN_SCENE)
 	_app = packed.instantiate()
 	root.add_child(_app)
+	_app.apply_fullscreen(false)
 	await _wait(0.5)
 	await _capture("01_main_menu.png")
 
@@ -183,6 +188,7 @@ func _run() -> void:
 	_guest_app = packed.instantiate()
 	_guest_app.name = "GuestCaptureApp"
 	root.add_child(_guest_app)
+	_guest_app.apply_fullscreen(false)
 	await _wait(0.5)
 	_guest_app.preferences["network_port"] = NETWORK_PORT
 	_guest_app.request_network_join()
@@ -200,6 +206,8 @@ func _run() -> void:
 		print("FAIL: guest join screen did not open")
 		await _finish(1)
 		return
+	await _wait(0.2)
+	await _capture("14_network_join.png")
 	var join_screen = _guest_app.get_current_screen()
 	join_screen.get_ip_field().text = "127.0.0.1"
 	join_screen.get_port_field().text = str(NETWORK_PORT)
@@ -252,6 +260,13 @@ func _run() -> void:
 		host_flow.host_pause()
 		await _wait_until(func() -> bool:
 			return host_flow.get_phase() == "PAUSED" and guest_flow.get_phase() == "PAUSED", 4.0)
+		# Both Apps share the viewport; show only the guest-facing pause card.
+		if _app != null and _app._ui_layer != null:
+			_app._ui_layer.visible = false
+		await _wait(0.2)
+		await _capture("15_network_pause_guest.png")
+		if _app != null and _app._ui_layer != null:
+			_app._ui_layer.visible = true
 		host_flow.host_abort_match("host_aborted")
 		var result_ok := await _wait_until(func() -> bool:
 			return _guest_app.get_screen_kind() == "result", 6.0)
