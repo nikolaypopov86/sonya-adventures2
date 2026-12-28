@@ -659,7 +659,10 @@ func get_hud_snapshot() -> Dictionary       # {"score","lives","level","coins_co
   the count label starts 90 px into the plate (108 px wide, vertical centre). Solo:
   "Score: N" plate `x=342, w=260` (label `x=366, w=212`), "Lvl: N" `x=618, w=170`, timer
   `x=804, w=190`; lives are red heart icons anchored top-right (`x≈1433`, 42 px, 44 px
-  spacing, count = view.lives, up to max_lives 7) in a plate at `x=1104, w=332`. Use texture icons
+  spacing, count = view.lives, up to max_lives 7). The hearts plate keeps its right
+  edge at `x=1436` and its width follows the visible hearts: `68 + 44*(lives-1)` px
+  (1 heart → 68 px at x=1368, 3 → 156 px at x=1280, 7 → 332 px at x=1104); at 0
+  hearts (and in coop mode) the plate is hidden. Use texture icons
   (coin_0, fruit region, heart region from
   `assets/tilesets/heart_16x16.png`/fruit atlas — pick visible cells) instead of emoji
   (documented deviation; emoji font rendering is not guaranteed). Визуально
@@ -1087,9 +1090,11 @@ localhost, имена в лобби/HUD/тегах/итогах, наследо�
   плашки ресурсов стали 220×68 (в соло — друг под другом с зазором 12 px, в LAN — рядом
   с зазором 16 px), между иконкой и числом 20–22 px, между Score/Lvl/Timer — 16 px.
   Сердца увеличены с 28 до 42 px (в 1.5 раза), шаг 44 px; плашка HeartsPlate
-  расширена с 232×68 до 332×68 (x=1104) и осталась прижата к правому краю. Соло
+  прижата к правому краю (x=1436) и динамически меняет ширину по числу видимых
+  сердец — 68 px за первое + 44 px за каждое следующее (3 сердца — 156 px при
+  x=1280, 7 сердец — 332×68 при x=1104), при нуле сердец скрывается. Соло
   Score/Lvl/Timer собраны в центрированную группу (`x=342/618/804`, зазоры 16 px,
-  внешние поля по 110 px); миникарта осталась на прежнем месте. В кооперативе общие
+  внешние поля по 110 px на 7 сердцах); миникарта осталась на прежнем месте. В кооперативе общие
   монеты, фрукты, уровень и таймер образуют один ряд (`y=22`, высота 68), а под ними
   слева расположена компактная скруглённая панель команды с колонками «маркер / цвет /
   имя / сердца / очки / статус». Ширина каждой колонки равна самой длинной видимой

@@ -72,6 +72,11 @@ const HEARTS_X := 1104.0
 const HEARTS_W := 332.0
 const HEART_ICON_SIZE := 42.0
 const HEART_SPACING := 44.0
+## Solo hearts plate: fixed right edge, width follows the visible heart count.
+## One heart = 23 px left pad + 42 px icon + 3 px right pad = 68 px; every
+## additional heart adds HEART_SPACING (44 px), so 7 hearts give 332 px.
+const HEARTS_PLATE_RIGHT := 1436.0
+const HEARTS_PLATE_ONE_W := 68.0
 
 
 func setup(gameplay: Dictionary, level: Dictionary, defaults: Dictionary) -> void:
@@ -326,6 +331,7 @@ func _refresh(_force: bool) -> void:
 	var lives := clampi(int(_snapshot.get("lives", 0)), 0, MAX_HEARTS)
 	for i in heart_icons.size():
 		heart_icons[i].visible = (not coop_mode) and i < lives
+	_layout_hearts_plate(lives)
 
 
 func get_snapshot() -> Dictionary:
@@ -340,6 +346,22 @@ func _set_plate_rect(plate: Panel, rect: Rect2) -> void:
 	var accent := plate.get_node_or_null("Accent") as Control
 	if accent != null:
 		accent.size.y = rect.size.y - 24.0
+
+
+## Width of the solo hearts plate follows the number of visible hearts while
+## its right edge stays pinned at HEARTS_PLATE_RIGHT (x=1436). The plate is
+## hidden in coop mode (personal hearts live in the team panel) and at zero
+## hearts.
+func _layout_hearts_plate(lives: int) -> void:
+	if _solo_hearts_plate == null:
+		return
+	var visible_hearts := clampi(lives, 0, MAX_HEARTS)
+	if coop_mode or visible_hearts <= 0:
+		_solo_hearts_plate.visible = false
+		return
+	var plate_w := HEARTS_PLATE_ONE_W + float(visible_hearts - 1) * HEART_SPACING
+	_solo_hearts_plate.visible = true
+	_set_plate_rect(_solo_hearts_plate, Rect2(HEARTS_PLATE_RIGHT - plate_w, TOP_ROW_Y, plate_w, TOP_ROW_H))
 
 
 ## Opacity applies to plate backgrounds only (top counters, team plate and the
@@ -416,7 +438,7 @@ func _apply_solo_top_layout() -> void:
 	_place_pill_label(level_label, _level_plate, 0.0, HORIZONTAL_ALIGNMENT_CENTER)
 	_set_plate_rect(_timer_plate, Rect2(SOLO_TIMER_X, TOP_ROW_Y, SOLO_TIMER_W, TOP_ROW_H))
 	_place_pill_label(timer_label, _timer_plate, 0.0, HORIZONTAL_ALIGNMENT_CENTER)
-	_set_plate_rect(_solo_hearts_plate, Rect2(HEARTS_X, TOP_ROW_Y, HEARTS_W, TOP_ROW_H))
+	_layout_hearts_plate(clampi(int(_snapshot.get("lives", 0)), 0, MAX_HEARTS))
 
 
 ## Cooperative top strip: all four shared counters share one baseline and one

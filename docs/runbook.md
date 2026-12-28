@@ -67,7 +67,7 @@ godot --headless --path godot --script res://tests/run_all.gd
 godot --windowed --resolution 1440x960 --path godot --script res://tests/capture_screens.gd
 ```
 
-Ориентиры на момент последней проверки: UI kit 70/0, core 251/0, world 1217 assertions/0,
+Ориентиры на момент последней проверки: UI kit 70/0, core 251/0, world 1221 assertions/0,
 net 317/0, rules 1082/0, multiplayer (сессия+мир+UI+бюджеты) 1105/0, LAN e2e 96/0,
 LAN 23 уровня 225/0, integration 74/0;
 Go-тесты — `ok` по всем пакетам (`internal/game` включает кооператив и 23 уровня).

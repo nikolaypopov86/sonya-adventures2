@@ -1182,9 +1182,8 @@ func _test_hud_minimap(catalog) -> void:
 		and hud.level_label.position.x + hud.level_label.size.x * 0.5 == 703.0,
 		"HUD level plate starts 16 px after score and is centred at x = 703")
 	_expect(timer_plate.position.x == 804.0 and timer_plate.size.x == 190.0 \
-		and hud.timer_label.position.x + hud.timer_label.size.x * 0.5 == 899.0 \
-		and absf((hearts_plate.position.x - (timer_plate.position.x + timer_plate.size.x)) - (score_plate.position.x - (coins_plate.position.x + coins_plate.size.x))) < 0.01,
-		"HUD timer starts 16 px after level, is centred at x = 899, and outer gaps are symmetric")
+		and hud.timer_label.position.x + hud.timer_label.size.x * 0.5 == 899.0,
+		"HUD timer starts 16 px after level and is centred at x = 899")
 	_expect(hud.coin_icon.position.is_equal_approx(Vector2(40.0, 36.0)) and hud.fruit_icon.position.is_equal_approx(Vector2(38.0, 114.0)),
 		"HUD coin/fruit icons (40/44 px) are vertically centred in 220x68 resource plates")
 	_expect(hud.score_label.position.y == 22.0 and hud.score_label.size.y == 68.0 \
@@ -1200,11 +1199,12 @@ func _test_hud_minimap(catalog) -> void:
 		and hud.heart_icons[1].size.is_equal_approx(Vector2(42.0, 42.0)) \
 		and absf(hud.heart_icons[0].position.x - hud.heart_icons[1].position.x - 44.0) < 0.01,
 		"HUD heart icons enlarged 1.5x to 42 px with 44 px spacing")
-	_expect(hearts_plate.position.is_equal_approx(Vector2(1104.0, 22.0)) and hearts_plate.size.is_equal_approx(Vector2(332.0, 68.0)) \
+	_expect(hearts_plate.position.is_equal_approx(Vector2(1280.0, 22.0)) and hearts_plate.size.is_equal_approx(Vector2(156.0, 68.0)) \
 		and absf(hud.heart_icons[0].position.y + 21.0 - 56.0) < 0.01 \
 		and hud.heart_icons[0].position.x + 42.0 <= hearts_plate.position.x + hearts_plate.size.x \
-		and hud.heart_icons[6].position.x >= hearts_plate.position.x + 20.0,
-		"HUD heart plate widened to 332x68 and holds all 7 enlarged hearts at the top-right")
+		and hud.heart_icons[2].position.x >= hearts_plate.position.x + 20.0 \
+		and hud.heart_icons[3].position.x < hearts_plate.position.x,
+		"HUD hearts plate shrinks to 156x68 for 3 visible hearts and keeps its right edge pinned at x=1436")
 	var hud_coin_style := coins_plate.get_theme_stylebox("panel") as StyleBoxFlat
 	_expect(absf(hud.get_panel_opacity() - 0.92) < 0.001 \
 		and hud_coin_style != null and absf(hud_coin_style.bg_color.a - 0.92) < 0.001,
@@ -1218,6 +1218,27 @@ func _test_hud_minimap(catalog) -> void:
 	hud.set_panel_opacity(0.0)
 	_expect(absf(hud.get_panel_opacity() - 0.2) < 0.001, "HUD panel opacity clamps to the readable 0.2 floor")
 	hud.set_panel_opacity(0.92)
+
+	# Dynamic hearts plate: width follows the visible heart count, the right
+	# edge stays fixed, and zero hearts hide the plate.
+	var view_one: Dictionary = view.duplicate(true)
+	view_one["lives"] = 1
+	world.apply_view(view_one)
+	_expect(hearts_plate.visible and hearts_plate.size.is_equal_approx(Vector2(68.0, 68.0)) \
+		and absf(hearts_plate.position.x - 1368.0) < 0.01 \
+		and absf(hearts_plate.position.x + hearts_plate.size.x - 1436.0) < 0.01 \
+		and hud.heart_icons[0].visible and not hud.heart_icons[1].visible,
+		"HUD hearts plate shrinks to 68x68 for one heart and keeps its right edge at x=1436")
+	var view_five: Dictionary = view_one.duplicate(true)
+	view_five["lives"] = 5
+	world.apply_view(view_five)
+	_expect(hearts_plate.visible and hearts_plate.size.is_equal_approx(Vector2(244.0, 68.0)) \
+		and absf(hearts_plate.position.x - 1192.0) < 0.01 \
+		and hud.heart_icons[4].visible and not hud.heart_icons[5].visible,
+		"HUD hearts plate follows five hearts (244x68, x=1192)")
+	world.apply_view(view)
+	_expect(hearts_plate.size.is_equal_approx(Vector2(156.0, 68.0)) and absf(hearts_plate.position.x - 1280.0) < 0.01,
+		"HUD hearts plate returns to 156x68 for three hearts")
 	var before: int = hud.update_count
 	world.apply_view(view)
 	_expect(hud.update_count == before, "HUD does not refresh when the view snapshot is unchanged")
@@ -1233,6 +1254,10 @@ func _test_hud_minimap(catalog) -> void:
 		if icon.visible:
 			visible_hearts += 1
 	_expect(visible_hearts == 7, "HUD caps heart icons at 7 (got %d)" % visible_hearts)
+	_expect(hearts_plate.visible and hearts_plate.size.is_equal_approx(Vector2(332.0, 68.0)) \
+		and hearts_plate.position.is_equal_approx(Vector2(1104.0, 22.0)) \
+		and absf((hearts_plate.position.x - (timer_plate.position.x + timer_plate.size.x)) - (score_plate.position.x - (coins_plate.position.x + coins_plate.size.x))) < 0.01,
+		"HUD hearts plate grows to 332x68 at 7 hearts and restores symmetric outer gaps (110 px)")
 	var view3: Dictionary = view2.duplicate(true)
 	view3["lives"] = 0
 	world.apply_view(view3)
@@ -1240,7 +1265,7 @@ func _test_hud_minimap(catalog) -> void:
 	for icon in hud.heart_icons:
 		if icon.visible:
 			visible_hearts += 1
-	_expect(visible_hearts == 0, "HUD hides all hearts at lives=0")
+	_expect(visible_hearts == 0 and not hearts_plate.visible, "HUD hides all hearts and the hearts plate at lives=0")
 
 	# --- minimap ---
 	var mm = world.minimap
