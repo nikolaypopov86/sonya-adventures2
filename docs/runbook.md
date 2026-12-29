@@ -1,5 +1,7 @@
 # Runbook: запуск, сборка, проверки и диагностика
 
+**Актуально для версии приложения 0.6.0.**
+
 ## 1. Окружение
 
 | Инструмент | Версия | Примечание |
@@ -150,8 +152,8 @@ SONYA_VERSION=0.3.0 ./build.sh
 Запуск пакета:
 
 ```bash
-build/sonya-adventures-0.2.0-macos-arm64/run.command   # macOS, двойной клик
-build/sonya-adventures-0.2.0-macos-arm64/run.sh        # любой Unix / Git Bash
+build/sonya-adventures-0.6.0-macos-arm64/run.command   # macOS, двойной клик
+build/sonya-adventures-0.6.0-macos-arm64/run.sh        # любой Unix / Git Bash
 build\sonya-adventures-...-windows-x86_64\run.bat      # Windows
 ```
 
@@ -160,7 +162,7 @@ build\sonya-adventures-...-windows-x86_64\run.bat      # Windows
 переносить целиком (в том числе в путь с пробелами). Проверка пакета вручную:
 
 ```bash
-cd build/sonya-adventures-0.2.0-macos-arm64
+cd build/sonya-adventures-0.6.0-macos-arm64
 ./run.sh --headless --script res://checks/pack_check.gd   # PACK CHECK OK
 ./run.sh --windowed --resolution 1440x960                 # обычный запуск
 ```

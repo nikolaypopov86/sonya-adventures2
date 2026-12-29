@@ -1,5 +1,10 @@
 # Implementation contract (internal, for parallel work)
 
+**Актуально для версии приложения 0.6.0** (sidecar protocol v3, `LAN_PROTOCOL = 1`).
+Версии решений: 0.3.0 — LAN-кооператив и палитры, 0.4.0 — «Стикербук Сони»,
+0.5.0 — сохранения одиночной игры, 0.6.0 — актуализация настроек и версионирование
+документации.
+
 This document is the coordination contract for the migration work in
 `sonya-adventures2/`. The public contracts are in `docs/protocol.md` and
 `docs/content-format.md`; `plan.md` is the source plan. If this document and the
@@ -200,7 +205,7 @@ error codes constants, maybe command type strings. No imports of `internal/serve
 type Options struct {
     Manifest     game.Manifest
     Rules        game.Rules
-    Version      string        // e.g. "0.2.0"
+    Version      string        // e.g. "0.6.0"
     TickInterval time.Duration // 0 → time.Second/60
 }
 
@@ -239,7 +244,7 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, errOut io.Writer, opt
 * `cmd/sonya-server/main.go`: load embedded manifest & rules via
   `content.EmbeddedManifest()` / `content.EmbeddedRules()` (package
   `internal/content`, provided by go-converter; API fixed in `docs/content-format.md` §7),
-  version from a `var version = "0.2.0"`, run `server.Run(ctx, os.Stdin, os.Stdout,
+  version from a `var version = "0.6.0"`, run `server.Run(ctx, os.Stdin, os.Stdout,
   os.Stderr, opts)`, handle SIGINT/SIGTERM by cancelling ctx, exit non-zero with message on
   startup errors only. **Until go-converter lands `internal/content`, you may build with a
   local temporary stub in your own test files only — do not create files under
@@ -726,7 +731,7 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
   каждый шаг; мутирующая команда — ровно +1.
 * `internal/game/session.go`/`types.go` не меняют поведения соло; в `Event` добавлено
   только необязательное поле `player`.
-* `internal/buildinfo/buildinfo.go` — `AppVersion = "0.2.0"`, `ProtocolVersion = 3`.
+* `internal/buildinfo/buildinfo.go` — `AppVersion = "0.6.0"`, `ProtocolVersion = 3`.
 * `internal/protocol/protocol.go` — `Version = buildinfo.ProtocolVersion` (3); методы
   `coop.create`, `coop.command`, `coop.snapshot` (список `Methods` пополнен в конце);
   команда `player.left`.
