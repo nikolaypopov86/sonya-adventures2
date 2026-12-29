@@ -24,6 +24,11 @@ const LobbyScreen := preload("res://screens/lobby_screen.gd")
 const NetworkJoinScreen := preload("res://screens/network_join.gd")
 const NetworkPauseScreen := preload("res://screens/network_pause.gd")
 const PlayerNameDialogScript := preload("res://screens/player_name_dialog.gd")
+const SaveSelectScreen := preload("res://screens/save_select.gd")
+const SaveStoreScript := preload("res://saves/save_store.gd")
+const SaveRecordScript := preload("res://saves/save_record.gd")
+const SoloRunScript := preload("res://saves/solo_run.gd")
+const StartFrameRendererScript := preload("res://saves/start_frame_renderer.gd")
 
 const UI_LAYER := 20
 const SNAPSHOT_INTERVAL := 0.1
@@ -38,6 +43,8 @@ var audio = null              # AudioService
 var preferences: Dictionary = {}
 var supervisor = null         # ProcessSupervisor
 var network_flow = null       # NetworkFlow (LAN host/guest), created on demand
+var save_store = null         # SaveStore
+var frame_renderer = null     # StartFrameRenderer (replaceable in tests)
 
 var active_world: Node:
 	get:
@@ -71,6 +78,12 @@ var _network_confirm_action: Callable = Callable()
 var _player_name_dialog = null
 var _pending_network_mode := ""
 var _player_name_edit_callback: Callable = Callable()
+var _pending_solo_start := false
+var _solo_run = null
+var _pending_terminal_records: Dictionary = {}
+var _last_save_error := ""
+var _quit_in_progress := false
+var _content_fingerprint_cache := ""
 
 
 func _ready() -> void:
@@ -79,6 +92,12 @@ func _ready() -> void:
 	_manifest = catalog.load_manifest()
 	_gameplay = catalog.load_gameplay()
 	preferences = _default_preferences()
+	var save_dir := OS.get_environment("SONYA_SAVE_DIR")
+	save_store = SaveStoreScript.new(save_dir if save_dir != "" else "user://saves")
+	frame_renderer = StartFrameRendererScript.new()
+	frame_renderer.name = "StartFrameRenderer"
+	add_child(frame_renderer)
+	frame_renderer.configure(catalog)
 	input_router = InputRouterScript.new()
 
 	audio = AudioServiceScript.new()
@@ -101,17 +120,21 @@ func _ready() -> void:
 
 	apply_fullscreen(bool(preferences.get("fullscreen", true)))
 	apply_vsync(bool(preferences.get("vsync", true)))
+	# Closing the window must save first instead of letting SceneTree quit
+	# immediately. quit_game() and _exit_tree() are idempotent with this path.
+	get_tree().auto_accept_quit = false
 	_show_main_menu()
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		_shutdown_transport()
+		_quit_after_save()
 
 
 func _exit_tree() -> void:
 	if audio != null and is_instance_valid(audio):
 		audio.stop_music()
+	_flush_active_solo_run("exit_tree")
 	_shutdown_transport()
 
 
@@ -192,11 +215,49 @@ func get_last_error_message() -> String:
 	return _last_error_message
 
 
-func start_new_game() -> void:
-	if _starting_new_game:
+func get_last_save_error() -> String:
+	return _last_save_error
+
+
+func get_solo_run():
+	return _solo_run
+
+
+## Main-menu "Новая игра": the name is mandatory before a solo run starts.
+func request_new_solo_game() -> void:
+	if _overlay_active or _network_game_active or _starting_new_game \
+			or _player_name_dialog != null or _active_world != null:
 		return
+	_pending_network_mode = ""
+	_player_name_edit_callback = Callable()
+	_pending_solo_start = true
+	_open_player_name_dialog("", {
+		"title": "Имя кошки",
+		"badge": "Соня спрашивает",
+		"prompt": "Как зовут кошку?",
+		"privacy": "Имя сохранится только в записи игры на этом устройстве.",
+		"confirm": "Начать игру",
+	})
+
+
+## Starts a new solo run after the name has been validated. Tests and the
+## name-dialog flow both use this explicit entry point.
+func start_new_solo_game(raw_name: String) -> bool:
+	_last_save_error = ""
+	var name_result: Dictionary = PlayerName.validate(raw_name)
+	if not bool(name_result.get("ok", false)):
+		_last_save_error = str(name_result.get("message", "Введите имя кошки"))
+		return false
+	if _starting_new_game or _active_world != null or _network_game_active \
+			or _overlay_active or _player_name_dialog != null:
+		_last_save_error = "Сейчас нельзя начать новую игру"
+		return false
+	_retry_pending_terminal_records()
 	if network_flow != null and is_instance_valid(network_flow):
 		_cleanup_network_flow()
+	var run = SoloRunScript.new()
+	run.configure_new(str(name_result["name"]), palette_id())
+	_solo_run = run
 	input_router.reset()
 	_starting_new_game = true
 	_new_game_pending = true
@@ -208,6 +269,53 @@ func start_new_game() -> void:
 	_last_view = {}
 	_show_game_screen()
 	session_client.initialize(_on_initialize_for_new_game)
+	return true
+
+
+func _retry_pending_terminal_records() -> void:
+	if save_store == null or _pending_terminal_records.is_empty():
+		return
+	for record_id in _pending_terminal_records.keys():
+		var record: SaveRecord = _pending_terminal_records[record_id]
+		var written: Dictionary = save_store.write_record(record, null, false)
+		if bool(written.get("ok", false)):
+			_pending_terminal_records.erase(record_id)
+
+
+func _clear_solo_run_context() -> void:
+	_solo_run = null
+	_last_status = ""
+	_last_view = {}
+
+
+func _flush_active_solo_run(_reason: String = "exit") -> void:
+	_retry_pending_terminal_records()
+	if save_store == null or _solo_run == null or not _solo_run.has_record():
+		return
+	var record: SaveRecord = _solo_run.record
+	if record.is_finished():
+		return
+	var next := record.duplicated()
+	next.saved_at_ms = maxi(next.saved_at_ms, save_store.now_ms())
+	var written: Dictionary = save_store.write_record(next, null, false)
+	if bool(written.get("ok", false)):
+		_solo_run.record = written["record"]
+	else:
+		push_warning("Sonya saves: cannot flush solo run: " + str(written.get("error", "")))
+
+
+func _quit_after_save() -> void:
+	if _quit_in_progress:
+		return
+	_quit_in_progress = true
+	_flush_active_solo_run("quit")
+	_solo_run = null
+	audio.stop_music()
+	if network_flow != null and is_instance_valid(network_flow):
+		network_flow.shutdown()
+	_teardown_worlds()
+	_shutdown_transport()
+	get_tree().quit()
 
 
 func continue_game() -> void:
@@ -253,13 +361,147 @@ func open_main_menu() -> void:
 	_show_main_menu()
 
 
-func quit_game() -> void:
-	audio.stop_music()
+func open_save_select() -> void:
+	if _active_world != null or _overlay_active or _network_game_active \
+			or _starting_new_game or _player_name_dialog != null:
+		return
 	if network_flow != null and is_instance_valid(network_flow):
-		network_flow.shutdown()
+		_cleanup_network_flow()
+	_retry_pending_terminal_records()
+	input_router.reset()
+	_show_save_select_screen()
+	var screen = _current_screen
+	if screen != null and is_instance_valid(screen) and screen.has_method("set_busy"):
+		screen.set_busy(true)
+		_refresh_old_thumbnails(screen)
+
+
+func load_solo_save(save_id: String) -> bool:
+	_last_save_error = ""
+	if _starting_new_game or _active_world != null or _network_game_active \
+			or _overlay_active or _player_name_dialog != null:
+		_last_save_error = "Сейчас нельзя загрузить сохранение"
+		return false
+	_retry_pending_terminal_records()
+	if _pending_terminal_records.has(save_id):
+		_last_save_error = "Эта партия уже завершена"
+		return false
+	var loaded: Dictionary = save_store.read_record(save_id)
+	if not bool(loaded.get("ok", false)):
+		_last_save_error = "Не удалось прочитать сохранение: " + str(loaded.get("error", ""))
+		return false
+	var record: SaveRecord = loaded["record"]
+	var described := _describe_save(record)
+	if not bool(described.get("loadable", false)):
+		if record.is_finished():
+			_last_save_error = "Эта партия уже завершена"
+		else:
+			_last_save_error = str(described.get("reason", "Сохранение недоступно"))
+		return false
+	if network_flow != null and is_instance_valid(network_flow):
+		_cleanup_network_flow()
+	var run = SoloRunScript.new()
+	run.configure_loaded(record)
+	_solo_run = run
+	input_router.reset()
+	_starting_new_game = true
+	_new_game_pending = true
+	_build_in_progress = false
+	_level_ready_pending = false
+	_pausing_requested = false
 	_teardown_worlds()
-	_shutdown_transport()
-	get_tree().quit()
+	_last_status = ""
+	_last_view = {}
+	_show_game_screen()
+	# Loading right after a fresh launch must initialize the sidecar first.
+	session_client.initialize(_on_initialize_for_new_game)
+	return true
+
+
+func delete_save(save_id: String) -> Dictionary:
+	if _active_world != null or _starting_new_game:
+		return {"ok": false, "error": "Нельзя удалить активную партию"}
+	var deleted: Dictionary = save_store.delete_record(save_id)
+	if not bool(deleted.get("ok", false)):
+		return deleted
+	_pending_terminal_records.erase(save_id)
+	if _solo_run != null and _solo_run.has_record() and _solo_run.record.id == save_id:
+		if _paused_world != null:
+			_free_world(_paused_world)
+			_paused_world = null
+		_dispose_game_screen()
+		_last_status = ""
+		_last_view = {}
+		_solo_run = null
+	return {"ok": true, "error": ""}
+
+
+func get_save_entries() -> Array:
+	if save_store == null:
+		return []
+	var by_id: Dictionary = {}
+	for record in save_store.list_records():
+		by_id[record.id] = record
+	for record_id in _pending_terminal_records.keys():
+		if by_id.has(record_id):
+			by_id[record_id] = _pending_terminal_records[record_id]
+	var out: Array = []
+	for record in by_id.values():
+		var entry := _describe_save(record)
+		entry["in_use"] = _is_paused_run_record(record.id)
+		entry["pending_finalization"] = _pending_terminal_records.has(record.id)
+		out.append(entry)
+	out.sort_custom(func(a, b) -> bool:
+		var ra: SaveRecord = a["record"]
+		var rb: SaveRecord = b["record"]
+		if ra.saved_at_ms == rb.saved_at_ms:
+			if ra.created_at_ms == rb.created_at_ms:
+				return ra.id > rb.id
+			return ra.created_at_ms > rb.created_at_ms
+		return ra.saved_at_ms > rb.saved_at_ms)
+	return out
+
+
+func _is_paused_run_record(save_id: String) -> bool:
+	return _paused_world != null and is_instance_valid(_paused_world) \
+		and _solo_run != null and _solo_run.has_record() and _solo_run.record.id == save_id
+
+
+func _describe_save(record: SaveRecord) -> Dictionary:
+	var out := {
+		"record": record,
+		"loadable": false,
+		"reason": "",
+		"thumbnail_path": save_store.thumbnail_path(record) if save_store != null else "",
+	}
+	if record.is_finished():
+		return out
+	if not _level_exists(record.level):
+		out["reason"] = "Уровень недоступен"
+		return out
+	if not _is_valid_palette(record.palette_id):
+		out["reason"] = "Окраска недоступна"
+		return out
+	var rules = _gameplay.get("rules", {})
+	var max_lives := int(rules.get("max_lives", 7)) if typeof(rules) == TYPE_DICTIONARY else 7
+	if record.lives > max_lives:
+		out["reason"] = "Запас жизней несовместим"
+		return out
+	out["loadable"] = true
+	return out
+
+
+func _level_exists(level_number: int) -> bool:
+	if _manifest.is_empty():
+		return false
+	for entry in _manifest.get("levels", []):
+		if typeof(entry) == TYPE_DICTIONARY and int(entry.get("number", -1)) == level_number:
+			return true
+	return false
+
+
+func quit_game() -> void:
+	_quit_after_save()
 
 
 func set_timer_enabled(enabled: bool) -> void:
@@ -381,7 +623,13 @@ func _on_initialize_for_new_game(_result: Dictionary, error: Dictionary) -> void
 
 
 func _create_new_session() -> void:
-	session_client.create_session(bool(preferences.get("timer_enabled", false)), _on_new_session_created)
+	var checkpoint: Dictionary = {}
+	if _solo_run != null and _solo_run.loaded and _solo_run.has_record() \
+			and not _solo_run.record.is_finished():
+		checkpoint = _solo_run.get_checkpoint()
+	session_client.create_session(
+		bool(preferences.get("timer_enabled", false)), _on_new_session_created, checkpoint
+	)
 
 
 func _on_new_session_created(_result: Dictionary, error: Dictionary) -> void:
@@ -465,7 +713,7 @@ func _build_world(level: int, view: Dictionary) -> void:
 	# in _ready(), after the parameters are stored.
 	world.configure(
 		catalog, level, session_client, input_router, audio, view,
-		palette_id(), hud_panel_opacity()
+		_run_palette_id(), hud_panel_opacity()
 	)
 	if _active_world != world or not is_instance_valid(world):
 		_build_in_progress = false
@@ -480,13 +728,105 @@ func _build_world(level: int, view: Dictionary) -> void:
 		_build_in_progress = false
 		return
 	world.apply_view(view)
+	# The world stays in waiting_level. A small async barrier lets deferred
+	# build_failed signals arrive, commits the level-entry save, and only then
+	# sends level.ready.
+	_finish_world_build(level, view, world)
+
+
+func _run_palette_id() -> String:
+	if _solo_run != null:
+		return _solo_run.get_palette_id()
+	return palette_id()
+
+
+func _finish_world_build(level: int, view: Dictionary, world) -> void:
+	await get_tree().process_frame
+	if _active_world != world or not is_instance_valid(world) or _overlay_active:
+		return
+	if world.has_method("is_level_ready") and not bool(world.is_level_ready()):
+		return
+	if not await _save_level_entry(level, view, world):
+		return
+	if _active_world != world or not is_instance_valid(world) or _overlay_active:
+		return
 	_build_in_progress = false
 	_new_game_pending = false
 	_starting_new_game = false
 	if _active_world == world and not _overlay_active:
-		# One idle step later, so a world that reports build_failed deferred
-		# (GameWorld does) is torn down before the level is actually started.
+		# One more idle step preserves the existing build_failed ordering.
 		call_deferred("_send_level_ready", level, world)
+
+
+func _save_level_entry(level: int, view: Dictionary, world) -> bool:
+	if _solo_run == null:
+		return true
+	var run = _solo_run
+	var checkpoint_level := int(view.get("level", level))
+	var checkpoint_score := int(view.get("score", 0))
+	var checkpoint_lives := int(view.get("lives", 1))
+	var now: int = save_store.now_ms()
+	var fingerprint := _thumbnail_cache_key()
+	var next_record: SaveRecord = run.build_checkpoint(
+		save_store, checkpoint_level, checkpoint_score, checkpoint_lives, now
+	)
+	var old_record: SaveRecord = run.record
+	var needs_new_thumbnail := old_record == null
+	if not needs_new_thumbnail:
+		var old_thumbnail_ok: bool = save_store.thumbnail_path(old_record) != ""
+		needs_new_thumbnail = not (
+			old_record.thumbnail_matches(checkpoint_level, run.get_palette_id(), fingerprint)
+			and old_thumbnail_ok
+		)
+	var image: Image = null
+	if needs_new_thumbnail:
+		var rendered: Dictionary = {"ok": false, "image": null, "error": "renderer is missing"}
+		if frame_renderer != null and frame_renderer.has_method("render_start"):
+			rendered = await frame_renderer.render_start(checkpoint_level, run.get_palette_id())
+		if _solo_run != run or _active_world != world or not is_instance_valid(world) \
+				or _overlay_active or _network_game_active:
+			return false
+		if bool(rendered.get("ok", false)) and rendered.get("image") is Image:
+			image = rendered["image"]
+			next_record.thumbnail_fingerprint = fingerprint
+		else:
+			next_record.thumbnail_fingerprint = ""
+			var render_error := str(rendered.get("error", ""))
+			if render_error != "start preview is unavailable in headless mode":
+				push_warning("Sonya saves: start preview failed: " + render_error)
+	var written: Dictionary = save_store.write_record(next_record, image, needs_new_thumbnail)
+	if not bool(written.get("ok", false)):
+		_last_save_error = "Не удалось сохранить прогресс: " + str(written.get("error", ""))
+		_show_error_overlay(_last_save_error)
+		return false
+	run.record = written["record"]
+	return true
+
+
+func _content_fingerprint_value() -> String:
+	if session_client != null and session_client.has_method("content_fingerprint"):
+		var live := str(session_client.content_fingerprint())
+		if live != "":
+			_content_fingerprint_cache = live
+			return live
+	if _content_fingerprint_cache != "":
+		return _content_fingerprint_cache
+	var path := "res://content/build_info.json"
+	if FileAccess.file_exists(path):
+		var file := FileAccess.open(path, FileAccess.READ)
+		if file != null:
+			var parsed = JSON.parse_string(file.get_as_text())
+			file.close()
+			if typeof(parsed) == TYPE_DICTIONARY:
+				var fp := str(parsed.get("content_fingerprint", ""))
+				if fp != "":
+					_content_fingerprint_cache = fp
+					return fp
+	return ""
+
+
+func _thumbnail_cache_key() -> String:
+	return "%s|%s" % [_content_fingerprint_value(), StartFrameRendererScript.THUMBNAIL_REVISION]
 
 
 func _send_level_ready(level: int, world) -> void:
@@ -518,6 +858,9 @@ func _apply_result_events(world, result: Dictionary) -> void:
 
 
 func _handle_terminal(view: Dictionary, status: String) -> void:
+	var result_palette: String = _solo_run.get_palette_id() if _solo_run != null else ""
+	var result_cat_name: String = _solo_run.get_cat_name() if _solo_run != null else "Соня"
+	var save_warning := _finalize_solo_run_terminal(status, view)
 	_teardown_worlds()
 	_starting_new_game = false
 	_new_game_pending = false
@@ -528,7 +871,7 @@ func _handle_terminal(view: Dictionary, status: String) -> void:
 	var heading := ""
 	var reason := ""
 	if status == "game_over":
-		heading = "Кошечка Соня устала и ушла спать"
+		heading = "%s устала и ушла спать" % result_cat_name
 		if str(view.get("reason", "")) == "time_up":
 			reason = "Закончилось время"
 		else:
@@ -536,7 +879,29 @@ func _handle_terminal(view: Dictionary, status: String) -> void:
 	else:
 		heading = "Ура! Соня прошла все приключения!"
 		reason = ""
-	_show_result_screen(heading, reason, int(view.get("score", 0)))
+	_show_result_screen(
+		heading, reason, int(view.get("score", 0)), save_warning, result_palette, result_cat_name
+	)
+
+
+func _finalize_solo_run_terminal(status: String, view: Dictionary = {}) -> String:
+	if _solo_run == null or not _solo_run.has_record():
+		_solo_run = null
+		return ""
+	var run = _solo_run
+	var terminal_state := SaveRecordScript.STATE_VICTORY if status == "victory" \
+		else SaveRecordScript.STATE_DEFEAT
+	var final_score := int(view.get("score", run.record.score))
+	var final_lives := int(view.get("lives", run.record.lives))
+	var terminal: SaveRecord = run.build_terminal(
+		terminal_state, save_store.now_ms(), final_score, final_lives
+	)
+	var written: Dictionary = save_store.write_record(terminal, null, false)
+	_solo_run = null
+	if bool(written.get("ok", false)):
+		return ""
+	_pending_terminal_records[terminal.id] = terminal
+	return "Не удалось сохранить завершение партии. Попробуем ещё раз при выходе в меню."
 
 
 func _on_game_screen_back_requested() -> void:
@@ -648,13 +1013,16 @@ func _clear_ui_screen() -> void:
 	_overlay_active = false
 
 
-func _show_main_menu() -> void:
+func _show_main_menu(focus_text: String = "") -> void:
+	_retry_pending_terminal_records()
 	audio.stop_music()
 	input_router.reset()
 	_snapshot_accum = 0.0
 	var menu = MainMenuScreen.new()
 	menu.app = self
 	_replace_ui_screen(menu, "menu")
+	if focus_text != "" and menu.has_method("focus_button"):
+		menu.focus_button(focus_text)
 
 
 func _show_preferences_screen() -> void:
@@ -665,12 +1033,71 @@ func _show_preferences_screen() -> void:
 	_replace_ui_screen(screen, "preferences")
 
 
-func _show_result_screen(heading: String, reason: String, score: int) -> void:
+func _show_save_select_screen() -> void:
+	audio.stop_music()
+	input_router.reset()
+	var screen = SaveSelectScreen.new()
+	screen.app = self
+	screen.back_requested.connect(_on_save_select_back_requested)
+	_replace_ui_screen(screen, "saves")
+
+
+## Older saves may have thumbnails from before the 2x/16:9 preview revision.
+## Regenerate those in place before enabling the cards, preserving progress and
+## timestamps. A failed render keeps the previous image for a later retry.
+func _refresh_old_thumbnails(screen) -> void:
+	if save_store == null:
+		return
+	var key := _thumbnail_cache_key()
+	var stale: Array = []
+	for record in save_store.list_records():
+		if _pending_terminal_records.has(record.id):
+			continue
+		if save_store.thumbnail_path(record) != "" \
+				and record.thumbnail_matches(record.level, record.palette_id, key):
+			continue
+		if not _level_exists(record.level) or not _is_valid_palette(record.palette_id):
+			continue
+		stale.append(record)
+	for record in stale:
+		if not is_instance_valid(screen) or _current_screen != screen:
+			return
+		if frame_renderer == null or not frame_renderer.has_method("render_start"):
+			break
+		var rendered: Dictionary = await frame_renderer.render_start(record.level, record.palette_id)
+		if not is_instance_valid(screen) or _current_screen != screen:
+			return
+		if not bool(rendered.get("ok", false)) or not (rendered.get("image") is Image):
+			continue
+		if _pending_terminal_records.has(record.id):
+			continue
+		var latest: Dictionary = save_store.read_record(record.id)
+		if not bool(latest.get("ok", false)):
+			continue
+		var next: SaveRecord = (latest["record"] as SaveRecord).duplicated()
+		next.thumbnail_fingerprint = key
+		save_store.write_record(next, rendered["image"], true)
+	if is_instance_valid(screen) and _current_screen == screen:
+		screen.set_busy(false)
+		screen.refresh()
+
+
+func _on_save_select_back_requested() -> void:
+	_show_main_menu("Загрузить")
+
+
+func _show_result_screen(
+		heading: String, reason: String, score: int, save_warning: String = "",
+		palette_override: String = "", cat_name: String = ""
+) -> void:
 	audio.stop_music()
 	input_router.reset()
 	var screen = ResultScreen.new()
 	screen.app = self
+	screen.cat_name = cat_name
 	screen.configure(heading, reason, score)
+	screen.palette_override = palette_override
+	screen.configure_save_warning(save_warning)
 	_replace_ui_screen(screen, "result")
 
 
@@ -686,6 +1113,7 @@ func _show_error_overlay(message: String) -> void:
 	_level_ready_pending = false
 	_pausing_requested = false
 	_snapshot_accum = 0.0
+	_solo_run = null
 	audio.stop_music()
 	input_router.reset()
 	var screen = ErrorOverlayScreen.new()
@@ -837,12 +1265,13 @@ func get_network_confirm_dialog() -> ConfirmationDialog:
 func _prompt_network_mode_name(mode: String) -> void:
 	if _overlay_active or _network_game_active or _starting_new_game or _player_name_dialog != null:
 		return
+	_pending_solo_start = false
 	_pending_network_mode = mode
 	_player_name_edit_callback = Callable()
 	_open_player_name_dialog(get_player_name())
 
 
-func _open_player_name_dialog(initial_name: String) -> void:
+func _open_player_name_dialog(initial_name: String, texts: Dictionary = {}) -> void:
 	if _player_name_dialog != null and is_instance_valid(_player_name_dialog):
 		return
 	var dialog = PlayerNameDialogScript.new()
@@ -852,14 +1281,16 @@ func _open_player_name_dialog(initial_name: String) -> void:
 	dialog.submitted.connect(_on_player_name_submitted)
 	dialog.cancelled.connect(_on_player_name_cancelled)
 	_player_name_dialog = dialog
-	dialog.open_dialog(initial_name, _gameplay)
+	dialog.open_dialog(initial_name, _gameplay, texts)
 
 
 func _on_player_name_submitted(name: String) -> void:
 	var result: Dictionary = PlayerName.validate(name)
 	var mode := _pending_network_mode
+	var start_solo := _pending_solo_start
 	var callback := _player_name_edit_callback
 	_pending_network_mode = ""
+	_pending_solo_start = false
 	_player_name_edit_callback = Callable()
 	_close_player_name_dialog(false, false)
 	if not bool(result.get("ok", false)):
@@ -867,6 +1298,9 @@ func _on_player_name_submitted(name: String) -> void:
 			_prompt_network_mode_name(mode)
 		return
 	var normalized := str(result.get("name", ""))
+	if start_solo:
+		start_new_solo_game(normalized)
+		return
 	preferences["player_name"] = normalized
 	if mode == "create" or mode == "join":
 		_open_network_mode(mode, normalized)
@@ -876,6 +1310,7 @@ func _on_player_name_submitted(name: String) -> void:
 
 func _on_player_name_cancelled() -> void:
 	_pending_network_mode = ""
+	_pending_solo_start = false
 	_player_name_edit_callback = Callable()
 	_close_player_name_dialog(false, false)
 
@@ -885,6 +1320,7 @@ func _on_player_name_cancelled() -> void:
 func _close_player_name_dialog(restore_focus: bool = true, clear_context: bool = true) -> void:
 	if clear_context:
 		_pending_network_mode = ""
+		_pending_solo_start = false
 		_player_name_edit_callback = Callable()
 	var dialog = _player_name_dialog
 	_player_name_dialog = null
@@ -942,6 +1378,8 @@ func _prepare_for_network_mode() -> void:
 	_snapshot_accum = 0.0
 	_last_status = ""
 	_last_view = {}
+	_solo_run = null
+	_pending_solo_start = false
 	audio.stop_music()
 	if session_client != null:
 		session_client.shutdown()

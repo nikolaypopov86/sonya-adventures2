@@ -166,7 +166,7 @@ func wire(id int64, method, params string) string {
 	if params == "" {
 		params = "{}"
 	}
-	return fmt.Sprintf(`{"v":2,"id":%d,"method":%q,"params":%s}`, id, method, params)
+	return fmt.Sprintf(`{"v":3,"id":%d,"method":%q,"params":%s}`, id, method, params)
 }
 
 // commandWire builds a session.command request for the given command object.

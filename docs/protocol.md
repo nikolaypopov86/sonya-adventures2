@@ -1,12 +1,16 @@
-# Протоколы: Go sidecar ↔ Godot (JSON Lines v2) и LAN-кооператив (ENet)
+# Протоколы: Go sidecar ↔ Godot (JSON Lines v3) и LAN-кооператив (ENet)
 
-Статус: **v2 зафиксирован** (LAN-кооператив). Транспорт sidecar — stdin/stdout дочернего
+Статус: **sidecar v3 зафиксирован**; LAN-контракт независим (`LAN_PROTOCOL = 1`).
+Транспорт sidecar — stdin/stdout дочернего
 процесса `sonya-server`; stdout зарезервирован под протокол: один UTF-8 JSON-объект на
 строку, `\n` в конце. Логи и диагностика пишутся только в stderr.
 
+Версия v3 добавила необязательный `checkpoint` в `session.create` для загрузки
+одиночных сохранений с начала уровня; кооперативные методы не изменились.
+
 Два независимых контракта:
 
-1. **Sidecar JSON Lines v2** (§1–§7) — правила партии. Его использует одиночный режим
+1. **Sidecar JSON Lines v3** (§1–§7) — правила партии. Его использует одиночный режим
    (`session.*`) и Godot-хост LAN-игры для кооперативных правил (`coop.*`). Гости к
    Go-sidecar не подключаются.
 2. **LAN-протокол поверх ENet/UDP** (§8–§14) — лобби, ввод, снимки мира и жизненный цикл
@@ -21,12 +25,12 @@
 
 ---
 
-## 1. Конверт sidecar v2
+## 1. Конверт sidecar v3
 
 Запрос:
 
 ```json
-{"v":2,"id":123,"method":"coop.command","params":{"session_id":"coop-1","seq":7,"command":{"type":"pickups","player":2,"coins":2,"fruits":0,"hearts":0}}}
+{"v":3,"id":123,"method":"coop.command","params":{"session_id":"coop-1","seq":7,"command":{"type":"pickups","player":2,"coins":2,"fruits":0,"hearts":0}}}
 ```
 
 | Поле | Тип | Описание |
@@ -47,8 +51,9 @@
 `invalid_params`, `invalid_state`, `session_not_found`, `seq_out_of_order`,
 `queue_overflow`, `internal`.
 
-Версия 1 не поддерживается одновременно с версией 2: sidecar и Godot поставляются вместе
-и переведены на `v=2` синхронно. Соло-методы (`session.*`) сохранили имена и семантику.
+Предыдущие версии не поддерживаются одновременно с версией 3: sidecar и Godot
+поставляются вместе и переведены на `v=3` синхронно. Соло-методы (`session.*`) сохранили
+имена; `session.create` получил необязательный `checkpoint` (см. §2).
 
 Сервер обслуживает **одну активную сессию**: либо одиночную (`session.create`), либо
 кооперативную (`coop.create`). Создание любой из них заменяет активную. `session.close`
@@ -68,12 +73,12 @@ result:
 
 ```json
 {
-  "protocol": 2,
+  "protocol": 3,
   "server_version": "0.2.0",
   "methods": ["hello","ping","session.create","session.command","session.snapshot","session.close","coop.create","coop.command","coop.snapshot"],
   "content_format": 1,
   "content_fingerprint": "aa77016d5c5c105d8b5c4a69d0a0847694e8c8056c9bee6a626c379016a5e8da",
-  "app_build_id": "0.2.0+protocol.2+cea9def"
+  "app_build_id": "0.2.0+protocol.3+cea9def"
 }
 ```
 
@@ -85,12 +90,17 @@ result:
 
 ### `ping` → `{"pong":true}`
 
-### `session.*` (одиночная игра, без изменений по смыслу)
+### `session.*` (одиночная игра)
 
-* `session.create` params `{"timer_enabled": bool}` (необязательно, по умолчанию `false`).
-  Создаёт сессию `run-<N>`, возвращает `{"session_id","view","events":[]}`.
-  Начальное состояние — `waiting_level`, `level` = `rules.start_level` (1), `score` = 0,
-  `lives` = `rules.start_lives` (5), `max_lives` = 7. Формат `View` и команды — как в
+* `session.create` params `{"timer_enabled": bool}` (необязательно, по умолчанию `false`)
+  и необязательный `checkpoint: {"level": int, "score": int, "lives": int}` (v3).
+  Без checkpoint создаётся сессия `run-<N>` с `waiting_level`, `level` = `rules.start_level`
+  (1), `score` = 0, `lives` = `rules.start_lives` (5), `max_lives` = 7. С checkpoint
+  сессия стартует на указанном уровне с переданными общим счётом и жизнями, но
+  счётчики монет/фруктов, стена и таймер уровня сбрасываются для новой попытки.
+  Все три поля checkpoint обязательны и целочисленны; `level` обязан быть в манифесте,
+  `score >= 0`, `1 <= lives <= max_lives`. Ошибка возвращает `invalid_params`.
+  Формат `View` и команды — как в
   версии 1 (см. историю git или `docs/implementation-contract.md` §2.1): `level.ready`,
   `pause`, `resume`, `set_timer_enabled`, `pickups {coins,fruits,hearts}`,
   `player.fell`, `exit.reached`; одиночные жизни переносятся между уровнями.
@@ -269,17 +279,17 @@ params `{"session_id":"coop-1"}` → `{"view": CoopView}`. Не меняет с�
 ## 7. Пример обмена (кооператив)
 
 ```text
-→ {"v":2,"id":1,"method":"hello","params":{}}
-← {"id":1,"ok":true,"result":{"protocol":2,...,"content_fingerprint":"aa77...","app_build_id":"0.2.0+protocol.2+cea9def"}}
-→ {"v":2,"id":2,"method":"coop.create","params":{"timer_enabled":false,"player_ids":[1,2]}}
+→ {"v":3,"id":1,"method":"hello","params":{}}
+← {"id":1,"ok":true,"result":{"protocol":3,...,"content_fingerprint":"aa77...","app_build_id":"0.2.0+protocol.3+cea9def"}}
+→ {"v":3,"id":2,"method":"coop.create","params":{"timer_enabled":false,"player_ids":[1,2]}}
 ← {"id":2,"ok":true,"result":{"session_id":"coop-1","view":{"session_id":"coop-1","revision":0,"status":"waiting_level","reason":"","level":1,"next_level":2,"coins":{"collected":0,"total":63},"fruits":{"collected":0,"total":17},"timer":{"enabled":false,"remaining_ms":300000,"display":"--:--"},"wall_unlocked":false,"players":[{"id":1,"lives":5,"max_lives":7,"score":0,"at_exit":false,"eliminated":false,"connected":true},{"id":2,"lives":5,"max_lives":7,"score":0,"at_exit":false,"eliminated":false,"connected":true}]},"events":[]}}
-→ {"v":2,"id":3,"method":"coop.command","params":{"session_id":"coop-1","seq":1,"command":{"type":"level.ready"}}}
+→ {"v":3,"id":3,"method":"coop.command","params":{"session_id":"coop-1","seq":1,"command":{"type":"level.ready"}}}
 ← {"id":3,"ok":true,"result":{"view":{"status":"running","revision":1,...},"events":[]}}
-→ {"v":2,"id":4,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":2,"coins":1,"fruits":1,"hearts":0}}}
+→ {"v":3,"id":4,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":2,"coins":1,"fruits":1,"hearts":0}}}
 ← {"id":4,"ok":true,"result":{"view":{"revision":2,"coins":{"collected":1,"total":63},"fruits":{"collected":1,"total":17},"players":[...,{"id":2,"score":150,...}]},"events":[],"accepted":{"coins":1,"fruits":1,"hearts":0}}}
-→ {"v":2,"id":5,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":2,"coins":1}}}
+→ {"v":3,"id":5,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":2,"coins":1}}}
 ← {"id":5,"ok":true,"result":{...,"replayed":true}}   // повтор seq 2, команда не исполнена повторно
-→ {"v":2,"id":6,"method":"coop.snapshot","params":{"session_id":"coop-1"}}
+→ {"v":3,"id":6,"method":"coop.snapshot","params":{"session_id":"coop-1"}}
 ← {"id":6,"ok":true,"result":{"view":{...}}}
 ```
 
@@ -547,7 +557,7 @@ LOBBY ──host_close_lobby──► CLOSED
 
 ```json
 {"magic":"SONYA_LAN_DISCOVERY","type":"sonya_discovery_response","protocol":1,"port":45454,
- "app_build_id":"0.2.0+protocol.2+cea9def","content_fingerprint":"aa77…",
+ "app_build_id":"0.2.0+protocol.3+cea9def","content_fingerprint":"aa77…",
  "players":2,"max_players":4,"timer_enabled":false,"host_label":"Хозяйка Соня"}
 ```
 
@@ -573,7 +583,7 @@ LOBBY ──host_close_lobby──► CLOSED
 
 Реализовано и покрыто автотестами:
 
-* Go: `CoopSession`, `coop.*` v2, `hello` с fingerprint/build id;
+* Go: `CoopSession`, `coop.*` (в v3 без изменений), `hello` с fingerprint/build id;
   `internal/server/coop_test.go`, `internal/game/coop*_test.go`.
 * Godot: `net_protocol.gd`, `net_transport.gd`, `loopback_transport.gd`,
   `enet_transport.gd`, `lan_discovery.gd` (`run_net_checks.gd`);

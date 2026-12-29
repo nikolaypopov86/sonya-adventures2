@@ -15,12 +15,16 @@ var app = null
 var heading: String = ""
 var reason: String = ""
 var score: int = 0
+var save_warning: String = ""
+var palette_override: String = ""
+var cat_name: String = ""
 
 var _gameplay: Dictionary = {}
 var _heading_label: Label = null
 var _reason_label: Label = null
 var _score_label: Label = null
 var _score_caption: Label = null
+var _save_warning_label: Label = null
 var _menu_button: Button = null
 var _card: PanelContainer = null
 
@@ -77,6 +81,13 @@ func configure_coop(p_heading: String, p_reason: String, p_players: Array, p_loc
 		_reason_label.visible = reason != ""
 	if _coop_box != null and is_instance_valid(_coop_box):
 		_fill_coop_table()
+
+
+func configure_save_warning(text: String) -> void:
+	save_warning = text
+	if _save_warning_label != null and is_instance_valid(_save_warning_label):
+		_save_warning_label.text = save_warning
+		_save_warning_label.visible = save_warning != ""
 
 
 func _build() -> void:
@@ -138,6 +149,12 @@ func _build() -> void:
 		_build_coop_decor(column)
 	else:
 		_build_solo_body(column)
+
+	_save_warning_label = UiKit.make_label(save_warning, 19, UiKit.DANGER, "semi")
+	_save_warning_label.name = "SaveWarning"
+	_save_warning_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_save_warning_label.visible = save_warning != ""
+	column.add_child(_save_warning_label)
 
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -203,10 +220,13 @@ func _caption_for_kind(kind: String) -> String:
 		"cancelled":
 			return "Возвращайся, когда все снова будут готовы."
 		_:
-			return "Соня немного устала, но готова попробовать снова."
+			var subject := cat_name if cat_name != "" else "Соня"
+			return "%s немного устала, но готова попробовать снова." % subject
 
 
 func _selected_palette() -> String:
+	if palette_override != "":
+		return palette_override
 	if app != null and app.has_method("palette_id"):
 		return str(app.palette_id())
 	if app != null and typeof(app.get("preferences")) == TYPE_DICTIONARY:

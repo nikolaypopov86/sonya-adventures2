@@ -17,10 +17,19 @@ const BUTTON_SIZE := Vector2(250, 60)
 const FIELD_HEIGHT := 60.0
 const FIELD_INPUT_CAP := 64
 
+const DEFAULT_TEXTS := {
+	"title": "Имя персонажа",
+	"badge": "Соня спрашивает",
+	"prompt": "Под каким именем вас увидят другие игроки?",
+	"privacy": "Имя увидят только игроки вашей локальной сети.",
+	"confirm": "Продолжить",
+}
+
 var _gameplay: Dictionary = {}
 var _built := false
 var _dialog_open := false
 var _previous_focus: Control = null
+var _texts: Dictionary = DEFAULT_TEXTS.duplicate()
 
 var _panel: PanelContainer = null
 var _title_label: Label = null
@@ -32,6 +41,8 @@ var _error_label: Label = null
 var _privacy_label: Label = null
 var _continue_button: Button = null
 var _cancel_button: Button = null
+var _side_badge: PanelContainer = null
+var _side_badge_label: Label = null
 
 
 func _ready() -> void:
@@ -44,14 +55,18 @@ func _ready() -> void:
 ## Builds the dialog once and shows it with the last valid name as prefill.
 ## The field is intentionally not truncated to 16 characters: a longer input
 ## must produce an error so the player can see and fix it.
-func open_dialog(initial_name: String, gameplay: Dictionary) -> void:
+func open_dialog(initial_name: String, gameplay: Dictionary, texts: Dictionary = {}) -> void:
 	if _dialog_open:
 		return
 	_gameplay = gameplay
+	_texts = DEFAULT_TEXTS.duplicate()
+	for key in texts.keys():
+		_texts[key] = texts[key]
 	if not _built:
 		_build()
 	else:
 		theme = UiKit.make_theme(_gameplay)
+	_apply_texts()
 	_previous_focus = null
 	var focus_owner: Control = get_viewport().gui_get_focus_owner()
 	if focus_owner != null and not is_ancestor_of(focus_owner):
@@ -113,17 +128,18 @@ func _build() -> void:
 	header.alignment = BoxContainer.ALIGNMENT_BEGIN
 	content.add_child(header)
 	header.add_child(UiKit.make_icon_tile("paw", UiKit.SUN, UiKit.INK, 56.0, 18))
-	_title_label = UiKit.make_label("Имя персонажа", 38, UiKit.INK, "bold", HORIZONTAL_ALIGNMENT_LEFT)
+	_title_label = UiKit.make_label(str(_texts["title"]), 38, UiKit.INK, "bold", HORIZONTAL_ALIGNMENT_LEFT)
 	_title_label.name = "DialogTitle"
 	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_title_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	header.add_child(_title_label)
-	var side_badge := UiKit.make_badge("Соня спрашивает", "mint", "sparkle", 16)
-	side_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	header.add_child(side_badge)
+	_side_badge = UiKit.make_badge(str(_texts["badge"]), "mint", "sparkle", 16)
+	_side_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	header.add_child(_side_badge)
+	_side_badge_label = _side_badge.find_child("BadgeLabel", true, false) as Label
 
 	_prompt_label = UiKit.make_label(
-		"Под каким именем вас увидят другие игроки?", 22, UiKit.INK, "regular", HORIZONTAL_ALIGNMENT_LEFT
+		str(_texts["prompt"]), 22, UiKit.INK, "regular", HORIZONTAL_ALIGNMENT_LEFT
 	)
 	_prompt_label.name = "PromptLabel"
 	_prompt_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -183,7 +199,7 @@ func _build() -> void:
 	content.add_child(privacy_row)
 	privacy_row.add_child(UiKit.make_glyph("lock", UiKit.INK_SOFT, 20.0))
 	_privacy_label = UiKit.make_label(
-		"Имя увидят только игроки вашей локальной сети.", 17, UiKit.INK_SOFT, "regular", HORIZONTAL_ALIGNMENT_LEFT
+		str(_texts["privacy"]), 17, UiKit.INK_SOFT, "regular", HORIZONTAL_ALIGNMENT_LEFT
 	)
 	_privacy_label.name = "PrivacyLabel"
 	_privacy_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -206,7 +222,7 @@ func _build() -> void:
 	_cancel_button = UiKit.make_button("Отмена", _gameplay, BUTTON_SIZE, "secondary", "close", 22)
 	_cancel_button.name = "CancelButton"
 	buttons.add_child(_cancel_button)
-	_continue_button = UiKit.make_button("Продолжить", _gameplay, BUTTON_SIZE, "primary", "check", 22)
+	_continue_button = UiKit.make_button(str(_texts["confirm"]), _gameplay, BUTTON_SIZE, "primary", "check", 22)
 	_continue_button.name = "ContinueButton"
 	buttons.add_child(_continue_button)
 
@@ -215,6 +231,22 @@ func _build() -> void:
 	_field.text_changed.connect(_on_field_text_changed)
 	_field.text_submitted.connect(_on_field_text_submitted)
 	_wire_focus()
+
+
+func _apply_texts() -> void:
+	if _title_label != null:
+		_title_label.text = str(_texts["title"])
+	if _prompt_label != null:
+		_prompt_label.text = str(_texts["prompt"])
+	if _privacy_label != null:
+		_privacy_label.text = str(_texts["privacy"])
+	if _continue_button != null:
+		_continue_button.text = str(_texts["confirm"])
+	if _side_badge != null:
+		var badge_text := str(_texts["badge"])
+		_side_badge.visible = badge_text != ""
+		if _side_badge_label != null:
+			_side_badge_label.text = badge_text
 
 
 func _wire_focus() -> void:

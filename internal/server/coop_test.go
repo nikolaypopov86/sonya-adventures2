@@ -158,8 +158,8 @@ func TestCoopCreateValidation(t *testing.T) {
 		name string
 		line string
 	}{
-		{"params null", `{"v":2,"id":1,"method":"coop.create","params":null}`},
-		{"params array", `{"v":2,"id":1,"method":"coop.create","params":[]}`},
+		{"params null", `{"v":3,"id":1,"method":"coop.create","params":null}`},
+		{"params array", `{"v":3,"id":1,"method":"coop.create","params":[]}`},
 		{"timer not bool", wire(1, "coop.create", `{"timer_enabled":"yes","player_ids":[1,2]}`)},
 		{"timer int", wire(1, "coop.create", `{"timer_enabled":1,"player_ids":[1,2]}`)},
 		{"missing player_ids", wire(1, "coop.create", `{"timer_enabled":false}`)},
@@ -954,23 +954,23 @@ func TestCoopHandleLineGarbageDoesNotPanic(t *testing.T) {
 	mustCoopCommandOK(t, svc, sid, 1, `{"type":"level.ready"}`)
 	deep := strings.Repeat(`[`, 20000) + strings.Repeat(`]`, 20000)
 	lines := []string{
-		`{"v":2,"id":1,"method":"coop.create"}`,
-		`{"v":2,"id":1,"method":"coop.create","params":[]}`,
-		`{"v":2,"id":1,"method":"coop.create","params":{"player_ids":` + deep + `}}`,
-		`{"v":2,"id":1,"method":"coop.command","params":null}`,
-		`{"v":2,"id":1,"method":"coop.command","params":[]}`,
-		`{"v":2,"id":1,"method":"coop.command","params":{"session_id":null,"seq":null,"command":null}}`,
-		`{"v":2,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":null}}`,
-		`{"v":2,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":"pause"}}`,
-		`{"v":2,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":1,"coins":1e999}}}`,
-		`{"v":2,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":1,"coins":-0}}}`,
-		`{"v":2,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":1,"coins":0.0}}}`,
-		`{"v":2,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":1,"junk":` + deep + `}}}`,
-		`{"v":2,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":` + deep + `}}`,
-		`{"v":2,"id":1,"method":"coop.snapshot","params":{"session_id":"` + strings.Repeat("s", 50000) + `"}}`,
-		`{"v":2,"id":1,"method":"` + strings.Repeat("m", 50000) + `"}`,
-		`{"v":2,"id":9223372036854775808,"method":"coop.snapshot","params":{"session_id":"coop-1"}}`,
-		`{"v":2,"id":-9223372036854775808,"method":"coop.snapshot","params":{"session_id":"coop-1"}}`,
+		`{"v":3,"id":1,"method":"coop.create"}`,
+		`{"v":3,"id":1,"method":"coop.create","params":[]}`,
+		`{"v":3,"id":1,"method":"coop.create","params":{"player_ids":` + deep + `}}`,
+		`{"v":3,"id":1,"method":"coop.command","params":null}`,
+		`{"v":3,"id":1,"method":"coop.command","params":[]}`,
+		`{"v":3,"id":1,"method":"coop.command","params":{"session_id":null,"seq":null,"command":null}}`,
+		`{"v":3,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":null}}`,
+		`{"v":3,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":"pause"}}`,
+		`{"v":3,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":1,"coins":1e999}}}`,
+		`{"v":3,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":1,"coins":-0}}}`,
+		`{"v":3,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":1,"coins":0.0}}}`,
+		`{"v":3,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":1,"junk":` + deep + `}}}`,
+		`{"v":3,"id":1,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":` + deep + `}}`,
+		`{"v":3,"id":1,"method":"coop.snapshot","params":{"session_id":"` + strings.Repeat("s", 50000) + `"}}`,
+		`{"v":3,"id":1,"method":"` + strings.Repeat("m", 50000) + `"}`,
+		`{"v":3,"id":9223372036854775808,"method":"coop.snapshot","params":{"session_id":"coop-1"}}`,
+		`{"v":3,"id":-9223372036854775808,"method":"coop.snapshot","params":{"session_id":"coop-1"}}`,
 		string([]byte{0xff, 0xfe, '{', '}'}),
 	}
 	for _, line := range lines {

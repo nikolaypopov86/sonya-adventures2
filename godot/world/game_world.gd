@@ -612,12 +612,9 @@ func _advance_coin_animation(dt: float) -> void:
 func _update_camera() -> void:
 	if camera == null or player == null or not is_instance_valid(player):
 		return
-	var view_w := _viewport_w / _zoom
-	var view_h := _viewport_h / _zoom
-	var ppos: Vector2 = player.position
-	var cx := _map_w * 0.5 if _map_w <= view_w else clampf(ppos.x, view_w * 0.5, _map_w - view_w * 0.5)
-	var cy := _map_h * 0.5 if _map_h <= view_h else clampf(ppos.y, view_h * 0.5, _map_h - view_h * 0.5)
-	camera.position = Vector2(cx, cy)
+	camera.position = CameraFraming.position_for(
+		player.position, Vector2(_map_w, _map_h), Vector2(_viewport_w, _viewport_h), _zoom
+	)
 
 
 func _toggle_minimap() -> void:

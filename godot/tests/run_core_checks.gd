@@ -470,7 +470,7 @@ func _test_session_client() -> void:
 
 	var r: Array = await _request(client.initialize, 8.0)
 	_check(r[1].is_empty(), "client: initialize (hello) succeeds against the real sidecar")
-	_check_eq(int(r[0].get("protocol", 0)), 2, "client: hello protocol == 2")
+	_check_eq(int(r[0].get("protocol", 0)), 3, "client: hello protocol == 3")
 	_check(str(r[0].get("server_version", "")) != "", "client: hello reports server_version")
 	_check(client.is_initialized() and client.is_idle(), "client: initialized and idle after hello")
 	_check(not client.has_session(), "client: no session before create")
@@ -725,14 +725,14 @@ func _test_app_smoke() -> void:
 	_check(app.has_paused_run() == false, "app: no paused run initially")
 	var menu = app.get_current_screen()
 	var texts: Array = menu.get_button_texts() if menu != null and menu.has_method("get_button_texts") else []
-	_check_eq(texts, ["Новая игра", "Настройки", "Выход"], "app: main menu buttons without a paused run")
+	_check_eq(texts, ["Новая игра", "Загрузить", "Настройки", "Выход"], "app: main menu buttons without a paused run")
 	_check(menu != null and menu.size == Vector2(1440, 960), "app: menu screen fills the 1440x960 logical viewport")
 	if menu != null and menu.has_method("get_buttons"):
 		var buttons: Array = menu.get_buttons()
 		_check(not buttons.is_empty() and root.gui_get_focus_owner() == buttons[0], "app: first main-menu button has keyboard focus")
 		_check(not buttons.is_empty() and buttons[0].size == Vector2(360, 64), "app: menu buttons are 360x64")
-		if buttons.size() == 3:
-			# Centered column: total height 3*64 + 2*20 = 232, centre at 560.
+		if buttons.size() == 4:
+			# Centered column: total height 4*64 + 3*20 = 316, centre at 560.
 			_check(absf(buttons[0].global_position.x - 540.0) < 0.5 and absf(buttons[1].global_position.y - buttons[0].global_position.y - 84.0) < 0.5, "app: menu buttons are centred in a 360x64 column with 20 px spacing")
 
 	# --- preferences ----------------------------------------------------
@@ -786,7 +786,7 @@ func _test_app_smoke() -> void:
 	app.preferences["timer_enabled"] = false
 
 	# --- new game ---------------------------------------------------------
-	app.start_new_game()
+	app.start_new_solo_game("Соня")
 	var game_running := func() -> bool:
 		return app.get_active_world() != null and app.get_last_status() == "running"
 	var started: bool = await _wait_until(game_running, 12.0)
@@ -830,7 +830,7 @@ func _test_app_smoke() -> void:
 	_check(app.get_last_status() == "paused", "app: session status is paused")
 	_check(not app.audio.is_music_playing(), "app: music stops in the main menu")
 	var menu2 = app.get_current_screen()
-	_check(menu2 != null and menu2.has_method("get_button_texts") and menu2.get_button_texts() == ["Продолжить", "Новая игра", "Настройки", "Выход"], "app: Continue button appears with a paused run")
+	_check(menu2 != null and menu2.has_method("get_button_texts") and menu2.get_button_texts() == ["Продолжить", "Загрузить", "Новая игра", "Настройки", "Выход"], "app: Continue and Load buttons appear with a paused run")
 	# Panel transparency can be changed from Settings while a run is paused;
 	# the detached paused world updates immediately.
 	app.open_preferences()
@@ -890,7 +890,7 @@ func _test_app_smoke() -> void:
 	_check(result_ok, "app: game_over view switches to the result screen")
 	_check(app.get_active_world() == null and app.get_paused_world() == null, "app: both worlds are freed at game over")
 	var rs = app.get_current_screen()
-	_check(rs != null and rs.has_method("get_heading_text") and rs.get_heading_text() == "Кошечка Соня устала и ушла спать", "app: game over heading matches the source")
+	_check(rs != null and rs.has_method("get_heading_text") and rs.get_heading_text() == "Соня устала и ушла спать", "app: game over heading matches the source")
 	_check(rs != null and rs.has_method("get_reason_text") and rs.get_reason_text() == "Закончились жизни", "app: game over reason for no_lives")
 	_check(rs != null and rs.has_method("get_score_text") and rs.get_score_text().begins_with("Ваш результат: "), "app: result screen shows 'Ваш результат: N'")
 	_check(app.get_last_status() == "game_over", "app: last status is game_over")
@@ -920,7 +920,7 @@ func _test_app_smoke() -> void:
 	root.add_child(app2)
 	await process_frame
 	await process_frame
-	app2.start_new_game()
+	app2.start_new_solo_game("Соня")
 	var game_running2 := func() -> bool:
 		return app2.get_active_world() != null and app2.get_last_status() == "running"
 	var started2: bool = await _wait_until(game_running2, 12.0)
@@ -976,7 +976,7 @@ func _test_app_smoke() -> void:
 	app2._handle_terminal({"status": "game_over", "reason": "time_up", "score": 42}, "game_over")
 	await process_frame
 	var trs = app2.get_current_screen()
-	_check(app2.get_screen_kind() == "result" and trs != null and trs.get_heading_text() == "Кошечка Соня устала и ушла спать", "app: time_up game over uses the game over heading")
+	_check(app2.get_screen_kind() == "result" and trs != null and trs.get_heading_text() == "Соня устала и ушла спать", "app: time_up game over uses the game over heading")
 	_check(trs != null and trs.get_reason_text() == "Закончилось время", "app: time_up reason text is 'Закончилось время'")
 	_check(trs != null and trs.get_score_text() == "Ваш результат: 42", "app: time_up result screen shows the score")
 	app2.open_main_menu()
@@ -985,7 +985,7 @@ func _test_app_smoke() -> void:
 	_check(app2.get_screen_kind() == "menu", "app: time_up result returns to the main menu")
 
 	# transport failure: kill the sidecar while a game is running
-	app2.start_new_game()
+	app2.start_new_solo_game("Соня")
 	var started3: bool = await _wait_until(game_running2, 12.0)
 	_check(started3, "app: a new game can be started again after victory")
 	if started3:
@@ -1002,7 +1002,7 @@ func _test_app_smoke() -> void:
 		await process_frame
 		_check(app2.get_screen_kind() == "menu", "app: error overlay returns to the main menu")
 		_check(not app2.has_paused_run(), "app: the run is not resumable after a transport failure")
-		app2.start_new_game()
+		app2.start_new_solo_game("Соня")
 		var restarted: bool = await _wait_until(game_running2, 12.0)
 		_check(restarted, "app: new game after a transport failure starts a fresh sidecar and reaches running")
 		if restarted:
@@ -1032,7 +1032,7 @@ func _test_app_smoke() -> void:
 	await process_frame
 	await process_frame
 	app3.catalog = FakeCatalog.new()
-	app3.start_new_game()
+	app3.start_new_solo_game("Соня")
 	var build_failed_shown: bool = await _wait_until(func() -> bool: return app3.get_screen_kind() == "error", 12.0)
 	_check(build_failed_shown, "app: a world build failure shows the error overlay")
 	_check(app3.get_last_status() == "waiting_level", "app: level.ready is withheld when the world failed to build")
@@ -1048,7 +1048,7 @@ func _test_app_smoke() -> void:
 	_check(not app3.has_paused_run(), "app: a failed world is not resumable")
 	# A working catalog lets a fresh session recover on the same sidecar.
 	app3.catalog = ContentCatalogScript.new()
-	app3.start_new_game()
+	app3.start_new_solo_game("Соня")
 	var running3 := func() -> bool:
 		return app3.get_active_world() != null and app3.get_last_status() == "running"
 	var recovered: bool = await _wait_until(running3, 12.0)

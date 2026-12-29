@@ -1,6 +1,6 @@
 # Parity report — миграция «Приключений кошки Сони» на Go + Godot
 
-Проверяемая версия: **0.2.0**. Дата прогона: 2026-12-28. Среда проверки: macOS (Apple M4, arm64), Godot 4.8.stable
+Проверяемая версия: **0.2.0**. Дата прогона: 2026-12-29. Среда проверки: macOS (Apple M4, arm64), Godot 4.8.stable
 (`6b1d9928d`), Go 1.27.5, Compatibility renderer / Metal. Исходник для сравнения:
 `../sonya-adventures@cea9def` (не изменялся).
 
@@ -11,7 +11,8 @@
 | Правила партии, таймер, состояния, переходы | ✅ | Go unit-тесты (включая матрицу «состояние × команда»), `-race`, e2e через реальный sidecar |
 | Контент: 23 карты, счётчики, свойства, слои | ✅ | Golden-тесты конвертера, `sonya-convert -check`, Godot world-checks по всем картам |
 | Полный игровой цикл в Godot с Go sidecar | ✅ | `run_all.gd` (74 проверки), `run_core_checks.gd` (251), `run_world_checks.gd` (1217) |
-| UI: меню, настройки, HUD, миникарта, результат | ✅ (вариант B «Стикербук Сони», визуально проверено скриншотами) | `docs/screenshots/*.png` (17 эталонов 1440×960), `run_ui_kit_checks.gd` (70), core/world/multiplayer checks; описание — [ui-stickerbook.md](ui-stickerbook.md) |
+| UI: меню, настройки, HUD, миникарта, результат, сохранения | ✅ (вариант B «Стикербук Сони», визуально проверено скриншотами) | `docs/screenshots/*.png` (19 эталонов 1440×960), `run_ui_kit_checks.gd` (72), core/world/multiplayer checks; описание — [ui-stickerbook.md](ui-stickerbook.md) |
+| Сохранения одиночной игры | ✅ | `run_saves_checks.gd` (185): запись/чтение, версионные миниатюры и метаданные, имя и палитра, автосохранение входа в уровень и выхода, загрузка после свежего запуска, завершение и удаление; Go-тесты checkpoint и протокола v3 |
 | «Продолжить» (PausedRun) без потери состояния мира | ✅ | e2e: та же инстанция `GameWorld`, позиция/жизни/очки/предметы/стена/таймер сохраняются |
 | Отказ sidecar: пауза мира, ошибка, восстановление | ✅ | core checks (таймаут, очередь, kill), e2e (kill → overlay → новая игра на новом PID) |
 | Паритет физических метрик с Pymunk ±5–10% | ⚠️ не измерен на живом Python-эталоне | Контроллер выведен из констант исходника и проверен unit-сценой; см. §5 |
@@ -29,7 +30,8 @@ go test -race -count=1 ./...                    OK  (~45 s)
 go run ./cmd/sonya-convert -check               check OK (23 levels, 182 layer PNGs, 23 minimaps, 321 assets: 81 исходный + 240 PNG палитр)
 bash tools/build-server.sh                      godot/bin/sonya-server (darwin/arm64), linux/amd64, windows/amd64
 godot --headless --path godot --import          OK
-run_ui_kit_checks.gd                            70 passed, 0 failed
+run_ui_kit_checks.gd                            72 passed, 0 failed
+run_saves_checks.gd                             185 passed, 0 failed
 run_core_checks.gd                              251 passed, 0 failed
 run_world_checks.gd                             1217 assertions, 0 failures, ~11.6 s
 run_net_checks.gd                               317 passed, 0 failed, 0 skipped
@@ -38,10 +40,10 @@ run_multiplayer_checks.gd                       1105 passed, 0 failed
 run_lan_e2e_checks.gd                           96 passed, 0 failed
 run_lan_23levels_checks.gd                      225 passed, 0 failed
 run_all.gd                                      74 passed, 0 failed
-capture_screens.gd (windowed 1440x960)          17 screenshots (1440×960)
+capture_screens.gd (windowed 1440x960)          19 screenshots (1440×960)
 ```
 
-Покрытие Go: `internal/game` 96.6%, `internal/server` 94.0%. Единственные ERROR-строки в
+Покрытие Go: `internal/game` 94.8%, `internal/server` 94.9%. Единственные ERROR-строки в
 логах Godot — намеренные `push_error` в негативных тестах и одно безвредное сообщение
 движка `OS.is_process_running` для уже убитого sidecar-процесса
 (`The process ... does not exist or is not a child of the calling process`); на поведение

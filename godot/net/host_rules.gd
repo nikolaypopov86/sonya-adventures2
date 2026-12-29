@@ -1,6 +1,6 @@
 extends RefCounted
 ## HostRulesAdapter: the single ordered channel between the LAN host world and
-## the host's own Go sidecar cooperative session (coop.* protocol v2).
+## the host's own Go sidecar cooperative session (coop.* protocol v3).
 ##
 ## Rules of the adapter (plan-multiplayer §5.1):
 ##  * Every mutation (facts, pause/resume, level.ready, player.left) goes

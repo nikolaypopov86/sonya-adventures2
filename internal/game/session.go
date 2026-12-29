@@ -36,6 +36,13 @@ type Session struct {
 // waiting_level on rules.StartLevel. The timer is not running until
 // LevelReady.
 func NewSession(id string, manifest Manifest, rules Rules, timerEnabled bool) (*Session, error) {
+	return NewSessionAt(id, manifest, rules, timerEnabled, rules.StartLevel, 0, rules.StartLives)
+}
+
+// NewSessionAt creates a session in waiting_level on an arbitrary level with
+// a restored score and lives. It is used by solo save loading; the level's
+// collectible counters, wall and timer are still reset for a fresh attempt.
+func NewSessionAt(id string, manifest Manifest, rules Rules, timerEnabled bool, level, score, lives int) (*Session, error) {
 	if manifest == nil {
 		return nil, fmt.Errorf("%w: manifest is nil", ErrInvalidParams)
 	}
@@ -51,9 +58,15 @@ func NewSession(id string, manifest Manifest, rules Rules, timerEnabled bool) (*
 	if rules.MaxFrameTime <= 0 || rules.MaxSteps <= 0 {
 		return nil, fmt.Errorf("%w: max frame time and max steps must be positive (frame %v, steps %d)", ErrInvalidParams, rules.MaxFrameTime, rules.MaxSteps)
 	}
-	meta, ok := manifest.Level(rules.StartLevel)
+	if score < 0 {
+		return nil, fmt.Errorf("%w: score must be non-negative (got %d)", ErrInvalidParams, score)
+	}
+	if lives < 1 || lives > rules.MaxLives {
+		return nil, fmt.Errorf("%w: lives must satisfy 1 <= saved (%d) <= max (%d)", ErrInvalidParams, lives, rules.MaxLives)
+	}
+	meta, ok := manifest.Level(level)
 	if !ok {
-		return nil, fmt.Errorf("%w: manifest has no start level %d", ErrInvalidParams, rules.StartLevel)
+		return nil, fmt.Errorf("%w: manifest has no start level %d", ErrInvalidParams, level)
 	}
 	clock, err := NewFixedStepClock(1/float64(rules.TickHz), rules.MaxFrameTime, rules.MaxSteps)
 	if err != nil {
@@ -64,12 +77,13 @@ func NewSession(id string, manifest Manifest, rules Rules, timerEnabled bool) (*
 		manifest:     manifest,
 		rules:        rules,
 		status:       StatusWaitingLevel,
-		lives:        rules.StartLives,
+		score:        score,
+		lives:        lives,
 		maxLives:     rules.MaxLives,
 		timerEnabled: timerEnabled,
 		clock:        clock,
 	}
-	s.applyLevel(rules.StartLevel, meta)
+	s.applyLevel(level, meta)
 	return s, nil
 }
 

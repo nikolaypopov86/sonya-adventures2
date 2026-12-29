@@ -60,17 +60,22 @@ func _build() -> void:
 	var paused: bool = app != null and app.has_paused_run()
 	if paused:
 		specs.append(["Продолжить", func() -> void: app.continue_game(), "primary", "play"])
-		specs.append(["Новая игра", func() -> void: app.start_new_game(), "secondary", "paw"])
+		specs.append(["Загрузить", func() -> void: app.open_save_select(), "secondary", "folder"])
+		specs.append(["Новая игра", func() -> void: app.request_new_solo_game(), "secondary", "paw"])
 		specs.append(["Настройки", func() -> void: app.open_preferences(), "secondary", "gear"])
 		specs.append(["Выход", func() -> void: app.quit_game(), "quiet", "exit"])
 	else:
-		specs.append(["Новая игра", func() -> void: app.start_new_game(), "primary", "paw"])
+		specs.append(["Новая игра", func() -> void: app.request_new_solo_game(), "primary", "paw"])
+		specs.append(["Загрузить", func() -> void: app.open_save_select(), "secondary", "folder"])
 		specs.append(["Настройки", func() -> void: app.open_preferences(), "secondary", "gear"])
 		specs.append(["Выход", func() -> void: app.quit_game(), "quiet", "exit"])
 
 	var count := specs.size()
 	var total_height := count * int(BUTTON_SIZE.y) + (count - 1) * BUTTON_SPACING
-	var column_top := COLUMN_CENTER_Y - total_height / 2.0
+	# Five buttons add 84 px; nudge the column down so the card clears the
+	# title while the bottom hint keeps its breathing room.
+	var center_y := COLUMN_CENTER_Y if count <= 4 else 582.0
+	var column_top := center_y - total_height / 2.0
 	var card_top := column_top - 108.0
 	var card_height := total_height + 160.0
 
@@ -272,6 +277,14 @@ func get_button_texts() -> Array:
 	for b in _buttons:
 		texts.append((b as Button).text)
 	return texts
+
+
+func focus_button(text: String) -> bool:
+	for button in _buttons:
+		if is_instance_valid(button) and (button as Button).text == text and not (button as Button).disabled:
+			call_deferred("_safe_grab_focus", button)
+			return true
+	return false
 
 
 func _unhandled_input(event: InputEvent) -> void:

@@ -69,7 +69,7 @@
   "schema": 1,
   "content_version": "1",
   "content_fingerprint": "<64 hex sha256>",
-  "app_build_id": "0.2.0+protocol.2+cea9def"
+  "app_build_id": "0.2.0+protocol.3+cea9def"
 }
 ```
 
@@ -83,10 +83,10 @@
   fingerprint.
 * `app_build_id` = `<AppVersion>+protocol.<ProtocolVersion>+<commit>` из
   `internal/buildinfo` и `source.commit` (для текущего контента —
-  `0.2.0+protocol.2+cea9def`). Хеш платформенного бинарника не входит, поэтому
+  `0.2.0+protocol.3+cea9def`). Хеш платформенного бинарника не входит, поэтому
   Windows/Linux/macOS одной поставки совпадают.
 * Копия пишется в `internal/content/embedded/build_info.json` (go:embed;
-  `content.EmbeddedBuildInfo()`), её же отдаёт `hello` v2 sidecar. `sonya-convert -check`
+  `content.EmbeddedBuildInfo()`), её же отдаёт `hello` v3 sidecar. `sonya-convert -check`
   проверяет и `build_info.json` в обоих местах.
 * Изменение любого входящего файла (включая палитру/цвет кадра) меняет fingerprint;
   повторная сборка из того же источника — нет.

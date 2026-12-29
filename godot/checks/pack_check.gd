@@ -258,7 +258,7 @@ func _run() -> void:
 	var server_path := str(app.supervisor.find_server_path())
 	_check(server_path != "" and FileAccess.file_exists(server_path), "packaged sidecar found: %s" % server_path)
 
-	app.start_new_game()
+	app.start_new_solo_game("Соня")
 	var running := await _wait_until(func() -> bool:
 		return app.get_last_status() == "running" and app.get_active_world() != null, 20.0, "new game running from pack")
 	if running:

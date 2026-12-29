@@ -5,7 +5,7 @@ extends SceneTree
 ##    FIFO facts with one mutation in flight, periodic priority coop.snapshot,
 ##    terminal/waiting_level queue cleanup, invalid_state/invalid_params race
 ##    resolution through a fresh snapshot and desync detection.
-##  * SessionClient v2 (godot/app/session_client.gd) against a fake supervisor:
+##  * SessionClient v3 (godot/app/session_client.gd) against a fake supervisor:
 ##    hello v2 fields, coop.create/coop.command/coop.snapshot/close_session,
 ##    monotonically increasing seq, priority of a queued snapshot over queued
 ##    mutations (never interrupting the in-flight request), busy snapshot,
@@ -1022,11 +1022,11 @@ func _test_clear_queue_and_view_copies() -> void:
 
 
 # ---------------------------------------------------------------------------
-# SessionClient v2 with a fake supervisor
+# SessionClient v3 with a fake supervisor
 # ---------------------------------------------------------------------------
 
 
-func _hellof_result(protocol: int = 2) -> Dictionary:
+func _hellof_result(protocol: int = 3) -> Dictionary:
 	return {
 		"protocol": protocol,
 		"server_version": "0.2.0",
@@ -1052,7 +1052,7 @@ func _free_fake_client(h: Dictionary) -> void:
 		client.queue_free()
 
 
-func _init_client(h: Dictionary, protocol: int = 2) -> void:
+func _init_client(h: Dictionary, protocol: int = 3) -> void:
 	var client = h["client"]
 	var state := {"done": false, "result": {}, "error": {}}
 	client.initialize(func(result: Dictionary, error: Dictionary) -> void:
@@ -1062,7 +1062,7 @@ func _init_client(h: Dictionary, protocol: int = 2) -> void:
 	_check_eq(bool(state["done"]), false, "client: initialize callback waits for the hello response")
 	_check_eq(int(h["sup"].sent.size()), 1, "client: hello is the first request")
 	_check_eq(str(h["sup"].sent[0].get("method", "")), "hello", "client: first request method is hello")
-	_check_eq(int(h["sup"].sent[0].get("v", 0)), 2, "client: request envelope v == 2")
+	_check_eq(int(h["sup"].sent[0].get("v", 0)), 3, "client: request envelope v == 3")
 	h["sup"].reply(0, _hellof_result(protocol))
 	h["last_init"] = state
 
@@ -1076,11 +1076,11 @@ func _test_session_client_handshake_and_coop() -> void:
 	client.view_received.connect(func(v: Dictionary) -> void: signals["view_received"].append(v))
 	client.command_rejected.connect(func(t: String, e: Dictionary) -> void: signals["command_rejected"].append({"type": t, "error": e}))
 
-	_init_client(h, 2)
+	_init_client(h, 3)
 	var init_state: Dictionary = h["last_init"]
 	_check_eq(bool(init_state["done"]), true, "client: initialize callback fired")
 	_check(bool(init_state["error"].is_empty()), "client: initialize callback has no error")
-	_check_eq(int(init_state["result"].get("protocol", 0)), 2, "client: hello result protocol is 2")
+	_check_eq(int(init_state["result"].get("protocol", 0)), 3, "client: hello result protocol is 3")
 	_check_eq(str(init_state["result"].get("content_fingerprint", "")), "fp-1", "client: hello result exposes content_fingerprint")
 	_check_eq(str(init_state["result"].get("app_build_id", "")), "build-1", "client: hello result exposes app_build_id")
 	_check_eq(client.content_fingerprint(), "fp-1", "client: content_fingerprint() getter")
@@ -1097,7 +1097,7 @@ func _test_session_client_handshake_and_coop() -> void:
 	_check_eq(sup.sent.size(), 2, "client: create_coop sends coop.create immediately")
 	var create_req: Dictionary = sup.sent[1]
 	_check_eq(str(create_req.get("method", "")), "coop.create", "client: create_coop method")
-	_check_eq(int(create_req.get("v", 0)), 2, "client: coop.create envelope v == 2")
+	_check_eq(int(create_req.get("v", 0)), 3, "client: coop.create envelope v == 3")
 	var create_params: Dictionary = create_req.get("params", {})
 	_check_eq(bool(create_params.get("timer_enabled", false)), true, "client: create_coop timer_enabled param")
 	var ids: Array = create_params.get("player_ids", [])
@@ -1137,7 +1137,7 @@ func _test_session_client_priority_queue() -> void:
 	var h := _new_fake_client()
 	var sup: FakeSupervisor = h["sup"]
 	var client = h["client"]
-	_init_client(h, 2)
+	_init_client(h, 3)
 	var create_state := {"done": false}
 	client.create_coop(false, [1, 2], func(_r: Dictionary, _e: Dictionary) -> void: create_state["done"] = true)
 	sup.reply(1, {"session_id": "coop-3", "view": _view("waiting_level", 0), "events": []})
@@ -1223,7 +1223,7 @@ func _test_session_client_busy_and_errors() -> void:
 	client.command_rejected.connect(func(t: String, e: Dictionary) -> void:
 		signals["command_rejected"].append({"type": t, "error": e}))
 	client.transport_failed.connect(func(m: String) -> void: signals["transport_failed"].append(m))
-	_init_client(h, 2)
+	_init_client(h, 3)
 	client.create_coop(false, [1, 2])
 	sup.reply(1, {"session_id": "coop-3", "view": _view("waiting_level", 0), "events": []})
 	_check_eq(sup.sent.size(), 2, "busy: two requests so far")
@@ -1303,7 +1303,7 @@ func _test_session_client_create_coop_drops_queue() -> void:
 	var h := _new_fake_client()
 	var sup: FakeSupervisor = h["sup"]
 	var client = h["client"]
-	_init_client(h, 2)
+	_init_client(h, 3)
 	client.create_coop(false, [1, 2])
 	sup.reply(1, {"session_id": "coop-3", "view": _view("waiting_level", 0), "events": []})
 	# In-flight command + queued coop command.
@@ -1423,14 +1423,14 @@ func _test_real_sidecar_coop() -> void:
 	client.setup(sup)
 
 	var init_res: Array = await _request(client.initialize, 8.0)
-	_check(init_res[1].is_empty(), "real: initialize succeeds against sonya-server v2 (%s)" % str(init_res[1]))
+	_check(init_res[1].is_empty(), "real: initialize succeeds against sonya-server v3 (%s)" % str(init_res[1]))
 	if not init_res[1].is_empty():
 		client.shutdown()
 		client.queue_free()
 		sup.queue_free()
 		await process_frame
 		return
-	_check_eq(int(init_res[0].get("protocol", 0)), 2, "real: hello reports protocol 2")
+	_check_eq(int(init_res[0].get("protocol", 0)), 3, "real: hello reports protocol 3")
 	_check(client.content_fingerprint() != "", "real: hello carries content_fingerprint")
 	_check(client.app_build_id() != "", "real: hello carries app_build_id")
 
