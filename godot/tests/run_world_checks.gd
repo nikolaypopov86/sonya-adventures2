@@ -1160,16 +1160,64 @@ func _test_hud_minimap(catalog) -> void:
 			visible_hearts += 1
 	_expect(visible_hearts == 3, "HUD shows 3 heart icons for lives=3 (got %d)" % visible_hearts)
 	_expect(hud.heart_icons.size() == 7, "HUD has 7 heart icon slots (max_lives)")
-	_expect(hud.coin_icon.texture != null and hud.fruit_icon.texture != null and hud.heart_icons.size() > 0 and hud.heart_icons[0].texture != null, "HUD coin/fruit/heart icons use textures (no emoji)")
+	_expect(hud.coin_icon.texture != null and hud.fruit_icon.texture != null and hud.heart_icons.size() > 0 and hud.heart_icons[0].texture != null \
+		and hud.coin_icon.size.is_equal_approx(Vector2(40.0, 40.0)) and hud.fruit_icon.size.is_equal_approx(Vector2(44.0, 44.0)) \
+		and hud.root.get_node_or_null("Caption_МОНЕТЫ") == null and hud.root.get_node_or_null("Caption_ФРУКТЫ") == null,
+		"HUD uses larger 40/44 px texture coin/fruit icons and has no coin/fruit captions")
 	_expect(hud.root.size.is_equal_approx(Vector2(1440, 960)), "HUD logical Control size is 1440x960")
-	_expect(hud.score_label.position.x == 360.0, "HUD score label x = 360 (width*10/40)")
-	_expect(absf(hud.coins_label.position.x - 1440.0 * 4.0 / 42.0) < 0.01, "HUD coins label x = width*4/42")
-	_expect(hud.level_label.position.x + hud.level_label.size.x * 0.5 == 684.0, "HUD level label centered at x = 684")
-	_expect(hud.timer_label.position.x + hud.timer_label.size.x * 0.5 == 864.0, "HUD timer label centered at x = 864")
-	_expect(hud.coin_icon.position.x == 30.0, "HUD coin icon x = width/48")
-	_expect(hud.score_label.position.y < 80.0 and hud.score_label.position.y > 30.0, "HUD top row placed near the top (Godot Y-down of source top_y=892)")
-	_expect(hud.fruits_label.position.y < 150.0 and hud.fruits_label.position.y > 90.0, "HUD fruit row placed under the top row (Godot Y-down of source y=825)")
-	_expect(hud.heart_icons[0].position.y < 60.0, "HUD hearts placed at the top-right")
+	var score_plate := hud.root.get_node("ScorePlate") as Panel
+	var level_plate := hud.root.get_node("LevelPlate") as Panel
+	var timer_plate := hud.root.get_node("TimerPlate") as Panel
+	var hearts_plate := hud.root.get_node("HeartsPlate") as Panel
+	var coins_plate := hud.root.get_node("CoinsPlate") as Panel
+	var fruits_plate := hud.root.get_node("FruitsPlate") as Panel
+	_expect(score_plate.position.is_equal_approx(Vector2(342.0, 22.0)) and score_plate.size.is_equal_approx(Vector2(260.0, 68.0)) \
+		and hud.score_label.position.x == 366.0 and hud.score_label.size.x == 212.0,
+		"HUD score plate moved to x=342; its label sits 24 px inside the plate")
+	_expect(hud.coins_label.position.x == 102.0 and hud.fruits_label.position.x == 102.0 \
+		and hud.coins_label.position.x - (hud.coin_icon.position.x + hud.coin_icon.size.x) >= 20.0 \
+		and hud.fruits_label.position.x - (hud.fruit_icon.position.x + hud.fruit_icon.size.x) >= 20.0,
+		"HUD coin/fruit counts sit 20+ px after their larger icons in both resource plates")
+	_expect(level_plate.position.x == 618.0 and level_plate.size.x == 170.0 \
+		and hud.level_label.position.x + hud.level_label.size.x * 0.5 == 703.0,
+		"HUD level plate starts 16 px after score and is centred at x = 703")
+	_expect(timer_plate.position.x == 804.0 and timer_plate.size.x == 190.0 \
+		and hud.timer_label.position.x + hud.timer_label.size.x * 0.5 == 899.0 \
+		and absf((hearts_plate.position.x - (timer_plate.position.x + timer_plate.size.x)) - (score_plate.position.x - (coins_plate.position.x + coins_plate.size.x))) < 0.01,
+		"HUD timer starts 16 px after level, is centred at x = 899, and outer gaps are symmetric")
+	_expect(hud.coin_icon.position.is_equal_approx(Vector2(40.0, 36.0)) and hud.fruit_icon.position.is_equal_approx(Vector2(38.0, 114.0)),
+		"HUD coin/fruit icons (40/44 px) are vertically centred in 220x68 resource plates")
+	_expect(hud.score_label.position.y == 22.0 and hud.score_label.size.y == 68.0 \
+		and hud.level_label.position.y == 22.0 and hud.level_label.size.y == 68.0 \
+		and hud.timer_label.position.y == 22.0 and hud.timer_label.size.y == 68.0 \
+		and hud.score_label.vertical_alignment == VERTICAL_ALIGNMENT_CENTER,
+		"HUD top-row labels fill their plates and centre vertically")
+	_expect(coins_plate.size.is_equal_approx(Vector2(220.0, 68.0)) and coins_plate.position.is_equal_approx(Vector2(12.0, 22.0)) \
+		and fruits_plate.size.is_equal_approx(Vector2(220.0, 68.0)) and fruits_plate.position.is_equal_approx(Vector2(12.0, 102.0)) \
+		and hud.fruits_label.position.y == 102.0 and hud.fruits_label.size.y == 68.0,
+		"HUD resource plates are 220x68 with a 12 px vertical gap; fruit label is vertically centred")
+	_expect(hud.heart_icons.size() == 7 and hud.heart_icons[0].size.is_equal_approx(Vector2(42.0, 42.0)) \
+		and hud.heart_icons[1].size.is_equal_approx(Vector2(42.0, 42.0)) \
+		and absf(hud.heart_icons[0].position.x - hud.heart_icons[1].position.x - 44.0) < 0.01,
+		"HUD heart icons enlarged 1.5x to 42 px with 44 px spacing")
+	_expect(hearts_plate.position.is_equal_approx(Vector2(1104.0, 22.0)) and hearts_plate.size.is_equal_approx(Vector2(332.0, 68.0)) \
+		and absf(hud.heart_icons[0].position.y + 21.0 - 56.0) < 0.01 \
+		and hud.heart_icons[0].position.x + 42.0 <= hearts_plate.position.x + hearts_plate.size.x \
+		and hud.heart_icons[6].position.x >= hearts_plate.position.x + 20.0,
+		"HUD heart plate widened to 332x68 and holds all 7 enlarged hearts at the top-right")
+	var hud_coin_style := coins_plate.get_theme_stylebox("panel") as StyleBoxFlat
+	_expect(absf(hud.get_panel_opacity() - 0.92) < 0.001 \
+		and hud_coin_style != null and absf(hud_coin_style.bg_color.a - 0.92) < 0.001,
+		"HUD plate backgrounds start at 0.92 opacity")
+	hud.set_panel_opacity(0.75)
+	var hud_coin_style_low := coins_plate.get_theme_stylebox("panel") as StyleBoxFlat
+	var hud_score_style_low := score_plate.get_theme_stylebox("panel") as StyleBoxFlat
+	_expect(absf(hud.get_panel_opacity() - 0.75) < 0.001 \
+		and absf(hud_coin_style_low.bg_color.a - 0.75) < 0.001 and absf(hud_score_style_low.bg_color.a - 0.75) < 0.001,
+		"HUD.set_panel_opacity changes every solo plate background together")
+	hud.set_panel_opacity(0.0)
+	_expect(absf(hud.get_panel_opacity() - 0.2) < 0.001, "HUD panel opacity clamps to the readable 0.2 floor")
+	hud.set_panel_opacity(0.92)
 	var before: int = hud.update_count
 	world.apply_view(view)
 	_expect(hud.update_count == before, "HUD does not refresh when the view snapshot is unchanged")
@@ -1205,6 +1253,17 @@ func _test_hud_minimap(catalog) -> void:
 	_expect(mm.map_rect.texture != null and mm.has_texture(), "minimap has baked texture")
 	_expect(mm.map_rect.stretch_mode == TextureRect.STRETCH_SCALE and mm.map_rect.expand_mode == TextureRect.EXPAND_IGNORE_SIZE, "minimap TextureRect uses STRETCH_SCALE")
 	_expect(mm.border.color.is_equal_approx(Color(0, 0, 0, 1)) and mm.border.size.x > mm_w and mm.border.size.y > mm_h, "minimap has black border around the map")
+	_expect(absf(mm.get_panel_opacity() - 0.92) < 0.001 \
+		and mm._frame_style != null and absf(mm._frame_style.bg_color.a - 0.92) < 0.001,
+		"minimap frame shares the 0.92 default HUD opacity")
+	mm.set_panel_opacity(0.65)
+	_expect(absf(mm.get_panel_opacity() - 0.65) < 0.001 \
+		and absf(mm._frame_style.bg_color.a - 0.65) < 0.001,
+		"minimap.set_panel_opacity updates the frame background")
+	world.set_hud_opacity(0.6)
+	_expect(absf(hud.get_panel_opacity() - 0.6) < 0.001 and absf(mm.get_panel_opacity() - 0.6) < 0.001,
+		"GameWorld.set_hud_opacity forwards opacity to HUD and minimap")
+	world.set_hud_opacity(0.92)
 	mm.set_open(true)
 	_expect(mm.is_open() and mm.visible, "minimap set_open(true) shows it")
 	var target := Vector2(map_w * 0.25, map_h * 0.75)

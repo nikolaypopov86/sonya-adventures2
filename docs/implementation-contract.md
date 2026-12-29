@@ -10,7 +10,7 @@ wire format, `docs/protocol.md` wins.
 ## 0. Ground rules
 
 * Module: `github.com/nikolaypopov86/sonya-adventures2`, Go 1.27.5, **standard library only**.
-  Godot 4.8.stable binary: `/Users/beta86/Downloads/Godot.app/Contents/MacOS/Godot`.
+  Godot 4.8.stable binary: `godot` in PATH or `GODOT_BIN`.
 * Do not modify `sonya-adventures/` (the Python original) or `plan.md`.
 * File ownership is exclusive — only the owner edits those files. Shared root files:
   `go.mod` is created by the lead (no dependencies; do not add any).
@@ -426,9 +426,10 @@ menu/result/preferences.
 
 ### `app/app.gd` — composition root (class_name optional)
 Creates ScreenHost (Control), ContentCatalog, AudioService, InputRouter, ProcessSupervisor,
-SessionClient, preferences (Dictionary: music_volume, sound_volume, timer_enabled,
-fullscreen, vsync — defaults from gameplay config: rules.default_timer_enabled, audio
-volumes, fullscreen=true, vsync=true). **No autoloads.** Owns `_active_world`, `_paused_world`,
+SessionClient, preferences (Dictionary: music_volume, sound_volume, hud_transparency,
+timer_enabled, fullscreen, vsync, cat_palette, network_port, player_name). Defaults:
+rules.default_timer_enabled, audio volumes, fullscreen=true, vsync=true, cat_palette="orange",
+hud_transparency=0.1. **No autoloads.** Owns `_active_world`, `_paused_world`,
 `_current_screen`, session state machine. Calls `InputSetup.install()` first,
 `input_router.reset()` on every transition.
 
@@ -478,15 +479,22 @@ Flow:
   `func get_paused_world()`.
 
 ### Screens (`screens/*.gd`, optional thin `.tscn`)
-* `main_menu.gd` (Control): background menu color; title "Приключения кошки Сони";
+* **Актуальный визуальный слой:** все экраны вне уровня и HUD переведены на вариант B
+  «Стикербук Сони» из `../ui.md`; см. §8 и [ui-stickerbook.md](ui-stickerbook.md).
+  Тексты, размеры кнопок, публичные геттеры и поведенческие контракты ниже сохранены.
+* `main_menu.gd` (Control): фон-альбом `UiKit.add_background(..., "menu")`;
+  title "Приключения кошки Сони";
   buttons "Продолжить" (only if `app.has_paused_run()`), "Новая игра", "Настройки", "Выход";
   focus first button (grab_focus), mouse clicks work, `ui_cancel` nothing/quit? (keep).
   Buttons 360×64, centered column, offset -80 px. Emits through App methods.
-* `preferences.gd` (Control): title; sliders "Громкость эффектов", "Громкость музыки"
-  (0..1, step 0.1, width 1440/3.5); CheckButtons "Игра с таймером", "Полный экран",
-  "Вертикальная синхронизация"; button "Назад". Apply immediately on `value_changed`/
-  `toggled`. Keyboard focus navigation works (Slider adjusts with ui_left/right,
-  CheckButton toggles with ui_accept); `ui_cancel` → main menu.
+* `preferences.gd` (Control): две карточки-стикера «Звук и экран» и «Соня и сеть»;
+  title; sliders "Громкость эффектов", "Громкость музыки", "Прозрачность интерфейса" (0..1,
+  step 0.1; адаптивная ширина внутри карточки, значение показано числом «N / 10»);
+  CheckButtons "Игра с таймером",
+  "Полный экран", "Вертикальная синхронизация" с текстом «Вкл/Выкл»; button "Назад".
+  Apply immediately on `value_changed`/`toggled`. Keyboard focus navigation works
+  (Slider adjusts with ui_left/right, CheckButton toggles with ui_accept); `ui_cancel` →
+  main menu.
 * `game_screen.gd` (Control/Node): host for a GameWorld; `func attach_world(world: Node)`,
   `func detach_world() -> Node` (removes from tree without freeing; returns it),
   `func get_world() -> Node`; relays `world.back_requested` → signal `back_requested`.
@@ -494,9 +502,14 @@ Flow:
 * `result_screen.gd` (Control): `func configure(heading: String, reason: String, score: int)`;
   heading + reason text ("Закончилось время"/"Закончились жизни" for game_over, empty for
   victory) + "Ваш результат: N" + button "В меню"; focus button; ui_cancel → menu.
-* Error overlay can live in `screens/error_overlay.gd`.
-* Colors: menu bg rgb(135,206,235); titles white; fonts from gameplay.ui.font_menu
-  (Roboto Bold 20 for buttons/labels, title 48). Use `Theme` or per-control overrides.
+* Error overlay can live in `screens/error_overlay.gd`; в «Стикербуке Сони» это карточка
+  «Не получилось продолжить» с причиной и единственным безопасным действием «В меню».
+* Colors (вариант B, `ui_kit.gd`): sky `#78D6E6`, card `#FFF8E7`, ink `#16324F`,
+  primary coral `#C94032` (белый текст), mint `#46B88A`/sun `#FFC94D` (тёмно-синий
+  текст), violet `#7656C9`, violet.light `#B8A7E8`, disabled `#C2D0CD`/`#2B4252`.
+  Заголовки — `PixelOperator8-Bold`, текст/кнопки — Roboto Regular/SemiBold/Bold.
+  Исходные `gameplay.ui.menu_background_color`, `font_menu` и `menu_font_size`
+  сохранены для совместимости, но новые экраны берут роли из `ui_kit.gd`.
 * Window/title: project.godot:
   `[application] config/name="Приключения кошки Сони"`, main scene res://main.tscn,
   features `PackedStringArray("4.8", "GL Compatibility")`;
@@ -515,7 +528,7 @@ Flow:
   timeout path with a bogus `SONYA_SERVER_PATH` (optional). Print PASS lines. Use
   `await process_frame`/timers; end with `quit(code)`; hard timeout so the test can't hang.
 
-Godot binary: `/Users/beta86/Downloads/Godot.app/Contents/MacOS/Godot` (alias `godot`).
+Godot binary: `godot` in PATH or `GODOT_BIN` (used by `tools/test.sh`).
 Run: `godot --headless --path godot --import` (imports assets; needs godot/content &
 godot/assets generated by converter and a built sidecar), then
 `godot --headless --path godot --script res://tests/run_core_checks.gd`.
@@ -638,15 +651,22 @@ func get_hud_snapshot() -> Dictionary       # {"score","lives","level","coins_co
   (`player.get_body_rect()`, the visible cat hit box offset below the frame centre);
   pickup rect centered at pickup position 16×16; Rect2.intersects. Source collects all
   overlapping pickups in a tick. Do not collect hearts when lives == max_lives.
-* HUD (`world/hud.gd`, CanvasLayer + Control 1440×960 logical): source layout formulas
-  (hud.py): top_y = 960*93//100, default font 19px PixelOperator8; "Score: N" at x≈360;
-  coins "collected/total" at x≈137 with coin icon left; "Lvl: N" centered x≈684; timer
-  centered x≈864; fruits "collected/total" at x≈137, y≈960*86//100 with fruit icon;
-  lives as red heart icons anchored top-right (x≈1433), count = view.lives, up to
-  max_lives 7. Use texture icons (coin_0, fruit region, heart region from
+* HUD (`world/hud.gd`, CanvasLayer + Control 1440×960 logical): the top counter strip is
+  intentionally custom now, not the old `hud.py` baselines. All plates sit at `y=22`,
+  height 68. Resource plates are 220×68: solo stacks them at `x=12, y=22` and `y=102`
+  (12 px gap); LAN places them side by side at `x=12` and `x=248` (16 px gap). There are
+  no coin/fruit captions. Coin icon is 40 px, fruit icon 44 px, both vertically centred;
+  the count label starts 90 px into the plate (108 px wide, vertical centre). Solo:
+  "Score: N" plate `x=342, w=260` (label `x=366, w=212`), "Lvl: N" `x=618, w=170`, timer
+  `x=804, w=190`; lives are red heart icons anchored top-right (`x≈1433`, 42 px, 44 px
+  spacing, count = view.lives, up to max_lives 7) in a plate at `x=1104, w=332`. Use texture icons
+  (coin_0, fruit region, heart region from
   `assets/tilesets/heart_16x16.png`/fruit atlas — pick visible cells) instead of emoji
-  (documented deviation; emoji font rendering is not guaranteed). Text color = level
-  `text_color` (rgba array). Update only when view changes; expose snapshot values for tests.
+  (documented deviation; emoji font rendering is not guaranteed). Визуально
+  «Стикербук Сони» рисует компактные тёмные плашки с цветными акцентами, 22px
+  PixelOperator8-Bold и светлый текст `#FFF8E7`; `text_color`/`default_text_color`
+  остаются в конфиге для совместимости, но на HUD больше не влияют. Update only when
+  view changes; expose snapshot values for tests.
 * Minimap (`world/minimap.gd`): CanvasLayer above HUD? Source minimap drawn before HUD, so
   below HUD. Image from `level.minimap_texture` (TextureRect, stretch STRETCH_SCALE, size
   computed: width = 1440*0.3 = 432, height = 432 * map_h/map_w), position per config
@@ -654,7 +674,9 @@ func get_hud_snapshot() -> Dictionary       # {"score","lives","level","coins_co
   platform markers; player marker 4×4 magenta from `ui.minimap.marker_color`; update markers
   only when visible; hidden by default, toggled by `toggle_map`; expose `is_open()`,
   `set_open(bool)` for tests. Must not depend on Texture2D.get_image() (use the baked
-  minimap PNG resource).
+  minimap PNG resource). В «Стикербуке Сони» добавлена отдельная тёмная скруглённая
+  рамка с заголовком «КАРТА ПРИКЛЮЧЕНИЙ»; совместимая чёрная рамка, размеры и маркеры
+  не изменены.
 * HUD/minimap are children of GameWorld (CanvasLayers), so detaching the world from the
   tree preserves exact state and hides UI; reattaching restores it.
 
@@ -669,7 +691,8 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
 ## 6. Integration and tests (owner: lead)
 
 * Lead builds the sidecar to `godot/bin/sonya-server` (`CGO_ENABLED=0 go build`), runs
-  `godot --headless --path godot --import`, then runs `run_core_checks.gd`,
+  `godot --headless --path godot --import`, then runs `run_ui_kit_checks.gd`
+  (тема, контраст, компоненты и эталоны скриншотов), `run_core_checks.gd`,
   `run_world_checks.gd` and the integration `run_all.gd` (real sidecar + real GameWorld:
   new game → wait running → collect a coin via teleport → fall → respawn → exit.reached →
   next level → victory path checks; plus failure path).
@@ -753,17 +776,31 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
 * `godot/world/level_loader.gd` — `build(level, gameplay, palette_id := "orange",
   create_player := true)`; при `create_player = false` игрок не создаётся (`loader.player
   = null`), остальные узлы строятся как раньше (нужно сетевому миру для ростера кошек).
-* `godot/world/game_world.gd` — `configure(..., initial_view, palette_id := "orange")`,
-  палитра передаётся в `LevelLoader.build`; остальная соло-логика не изменена.
+* `godot/world/game_world.gd` — `configure(..., initial_view, palette_id := "orange",
+  p_hud_opacity := 0.92)`, палитра передаётся в `LevelLoader.build`, прозрачность — в
+  HUD (`panel_opacity`) и миникарту; остальная соло-логика не изменена. Публичный
+  `set_hud_opacity(value)` обновляет HUD и миникарту существующего мира (включая
+  приостановленный). `NetworkWorld.configure_host/configure_guest` и
+  `set_hud_opacity(value)` устроены так же.
 * `godot/app/app.gd` — `preferences["cat_palette"]` (по умолчанию `"orange"`),
   `palette_id()` (валидный id или откат на `orange`), `set_cat_palette(id)` (валидация,
   неизвестный id → `orange`); новая одиночная игра получает палитру через `palette_id()`.
   Уже идущая/приостановленная партия цвет не меняет. Настройки по-прежнему только в памяти.
-* `godot/screens/preferences.gd` — две колонки (левая: громкости, таймер, полный экран,
-  vsync, «Назад»; правая: «Цвет кошки» с предпросмотром `idle0` и шестью кнопками с
+* **Прозрачность HUD.** `App.preferences["hud_transparency"]` — 0..1 (default 0.1);
+  `hud_transparency()` читает и ограничивает значение, `hud_panel_opacity()` возвращает
+  `1 − (1 − 0.2) × transparency` (0.92 при default, 1.0 при 0, 0.2 при 1),
+  `set_hud_transparency(v)` сохраняет значение и сразу применяет его к `_active_world`,
+  `_paused_world` и `network_flow` (если они существуют). `Hud`/`Minimap` имеют
+  `set_panel_opacity(value)` (clamp 0.2..1.0) и `get_panel_opacity()`; `Hud.setup` читает
+  `defaults["panel_opacity"]`, `Minimap.setup` принимает необязательный 5-й аргумент.
+  Меняется только альфа фона плашек и рамки миникарты; текст, иконки, акценты, рамки и
+  карточки меню — нет.
+* `godot/screens/preferences.gd` — две колонки (левая: громкости, прозрачность интерфейса,
+  таймер, полный экран, vsync, «Назад»; правая: «Цвет кошки» с предпросмотром `idle0` и шестью кнопками с
   цветным образцом, затем «Сетевая игра»: «Создать игру», «Подключиться»). Выбранная
   палитра помечена текстом `✓ ` и рамкой (не только цветом). Фокус-цепочки: левая
-  колонка — прежняя вертикальная с замыканием (`back → sound_slider`); правая
+  колонка — вертикальная с замыканием (`sound_slider → music_slider →
+  get_hud_transparency_slider() → timer_toggle → … → back → sound_slider`); правая
   (палитры → кнопки сети) — отдельная вертикальная с замыканием; `SIDE_RIGHT` левых
   контролов ведёт на первую палитру, `SIDE_LEFT` правых — на первый слайдер. Стартовый
   фокус — слайдер звука. Кнопки сети вызывают `app.request_network_create()` /
@@ -879,11 +916,14 @@ ENet smoke на localhost, discovery — 317 проверок), `godot/tests/run
 (`NetworkSession`: лобби/цвета/совместимость/барьер/фильтрация/ввод/прыжки/пауза/
 таймауты/финал/fsm/fault injection, имена и их fallback; `NetworkWorld` host/guest; экраны
 настроек/диалога имени/лобби/подключения/итогов/паузы, 23-уровневый цикл сессии и
-бюджетные замеры и ввод всех допустимых символов с клавиатуры — 1016 проверок),
+бюджетные замеры, ввод всех допустимых символов с клавиатуры, компоновка
+кооперативного HUD и прозрачность его плашек — 1105 проверок),
 `godot/tests/run_lan_e2e_checks.gd` (два App, реальный ENet и реальные Go sidecar'ы на
-localhost, имена в лобби/HUD/тегах/итогах, 95 проверок) и `godot/tests/run_lan_23levels_checks.gd`
+localhost, имена в лобби/HUD/тегах/итогах, наследование прозрачности HUD в LAN — 96 проверок)
+и `godot/tests/run_lan_23levels_checks.gd`
 (test-only ускоритель всех 23 уровней через реальный сетевой цикл и Go, 225 проверок).
-Все они входят в цикл
+Визуальный слой «Стикербук Сони» и его контракт проверяет
+`godot/tests/run_ui_kit_checks.gd` (70 проверок; описание — §8). Все они входят в цикл
 `tools/test.sh` вместе с `run_core_checks.gd`, `run_world_checks.gd` и `run_all.gd`.
 
 ### 7.4. Интеграция: `NetworkWorld` и `NetworkFlow`
@@ -1017,3 +1057,61 @@ localhost, имена в лобби/HUD/тегах/итогах, 95 провер
   PNG, альфа-маска, контур/крем, набор цветов; 240 файлов; `gameplay.player.palettes`;
   golden hitboxes; детерминизм и чувствительность fingerprint; build_info) и
   обновлённые тесты конвертера/выходов/golden.
+
+## 8. Визуальный слой «Стикербук Сони» (реализовано)
+
+Выбран вариант **B** из `../ui.md`: интерфейс вне уровня — яркая страница альбома с
+солнцем, облаками, флажками, следами лапок, цветами и конфетти; поверхности — кремовые
+карточки-стикеры с толстой обводкой и жёсткой блочной тенью. В игре HUD и миникарта
+остаются тёмными и читаемыми на любом фоне. Подробное описание, галерея и таблица
+контраста — [ui-stickerbook.md](ui-stickerbook.md).
+
+* **Тема и компоненты.** `godot/screens/ui_kit.gd` — единые токены, шрифты Roboto +
+  PixelOperator8-Bold, роли кнопок (`primary`, `secondary`, `mint`, `sun`, `violet`,
+  `danger`, `quiet`, `palette`), disabled-состояния, поля, слайдеры, переключатели,
+  бейджи, баннеры, карточки, двойное фокусное кольцо. Новые вспомогательные скрипты:
+  `sticker_panel.gd`, `sticker_button.gd`, `sticker_glyph.gd`,
+  `sticker_focus_ring.gd`, `sticker_backdrop.gd`. Иконки и фоны рисуются кодом, новых
+  внешних ассетов и изменений контентного конвейера нет.
+* **Экраны.** Перерисованы `main_menu.gd`, `preferences.gd`,
+  `player_name_dialog.gd`, `error_overlay.gd`, `lobby_screen.gd`,
+  `network_join.gd`, `network_pause.gd`, `result_screen.gd`. Лобби использует
+  структурированные строки-карточки (цвет, имя, бейджи «ВЫ»/«ХОЗЯИН»/«ГОСТЬ»,
+  готовность и пустые слоты), подключение — две равноправные карточки (найденные лобби
+  и ручной IPv4:port), итоги — таблицу с колонками, сортировкой и локальной строкой на
+  солнечной подложке. Публичные getters, тексты кнопок, фокусные цепочки, модальный
+  focus trap и строковые представления `get_player_row_text()`/`get_coop_rows()`
+  сохранены; старые проверки UI проходят без послаблений.
+* **HUD и миникарта.** Верхняя строка счётчиков переработана в обоих режимах: подписи
+  «МОНЕТЫ»/«ФРУКТЫ» удалены, иконки монеты/фрукта увеличены с 26/32 до 40/44 px,
+  плашки ресурсов стали 220×68 (в соло — друг под другом с зазором 12 px, в LAN — рядом
+  с зазором 16 px), между иконкой и числом 20–22 px, между Score/Lvl/Timer — 16 px.
+  Сердца увеличены с 28 до 42 px (в 1.5 раза), шаг 44 px; плашка HeartsPlate
+  расширена с 232×68 до 332×68 (x=1104) и осталась прижата к правому краю. Соло
+  Score/Lvl/Timer собраны в центрированную группу (`x=342/618/804`, зазоры 16 px,
+  внешние поля по 110 px); миникарта осталась на прежнем месте. В кооперативе общие
+  монеты, фрукты, уровень и таймер образуют один ряд (`y=22`, высота 68), а под ними
+  слева расположена компактная скруглённая панель команды с колонками «маркер / цвет /
+  имя / сердца / очки / статус». Ширина каждой колонки равна самой длинной видимой
+  ячейке, ширина панели — их сумме плюс фиксированные 20 px слева и справа; высота
+  зависит от числа видимых игроков (2 — 78 px, 4 — 134 px). Длинные имена, счёт и
+  статусы не обрезаются. Квадратный слой `CoopBackdrop` удалён; у панели одна мягкая
+  скруглённая тень. Верхний правый угол остаётся свободным для миникарты. У миникарты —
+  тёмная рамка с заголовком; чёрная рамка-совместимость, размеры и маркеры прежние.
+  Прозрачность фона этих плашек и рамки миникарты задаётся настройкой
+  `hud_transparency` (opacity 0.92 по умолчанию, диапазон 0.2..1.0; текст, иконки,
+  акцентные полосы и рамки остаются непрозрачными). Публичные
+  `get_coop_row()`/`get_coop_label_text()` сохранены.
+* **Контраст и доступность.** Navy на card 12,37:1; белый на coral 4,93:1; navy на
+  mint 5,29:1; navy на sun 8,55:1; белый на violet 5,32:1; disabled.ink на
+  disabled.bg 6,59:1. Состояния продублированы текстом/формой (`✓`, `▶`, «занят»,
+  «ВЫ», «ГОТОВ», «НЕ ГОТОВ», «Вкл/Выкл»), а не только цветом. Постоянных анимаций нет.
+* **Проверки и эталоны.** `godot/tests/run_ui_kit_checks.gd` (70 проверок, входит в
+  `tools/test.sh`) проверяет токены, WCAG-пары, шрифты, сгенерированные текстуры,
+  стикер-компоненты, шесть палитр/стикеров, вписывание итогов для 4 игроков и размеры
+  17 PNG. `capture_screens.gd` снимает 17 эталонов 1440×960 (включая ошибку имени,
+  подключение, общую паузу и экран ошибки) и на HiDPI приводит кадр к 1440×960;
+  скриншоты «до» — в `docs/screenshots/baseline/`.
+* **Границы.** Go-sidecar, правила, физика, LAN-протокол и состав HUD-данных не
+  менялись. Ручной LAN-гейт M7 на физических ПК и плейтест с 5–8 участниками остаются
+  внешними проверками (см. `docs/parity-report.md` §7).

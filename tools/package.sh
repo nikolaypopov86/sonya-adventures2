@@ -12,8 +12,9 @@ cd "$ROOT"
 
 GODOT_BIN="${GODOT_BIN:-godot}"
 if ! command -v "$GODOT_BIN" >/dev/null 2>&1; then
-  if [ -x "/Users/beta86/Downloads/Godot.app/Contents/MacOS/Godot" ]; then
-    GODOT_BIN="/Users/beta86/Downloads/Godot.app/Contents/MacOS/Godot"
+  GODOT_MACOS_FALLBACK="${HOME:-}/Downloads/Godot.app/Contents/MacOS/Godot"
+  if [ -x "$GODOT_MACOS_FALLBACK" ]; then
+    GODOT_BIN="$GODOT_MACOS_FALLBACK"
   else
     echo "Godot 4.8 not found; set GODOT_BIN" >&2
     exit 1

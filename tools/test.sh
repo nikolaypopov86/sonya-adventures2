@@ -10,8 +10,9 @@ cd "$ROOT"
 
 GODOT_BIN="${GODOT_BIN:-godot}"
 if ! command -v "$GODOT_BIN" >/dev/null 2>&1; then
-  if [ -x "/Users/beta86/Downloads/Godot.app/Contents/MacOS/Godot" ]; then
-    GODOT_BIN="/Users/beta86/Downloads/Godot.app/Contents/MacOS/Godot"
+  GODOT_MACOS_FALLBACK="${HOME:-}/Downloads/Godot.app/Contents/MacOS/Godot"
+  if [ -x "$GODOT_MACOS_FALLBACK" ]; then
+    GODOT_BIN="$GODOT_MACOS_FALLBACK"
   else
     echo "Godot 4.8 not found; set GODOT_BIN" >&2
     exit 1
@@ -46,7 +47,7 @@ echo "== Godot import"
   exit 1
 }
 
-for SCRIPT in res://tests/run_core_checks.gd res://tests/run_world_checks.gd res://tests/run_net_checks.gd res://tests/run_rules_checks.gd res://tests/run_multiplayer_checks.gd res://tests/run_lan_e2e_checks.gd res://tests/run_lan_23levels_checks.gd res://tests/run_all.gd; do
+for SCRIPT in res://tests/run_ui_kit_checks.gd res://tests/run_core_checks.gd res://tests/run_world_checks.gd res://tests/run_net_checks.gd res://tests/run_rules_checks.gd res://tests/run_multiplayer_checks.gd res://tests/run_lan_e2e_checks.gd res://tests/run_lan_23levels_checks.gd res://tests/run_all.gd; do
   if [ -f "godot/${SCRIPT#res://}" ]; then
     echo "== Godot headless: $SCRIPT"
     "$GODOT_BIN" --headless --path godot --script "$SCRIPT"

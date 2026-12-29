@@ -11,6 +11,7 @@ const LoopbackTransportScript := preload("res://net/loopback_transport.gd")
 const NetworkSessionScript := preload("res://net/network_session.gd")
 const ContentCatalogScript := preload("res://app/content_catalog.gd")
 const NetworkWorldScript := preload("res://world/network_world.gd")
+const HudScript := preload("res://world/hud.gd")
 const InputRouterScript := preload("res://app/input_router.gd")
 const LobbyScreenScript := preload("res://screens/lobby_screen.gd")
 const NetworkJoinScreenScript := preload("res://screens/network_join.gd")
@@ -422,6 +423,7 @@ func _run() -> void:
 	_test_fault_injection()
 	_test_network_world_host()
 	_test_network_world_guest()
+	await _test_coop_hud_layout()
 	_test_session_23_levels()
 	_test_snapshot_sizes_and_budgets()
 	await _test_world_ui()
@@ -1605,10 +1607,15 @@ func _test_network_world_guest() -> void:
 	_check(w.hud.get_coop_row(1) != null and w.hud.get_coop_row(2) != null, "world-guest: HUD has rows for all players")
 	_check(w.hud.get_coop_label_text(1).find("Хозяин") >= 0, "world-guest: HUD row names the host")
 	var coop_row_label = w.hud.get_coop_row(1).get_node_or_null("Label")
-	var coop_backdrop = w.hud.root.get_node_or_null("CoopBackdrop")
-	_check(coop_backdrop != null and coop_backdrop.color.a >= 0.8 \
+	var coop_plate = w.hud.root.get_node_or_null("CoopPlateBg") as Panel
+	var coop_style: StyleBoxFlat = null
+	if coop_plate != null and coop_plate.get_theme_stylebox("panel") is StyleBoxFlat:
+		coop_style = coop_plate.get_theme_stylebox("panel") as StyleBoxFlat
+	_check(w.hud.root.get_node_or_null("CoopBackdrop") == null,
+		"world-guest: cooperative HUD no longer has the extra square CoopBackdrop layer")
+	_check(coop_style != null and coop_style.corner_radius_top_left >= 12 and coop_style.shadow_size > 0 \
 		and coop_row_label != null and coop_row_label.get_theme_color("font_color").get_luminance() > 0.8,
-		"world-guest: cooperative HUD has a dark backdrop and light label ink for readable names")
+		"world-guest: cooperative HUD uses one rounded shadowed team plate and light label ink")
 	_check(w.hud.get_coop_label_text(2).find("▶") >= 0, "world-guest: HUD marks the local player row")
 	_check(w.hud.get_coop_label_text(1).find("▶") < 0, "world-guest: remote row has no local marker")
 	_check(w.hud.get_coop_label_text(1).find("Очки: 10") >= 0, "world-guest: HUD shows personal score")
@@ -1691,6 +1698,297 @@ func _test_network_world_guest() -> void:
 	w._guest_input_tick()
 	_check_eq(net.sent_inputs.size(), 1, "world-guest: no input is sent while paused")
 	_free_world(w)
+
+
+# --- Cooperative HUD layout -------------------------------------------------
+
+func _coop_hud_player(player_id: int, label: String, palette: String, lives: int = 5, score: int = 0, at_exit: bool = false, eliminated: bool = false) -> Dictionary:
+	return {
+		"id": player_id, "label": label, "palette": palette, "lives": lives, "max_lives": 7,
+		"score": score, "connected": true, "eliminated": eliminated, "at_exit": at_exit,
+	}
+
+
+func _coop_hud_view(players: Array) -> Dictionary:
+	return {
+		"level": 1,
+		"coins": {"collected": 3, "total": 63},
+		"fruits": {"collected": 1, "total": 17},
+		"timer": {"enabled": true, "display": "04:32"},
+		"players": players,
+	}
+
+
+func _coop_cell_required_width(cell: Label) -> float:
+	var font: Font = cell.get_theme_font("font")
+	var font_size: int = cell.get_theme_font_size("font_size")
+	return ceilf(font.get_string_size(cell.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)
+
+
+func _hud_panel_alpha(plate: Panel) -> float:
+	if plate == null:
+		return -1.0
+	var style := plate.get_theme_stylebox("panel") as StyleBoxFlat
+	if style == null:
+		return -1.0
+	return style.bg_color.a
+
+
+func _coop_expected_plate_width(hud) -> float:
+	var first_row = hud.get_coop_row(1)
+	if first_row == null:
+		return 0.0
+	var separation := float(first_row.get_theme_constant("separation"))
+	var marker_w := float((first_row.get_node("LocalMarker") as Control).size.x)
+	var swatch_w := float((first_row.get_node("Swatch") as Control).size.x)
+	var column_widths := {"Label": 0.0, "Lives": 0.0, "Score": 0.0, "Status": 0.0}
+	for pid in [1, 2, 3, 4]:
+		var row = hud.get_coop_row(pid)
+		if row == null or not row.visible:
+			continue
+		for column in column_widths.keys():
+			var cell := row.get_node_or_null(column) as Label
+			if cell != null:
+				column_widths[column] = maxf(float(column_widths[column]), _coop_cell_required_width(cell))
+	var inner_w := marker_w + separation + swatch_w
+	for column in ["Label", "Lives", "Score", "Status"]:
+		inner_w += separation + float(column_widths[column])
+	return 20.0 + inner_w + 20.0
+
+
+func _coop_cells_fit(hud) -> bool:
+	for pid in [1, 2, 3, 4]:
+		var row = hud.get_coop_row(pid)
+		if row == null or not row.visible:
+			continue
+		for column in ["Label", "Lives", "Score", "Status"]:
+			var cell := row.get_node_or_null(column) as Label
+			if cell == null or cell.size.x + 0.5 < _coop_cell_required_width(cell):
+				return false
+	return true
+
+
+func _test_coop_hud_layout() -> void:
+	var catalog = ContentCatalogScript.new()
+	var gameplay: Dictionary = catalog.load_gameplay()
+	var level: Dictionary = catalog.load_level(1)
+	var defaults := {
+		"level": 1, "coins_total": 63, "fruits_total": 17, "lives": 5,
+		"max_lives": 7, "score": 0, "coins_collected": 0, "fruits_collected": 0,
+		"timer_text": "--:--",
+	}
+	var hud = HudScript.new()
+	hud.name = "CoopHudLayoutTest"
+	root.add_child(hud)
+	hud.setup_coop(gameplay, level, defaults)
+	hud.apply_coop_view(_coop_hud_view([
+		_coop_hud_player(1, "Хозяйка Соня", "orange", 5, 10),
+		_coop_hud_player(2, "Аня", "blue", 6, 5),
+	]), 2)
+	await process_frame
+	await process_frame
+
+	# Shared counters: one baseline, one height, no second floating row.
+	var coins_plate := hud.root.get_node("CoinsPlate") as Panel
+	var fruits_plate := hud.root.get_node("FruitsPlate") as Panel
+	var level_plate := hud.root.get_node("LevelPlate") as Panel
+	var timer_plate := hud.root.get_node("TimerPlate") as Panel
+	_check(coins_plate != null and fruits_plate != null and level_plate != null and timer_plate != null,
+		"coop-hud: all four shared counter plates exist")
+	_check(is_equal_approx(coins_plate.position.y, 22.0) and is_equal_approx(fruits_plate.position.y, 22.0) \
+		and is_equal_approx(level_plate.position.y, 22.0) and is_equal_approx(timer_plate.position.y, 22.0) \
+		and is_equal_approx(coins_plate.size.y, 68.0) and is_equal_approx(fruits_plate.size.y, 68.0) \
+		and is_equal_approx(level_plate.size.y, 68.0) and is_equal_approx(timer_plate.size.y, 68.0) \
+		and is_equal_approx(coins_plate.size.x, 220.0) and is_equal_approx(fruits_plate.size.x, 220.0) \
+		and hud.coin_icon.size.is_equal_approx(Vector2(40.0, 40.0)) \
+		and hud.fruit_icon.size.is_equal_approx(Vector2(44.0, 44.0)) \
+		and hud.root.get_node_or_null("Caption_МОНЕТЫ") == null and hud.root.get_node_or_null("Caption_ФРУКТЫ") == null,
+		"coop-hud: shared counters share y=22/h=68, resource plates are 220px, icons are 40/44px and captions are removed")
+	_check(is_equal_approx(coins_plate.position.x, 12.0) and is_equal_approx(fruits_plate.position.x, 248.0) \
+		and is_equal_approx(level_plate.position.x, 552.0) and is_equal_approx(timer_plate.position.x, 718.0),
+		"coop-hud: counters are ordered coins, fruits, level, timer with 16px resource gap")
+	_check(absf((level_plate.position.x + timer_plate.position.x + timer_plate.size.x) * 0.5 - 720.0) < 0.01,
+		"coop-hud: level+timer group is centred on the 1440 canvas")
+	_check(coins_plate.position.x + coins_plate.size.x < fruits_plate.position.x \
+		and fruits_plate.position.x + fruits_plate.size.x < level_plate.position.x \
+		and level_plate.position.x + level_plate.size.x < timer_plate.position.x,
+		"coop-hud: shared counter plates do not overlap")
+	_check(is_equal_approx(hud.coins_label.position.y, 22.0) and is_equal_approx(hud.fruits_label.position.y, 22.0) \
+		and is_equal_approx(hud.coin_icon.position.y + hud.coin_icon.size.y * 0.5, 56.0) \
+		and is_equal_approx(hud.fruit_icon.position.y + hud.fruit_icon.size.y * 0.5, 56.0) \
+		and hud.coins_label.position.x - (hud.coin_icon.position.x + hud.coin_icon.size.x) >= 20.0 \
+		and hud.fruits_label.position.x - (hud.fruit_icon.position.x + hud.fruit_icon.size.x) >= 20.0,
+		"coop-hud: coin/fruit icons look larger, stay vertically centred and leave 20+ px before the count")
+	var value_font: Font = hud.coins_label.get_theme_font("font")
+	var value_font_size: int = hud.coins_label.get_theme_font_size("font_size")
+	_check(hud.coins_label.size.x + 0.5 >= value_font.get_string_size("63/63", HORIZONTAL_ALIGNMENT_LEFT, -1, value_font_size).x \
+		and hud.fruits_label.size.x + 0.5 >= value_font.get_string_size("17/17", HORIZONTAL_ALIGNMENT_LEFT, -1, value_font_size).x,
+		"coop-hud: counter values fit their aligned columns")
+	_check(not hud.score_label.visible and hud._solo_score_plate != null and not hud._solo_score_plate.visible \
+		and hud._solo_hearts_plate != null and not hud._solo_hearts_plate.visible,
+		"coop-hud: solo score/hearts plates stay hidden")
+	var all_hearts_hidden := true
+	for icon in hud.heart_icons:
+		if icon.visible:
+			all_hearts_hidden = false
+	_check(all_hearts_hidden, "coop-hud: solo heart icons stay hidden")
+
+	# Team plate: one rounded surface, no square backdrop; compact two-row height.
+	var plate := hud.root.get_node_or_null("CoopPlateBg") as Panel
+	_check(plate != null and hud.root.get_node_or_null("CoopBackdrop") == null,
+		"coop-hud: only the rounded team plate exists, without the extra square layer")
+	var plate_style: StyleBoxFlat = null
+	if plate != null and plate.get_theme_stylebox("panel") is StyleBoxFlat:
+		plate_style = plate.get_theme_stylebox("panel") as StyleBoxFlat
+	_check(plate_style != null and plate_style.corner_radius_top_left >= 12 \
+		and plate_style.border_width_top == 2 and plate_style.shadow_size > 0,
+		"coop-hud: team plate is rounded, bordered and carries its own soft shadow")
+	_check(absf(hud.get_panel_opacity() - 0.92) < 0.001 \
+		and absf(_hud_panel_alpha(coins_plate) - 0.92) < 0.001 and absf(_hud_panel_alpha(plate) - 0.92) < 0.001,
+		"coop-hud: top counters and team plate start at 0.92 panel opacity")
+	hud.set_panel_opacity(0.75)
+	_check(absf(hud.get_panel_opacity() - 0.75) < 0.001 \
+		and absf(_hud_panel_alpha(coins_plate) - 0.75) < 0.001 and absf(_hud_panel_alpha(plate) - 0.75) < 0.001,
+		"coop-hud: set_panel_opacity updates top-counter and team-plate backgrounds together")
+	hud.set_panel_opacity(0.0)
+	_check(absf(hud.get_panel_opacity() - 0.2) < 0.001 and absf(_hud_panel_alpha(plate) - 0.2) < 0.001,
+		"coop-hud: panel opacity clamps to a readable 0.2 floor")
+	hud.set_panel_opacity(0.92)
+	_check(plate != null and plate.position.is_equal_approx(Vector2(12.0, 102.0)) \
+		and is_equal_approx(plate.size.y, 78.0) and plate.size.x < 740.0,
+		"coop-hud: two-player team plate is 78px tall and narrower than the old fixed 740px layout")
+	var short_width := plate.size.x if plate != null else 0.0
+	_check(plate != null and is_equal_approx(short_width, _coop_expected_plate_width(hud)),
+		"coop-hud: plate width equals measured name/counter columns plus fixed 20px edge padding")
+	_check(plate != null and plate.position.y >= coins_plate.position.y + coins_plate.size.y + 8.0,
+		"coop-hud: team plate leaves a clear gap below the shared counters")
+	var mm_cfg: Dictionary = {}
+	if gameplay.get("ui", {}) is Dictionary:
+		mm_cfg = (gameplay.get("ui", {}) as Dictionary).get("minimap", {})
+	var mm_width := floorf(1440.0 * float(mm_cfg.get("width_part", 0.3)))
+	var mm_left := 1440.0 - mm_width - 10.0
+	_check(plate != null and plate.position.x + plate.size.x < mm_left and timer_plate.position.x + timer_plate.size.x < mm_left,
+		"coop-hud: team plate and counters leave the minimap's top-right corner free")
+
+	# Player rows: fixed cells align across rows and carry readable ink.
+	var row1 := hud.get_coop_row(1)
+	var row2 := hud.get_coop_row(2)
+	_check(row1 != null and row2 != null, "coop-hud: one row per player")
+	_check(hud.coop_panel != null and hud.coop_panel.position.is_equal_approx(Vector2(32.0, 114.0)) \
+		and is_equal_approx(hud.coop_panel.size.y, 54.0) and is_equal_approx(hud.coop_panel.size.x, short_width - 40.0),
+		"coop-hud: two-row VBox has fixed 20px left/right padding and 12px top/bottom padding")
+	_check(absf((row1.get_node("LocalMarker") as Control).get_global_rect().position.x - (plate.position.x + 20.0)) < 0.01 \
+		and absf((row1.get_node("Status") as Control).get_global_rect().end.x - (plate.position.x + plate.size.x - 20.0)) < 0.01,
+		"coop-hud: the widest row starts and ends exactly 20px from the plate edges")
+	for column in ["Swatch", "Label", "Lives", "Score", "Status"]:
+		var cell1 := row1.get_node_or_null(column) as Control
+		var cell2 := row2.get_node_or_null(column) as Control
+		_check(cell1 != null and cell2 != null and absf(cell1.get_global_rect().position.x - cell2.get_global_rect().position.x) < 0.01,
+			"coop-hud: column '%s' starts at the same x on every player row" % column)
+	_check((row1.get_node("LocalMarker") as Label).text == "" and (row2.get_node("LocalMarker") as Label).text == "▶",
+		"coop-hud: the local marker has its own fixed column")
+	_check((row1.get_node("Label") as Label).text == "Хозяйка Соня" and (row1.get_node("Lives") as Label).text == "♥ 5/7" \
+		and (row1.get_node("Score") as Label).text == "Очки: 10" and (row1.get_node("Status") as Label).text == "в игре",
+		"coop-hud: each row keeps name, hearts, score and status in separate cells")
+	_check((row1.get_node("Label") as Label).get_theme_color("font_color").get_luminance() > 0.8 \
+		and row1.get_node_or_null("Label") != null,
+		"coop-hud: the legacy Label lookup and light readable ink stay intact")
+	_check(hud.get_coop_label_text(2).find("▶") >= 0 and hud.get_coop_label_text(2).find("Аня") >= 0 \
+		and hud.get_coop_label_text(2).find("♥ 6/7") >= 0 and hud.get_coop_label_text(2).find("Очки: 5") >= 0 \
+		and hud.get_coop_label_text(2).find("в игре") >= 0,
+		"coop-hud: get_coop_label_text returns the complete local row")
+	_check(hud.get_coop_label_text(1).find("▶") < 0, "coop-hud: remote row has no local marker")
+
+	# Same two rows, but longer names, score and status: only width may change.
+	var wide_two := [
+		_coop_hud_player(1, "Оченьдлинноеимя", "orange", 5, 12345),
+		_coop_hud_player(2, "1234567890123456", "blue", 0, 12340, false, true),
+	]
+	hud.apply_coop_view(_coop_hud_view(wide_two), 2)
+	await process_frame
+	await process_frame
+	var wide_two_width := plate.size.x
+	_check(is_equal_approx(plate.size.y, 78.0) and wide_two_width > short_width + 100.0,
+		"coop-hud: longer names/counters/status expand the same two-row plate width")
+	_check(is_equal_approx(wide_two_width, _coop_expected_plate_width(hud)),
+		"coop-hud: expanded width still equals measured content plus fixed 20px edge padding")
+	_check(_coop_cells_fit(hud), "coop-hud: expanded columns fit the longest names, score and status")
+	_check(is_equal_approx(hud.coop_panel.position.x, plate.position.x + 20.0) \
+		and is_equal_approx(hud.coop_panel.size.x, wide_two_width - 40.0),
+		"coop-hud: fixed 20px left/right padding stays unchanged when the plate expands")
+	var wide_row2 := hud.get_coop_row(2)
+	_check(absf((wide_row2.get_node("Status") as Control).get_global_rect().end.x - (plate.position.x + plate.size.x - 20.0)) < 0.01,
+		"coop-hud: the widest row reaches the fixed 20px right padding")
+
+	# Four players: panel grows, rows stay aligned, every name/status fits.
+	var four_players := [
+		_coop_hud_player(1, "Хозяйка Соня", "orange", 5, 10),
+		_coop_hud_player(2, "Аня", "blue", 6, 5),
+		_coop_hud_player(3, "Оченьдлинноеимя", "violet", 4, 1000, true, false),
+		_coop_hud_player(4, "1234567890123456", "green", 0, 12345, false, true),
+	]
+	hud.apply_coop_view(_coop_hud_view(four_players), 2)
+	await process_frame
+	await process_frame
+	var four_width := plate.size.x
+	_check(is_equal_approx(plate.size.y, 134.0) and four_width >= wide_two_width - 0.01,
+		"coop-hud: fourth player grows height to 134px while width follows the measured content")
+	_check(is_equal_approx(four_width, _coop_expected_plate_width(hud)),
+		"coop-hud: four-player width equals measured columns plus fixed 20px edge padding")
+	_check(is_equal_approx(hud.coop_panel.size.x, four_width - 40.0) and is_equal_approx(hud.coop_panel.size.y, 110.0),
+		"coop-hud: four-row VBox grows with the players and keeps fixed horizontal padding")
+	for pid in [1, 2, 3, 4]:
+		var row := hud.get_coop_row(pid)
+		_check(row != null and row.visible, "coop-hud: four-player view shows row %d" % pid)
+		if row == null:
+			continue
+		var name_cell := row.get_node("Label") as Label
+		var lives_cell := row.get_node("Lives") as Label
+		var score_cell := row.get_node("Score") as Label
+		var status_cell := row.get_node("Status") as Label
+		var cell_font: Font = status_cell.get_theme_font("font")
+		var cell_font_size: int = status_cell.get_theme_font_size("font_size")
+		_check(name_cell.size.x + 0.5 >= cell_font.get_string_size(name_cell.text, HORIZONTAL_ALIGNMENT_LEFT, -1, cell_font_size).x,
+			"coop-hud: player %d name fits its fixed column" % pid)
+		for cell in [lives_cell, score_cell, status_cell]:
+			_check(cell.size.x + 0.5 >= cell_font.get_string_size(cell.text, HORIZONTAL_ALIGNMENT_LEFT, -1, cell_font_size).x,
+				"coop-hud: player %d '%s' fits its column" % [pid, cell.text])
+		for column in ["Swatch", "Label", "Lives", "Score", "Status"]:
+			var x_a := (hud.get_coop_row(1).get_node(column) as Control).get_global_rect().position.x
+			var x_b := (row.get_node(column) as Control).get_global_rect().position.x
+			_check(absf(x_a - x_b) < 0.01, "coop-hud: player %d column '%s' aligns with player 1" % [pid, column])
+	_check((hud.get_coop_row(3).get_node("Status") as Label).text == "на выходе" \
+		and (hud.get_coop_row(4).get_node("Status") as Label).text == "выбыл до следующего уровня",
+		"coop-hud: long player statuses remain intact in their cell")
+
+	# Returning to two players hides stale rows and shrinks the plate again.
+	hud.apply_coop_view(_coop_hud_view([
+		_coop_hud_player(1, "Хозяйка Соня", "orange", 5, 10),
+		_coop_hud_player(2, "Аня", "blue", 6, 5),
+	]), 2)
+	await process_frame
+	await process_frame
+	_check(is_equal_approx(plate.size.x, short_width) and is_equal_approx(plate.size.y, 78.0) \
+		and not hud.get_coop_row(3).visible and not hud.get_coop_row(4).visible,
+		"coop-hud: returning to short rows shrinks width and height back and hides stale rows")
+	hud.queue_free()
+	await process_frame
+
+	# Solo HUD geometry must remain exactly as before.
+	var solo = HudScript.new()
+	solo.name = "SoloHudLayoutTest"
+	root.add_child(solo)
+	solo.setup(gameplay, level, defaults)
+	await process_frame
+	var solo_coins := solo.root.get_node("CoinsPlate") as Panel
+	var solo_fruits := solo.root.get_node("FruitsPlate") as Panel
+	_check(solo_coins.size.is_equal_approx(Vector2(220.0, 68.0)) and solo_coins.position.is_equal_approx(Vector2(12.0, 22.0)) \
+		and solo_fruits.size.is_equal_approx(Vector2(220.0, 68.0)) and solo_fruits.position.is_equal_approx(Vector2(12.0, 102.0)) \
+		and solo._solo_score_plate.visible and solo._solo_hearts_plate.visible \
+		and solo.root.get_node_or_null("Caption_МОНЕТЫ") == null and solo.root.get_node_or_null("Caption_ФРУКТЫ") == null,
+		"solo-hud: resource plates are 220x68, stacked with a 12px gap, captions removed, score/hearts unchanged")
+	solo.queue_free()
+	await process_frame
 
 
 # --- UI test doubles --------------------------------------------------------
@@ -1856,6 +2154,25 @@ func _test_preferences_ui() -> void:
 	_check_eq(screen.get_selected_palette(), "orange", "prefs-ui: default palette is orange")
 	_check(str(screen.get_palette_button("orange").text).begins_with("✓ "), "prefs-ui: selected palette is marked by a text sign, not only colour")
 	_check(not str(screen.get_palette_button("blue").text).begins_with("✓ "), "prefs-ui: only the selected palette is marked")
+	var transparency_slider: HSlider = screen.get_hud_transparency_slider()
+	_check(transparency_slider != null and absf(transparency_slider.value - 0.1) < 0.001 \
+		and absf(transparency_slider.step - 0.1) < 0.001 \
+		and transparency_slider.get_theme_stylebox("slider") == screen.get_sound_slider().get_theme_stylebox("slider") \
+		and transparency_slider.get_theme_icon("grabber") == screen.get_sound_slider().get_theme_icon("grabber"),
+		"prefs-ui: panel transparency slider reuses the volume slider look/scale and defaults to 1/10")
+	transparency_slider.value = 0.5
+	await process_frame
+	_check(absf(float(app.preferences.get("hud_transparency", -1.0)) - 0.5) < 0.001 \
+		and absf(app.hud_panel_opacity() - 0.6) < 0.001,
+		"prefs-ui: transparency 0.5 updates App preferences and maps to 0.6 panel opacity")
+	transparency_slider.value = 0.0
+	await process_frame
+	_check(absf(app.hud_panel_opacity() - 1.0) < 0.001, "prefs-ui: transparency 0 makes HUD plates fully opaque")
+	transparency_slider.value = 1.0
+	await process_frame
+	_check(absf(app.hud_panel_opacity() - 0.2) < 0.001, "prefs-ui: maximum transparency clamps panel opacity to a readable 0.2")
+	transparency_slider.value = 0.1
+	await process_frame
 	var tex_before: Texture2D = screen.get_palette_preview().texture
 	# Select blue: preferences, selection marker and preview update immediately.
 	screen.get_palette_button("blue").pressed.emit()
@@ -1886,6 +2203,9 @@ func _test_preferences_ui() -> void:
 	var left_ok: bool = screen.get_sound_slider().get_focus_neighbor(SIDE_BOTTOM) == screen.get_sound_slider().get_path_to(screen.get_music_slider())
 	var wrap_ok: bool = screen.get_back_button().get_focus_neighbor(SIDE_BOTTOM) == screen.get_back_button().get_path_to(screen.get_sound_slider())
 	_check(left_ok and wrap_ok, "prefs-ui: left column keeps wrapping up/down focus")
+	_check(screen.get_music_slider().get_focus_neighbor(SIDE_BOTTOM) == screen.get_music_slider().get_path_to(transparency_slider) \
+		and transparency_slider.get_focus_neighbor(SIDE_BOTTOM) == transparency_slider.get_path_to(screen.get_timer_toggle()),
+		"prefs-ui: transparency slider sits between music and timer toggles in the left focus chain")
 	var p_orange: Button = screen.get_palette_button("orange")
 	var p_gold: Button = screen.get_palette_button("gold")
 	_check_eq(p_orange.get_focus_neighbor(SIDE_BOTTOM), p_orange.get_path_to(screen.get_palette_button("blue")), "prefs-ui: right column focus moves through palette buttons")
@@ -1899,6 +2219,11 @@ func _test_preferences_ui() -> void:
 	var net_rect: Rect2 = screen.get_network_create_button().get_global_rect()
 	var port_rect: Rect2 = screen.get_network_port_field().get_global_rect()
 	var preview_rect: Rect2 = screen.get_palette_preview().get_global_rect()
+	var transparency_rect: Rect2 = transparency_slider.get_global_rect()
+	var timer_rect: Rect2 = screen.get_timer_toggle().get_global_rect()
+	_check(transparency_rect.end.y <= timer_rect.position.y and transparency_rect.position.y >= 0.0 \
+		and transparency_rect.end.y <= 960.0,
+		"prefs-ui: transparency slider fits inside the left card above the toggles")
 	_check(palette_rect.end.x <= 1440.0 and palette_rect.end.y <= 960.0 and palette_rect.position.x >= 700.0, "prefs-ui: palette grid fits the right column")
 	_check(net_rect.end.x <= 1440.0 and net_rect.end.y <= 960.0, "prefs-ui: network buttons fit on screen")
 	_check(port_rect.end.x <= 1440.0 and port_rect.end.y <= 960.0, "prefs-ui: port field fits on screen")
