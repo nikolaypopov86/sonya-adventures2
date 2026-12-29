@@ -64,16 +64,16 @@ func splitResponses(t *testing.T, out string) []wireResponse {
 
 func TestRunProcessesRequestsUntilEOF(t *testing.T) {
 	input := strings.Join([]string{
-		`{"v":1,"id":1,"method":"hello"}`,
+		`{"v":2,"id":1,"method":"hello"}`,
 		``,    // empty line: skipped
 		`   `, // whitespace-only line: skipped
-		`{"v":1,"id":2,"method":"ping"}` + "\r",
-		`{"v":1,"id":3,"method":"session.create","params":{"timer_enabled":false}}`,
+		`{"v":2,"id":2,"method":"ping"}` + "\r",
+		`{"v":2,"id":3,"method":"session.create","params":{"timer_enabled":false}}`,
 		`not json at all`,
-		`{"v":1,"id":4,"method":"session.command","params":{"session_id":"run-1","seq":1,"command":{"type":"level.ready"}}}`,
-		`{"v":1,"id":5,"method":"session.command","params":{"session_id":"run-1","seq":2,"command":{"type":"pickups","coins":2}}}`,
+		`{"v":2,"id":4,"method":"session.command","params":{"session_id":"run-1","seq":1,"command":{"type":"level.ready"}}}`,
+		`{"v":2,"id":5,"method":"session.command","params":{"session_id":"run-1","seq":2,"command":{"type":"pickups","coins":2}}}`,
 		// Last line has no trailing newline: it must still be processed.
-		`{"v":1,"id":6,"method":"session.snapshot","params":{"session_id":"run-1"}}`,
+		`{"v":2,"id":6,"method":"session.snapshot","params":{"session_id":"run-1"}}`,
 	}, "\n")
 
 	var out, errOut bytes.Buffer
@@ -93,7 +93,7 @@ func TestRunProcessesRequestsUntilEOF(t *testing.T) {
 	if !responses[0].OK {
 		t.Fatalf("hello failed: %+v", responses[0].Error)
 	}
-	assertJSONEqual(t, responses[0].Result, `{"protocol":1,"server_version":"0.2.0","methods":["hello","ping","session.create","session.command","session.snapshot","session.close"],"content_format":1}`)
+	assertJSONEqual(t, responses[0].Result, `{"protocol":2,"server_version":"0.2.0","methods":["hello","ping","session.create","session.command","session.snapshot","session.close","coop.create","coop.command","coop.snapshot"],"content_format":1,"content_fingerprint":"","app_build_id":""}`)
 	if !responses[1].OK {
 		t.Fatalf("ping failed: %+v", responses[1].Error)
 	}
@@ -127,7 +127,7 @@ func TestRunProcessesRequestsUntilEOF(t *testing.T) {
 		}
 	}
 	errText := errOut.String()
-	if !strings.Contains(errText, "sonya-server 0.2.0: protocol 1, content format 1") {
+	if !strings.Contains(errText, "sonya-server 0.2.0: protocol 2, content format 1") {
 		t.Fatalf("startup line missing from stderr: %q", errText)
 	}
 	if !strings.Contains(errText, "1 malformed request line") {
@@ -323,7 +323,7 @@ func TestRunTickerAdvancesTimer(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not return after stdin EOF")
 	}
-	if !strings.Contains(errOut.String(), "sonya-server 0.2.0: protocol 1") {
+	if !strings.Contains(errOut.String(), "sonya-server 0.2.0: protocol 2") {
 		t.Fatalf("startup line missing from stderr: %q", errOut.String())
 	}
 }

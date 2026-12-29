@@ -73,36 +73,81 @@ func syncAssets(assetsRoot string, expected map[string][]byte) error {
 	return writeFiles(assetsRoot, expected)
 }
 
-// WriteOutputs writes a fully built Output to disk. Managed content
-// directories are recreated, godot/assets is synchronized with the output
-// asset set, and the embedded copies are written to goOutRoot.
-func WriteOutputs(outRoot, goOutRoot string, o *Output) error {
-	contentDir := filepath.Join(outRoot, "content")
-	for _, dir := range []string{"levels", "layers", "minimap"} {
-		path := filepath.Join(contentDir, dir)
-		if err := os.RemoveAll(path); err != nil {
-			return fmt.Errorf("reset %s: %w", path, err)
-		}
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			return err
-		}
-	}
+// isManagedContentRel reports whether rel (relative to godot/content) belongs
+// to the managed content tree: generated level JSON, layer and minimap PNGs.
+func isManagedContentRel(rel string) bool {
+	return strings.HasPrefix(rel, "levels/") ||
+		strings.HasPrefix(rel, "layers/") ||
+		strings.HasPrefix(rel, "minimap/")
+}
+
+// syncContentTree removes stale managed files under contentDir while keeping
+// Godot-generated sidecars (*.import, *.uid), then writes the expected files.
+// Deleting and recreating the whole directories would drop tracked .import
+// sidecars on every converter run and force a full Godot reimport.
+func syncContentTree(contentDir string, expected map[string][]byte) error {
 	if err := os.MkdirAll(contentDir, 0o755); err != nil {
 		return err
 	}
-	if err := writeFiles(contentDir, o.Levels); err != nil {
-		return err
+	err := filepath.WalkDir(contentDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(contentDir, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if !isManagedContentRel(rel) {
+			return nil
+		}
+		if _, ok := expected[rel]; ok {
+			return nil
+		}
+		if d.Type().IsRegular() && isGodotMeta(rel) {
+			return nil
+		}
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("sync content: %w", err)
 	}
-	if err := writeFiles(contentDir, o.Layers); err != nil {
-		return err
+	removeEmptyDirs(contentDir)
+	return writeFiles(contentDir, expected)
+}
+
+// WriteOutputs writes a fully built Output to disk. Managed content files are
+// synchronized (stale files removed, Godot sidecars preserved), godot/assets is
+// synchronized with the output asset set, and the embedded copies are written
+// to goOutRoot.
+func WriteOutputs(outRoot, goOutRoot string, o *Output) error {
+	contentDir := filepath.Join(outRoot, "content")
+	managed := make(map[string][]byte, len(o.Levels)+len(o.Layers)+len(o.Minimaps))
+	for rel, data := range o.Levels {
+		managed[rel] = data
 	}
-	if err := writeFiles(contentDir, o.Minimaps); err != nil {
+	for rel, data := range o.Layers {
+		managed[rel] = data
+	}
+	for rel, data := range o.Minimaps {
+		managed[rel] = data
+	}
+	if err := syncContentTree(contentDir, managed); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(contentDir, "manifest.json"), o.ManifestJSON, 0o644); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(contentDir, "gameplay.json"), o.GameplayJSON, 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(contentDir, "build_info.json"), o.BuildInfoJSON, 0o644); err != nil {
 		return err
 	}
 	if err := syncAssets(filepath.Join(outRoot, "assets"), o.Assets); err != nil {
@@ -115,6 +160,9 @@ func WriteOutputs(outRoot, goOutRoot string, o *Output) error {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(goOutRoot, "gameplay.json"), o.GameplayJSON, 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(goOutRoot, "build_info.json"), o.BuildInfoJSON, 0o644); err != nil {
 		return err
 	}
 	return nil
@@ -200,8 +248,9 @@ func CheckOutputs(outRoot, goOutRoot string, o *Output) []string {
 	}
 	expectedContent["manifest.json"] = o.ManifestJSON
 	expectedContent["gameplay.json"] = o.GameplayJSON
+	expectedContent["build_info.json"] = o.BuildInfoJSON
 	managedContent := func(rel string) bool {
-		return rel == "manifest.json" || rel == "gameplay.json" ||
+		return rel == "manifest.json" || rel == "gameplay.json" || rel == "build_info.json" ||
 			strings.HasPrefix(rel, "levels/") ||
 			strings.HasPrefix(rel, "layers/") ||
 			strings.HasPrefix(rel, "minimap/")
@@ -215,8 +264,9 @@ func CheckOutputs(outRoot, goOutRoot string, o *Output) []string {
 		func(string) bool { return true }, isGodotMeta)...)
 
 	expectedEmbedded := map[string][]byte{
-		"manifest.json": o.ManifestJSON,
-		"gameplay.json": o.GameplayJSON,
+		"manifest.json":   o.ManifestJSON,
+		"gameplay.json":   o.GameplayJSON,
+		"build_info.json": o.BuildInfoJSON,
 	}
 	diffs = append(diffs, compareEmbedded(goOutRoot, expectedEmbedded)...)
 	sort.Strings(diffs)

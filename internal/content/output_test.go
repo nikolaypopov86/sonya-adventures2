@@ -116,7 +116,7 @@ func TestWriteOutputsAndCheck(t *testing.T) {
 	for rel := range out.Minimaps {
 		wantFiles = append(wantFiles, rel)
 	}
-	wantFiles = append(wantFiles, "manifest.json", "gameplay.json")
+	wantFiles = append(wantFiles, "manifest.json", "gameplay.json", "build_info.json")
 	sort.Strings(wantFiles)
 	if !reflect.DeepEqual(contentFiles, wantFiles) {
 		t.Fatalf("content files = %v, want %v", contentFiles, wantFiles)
@@ -239,6 +239,18 @@ func TestCheckOutputsReportsDifferences(t *testing.T) {
 		{"missing embedded gameplay", func(t *testing.T, outRoot, goOut string, out *Output) {
 			_ = os.Remove(filepath.Join(goOut, "gameplay.json"))
 		}, []string{"missing", "gameplay.json"}},
+		{"changed content build_info", func(t *testing.T, outRoot, goOut string, out *Output) {
+			writeTestFile(t, filepath.Join(outRoot, "content", "build_info.json"), []byte("{}"))
+		}, []string{"content differs", "build_info.json"}},
+		{"missing content build_info", func(t *testing.T, outRoot, goOut string, out *Output) {
+			_ = os.Remove(filepath.Join(outRoot, "content", "build_info.json"))
+		}, []string{"missing", "build_info.json"}},
+		{"missing embedded build_info", func(t *testing.T, outRoot, goOut string, out *Output) {
+			_ = os.Remove(filepath.Join(goOut, "build_info.json"))
+		}, []string{"missing", "build_info.json"}},
+		{"changed generated palette frame", func(t *testing.T, outRoot, goOut string, out *Output) {
+			writeTestFile(t, filepath.Join(outRoot, "assets", "tilesets", "cat", "blue", "cat_idle0.png"), []byte("x"))
+		}, []string{"content differs", "cat_idle0.png"}},
 		{"missing asset", func(t *testing.T, outRoot, goOut string, out *Output) {
 			_ = os.Remove(filepath.Join(outRoot, "assets", "tilesets", "mini.png"))
 		}, []string{"missing", "mini.png"}},
@@ -277,6 +289,13 @@ func TestCheckIgnoresGodotSidecars(t *testing.T) {
 		writeTestFile(t, filepath.Join(outRoot, filepath.FromSlash(rel)), []byte("[remap]\n"))
 	}
 	expectClean(t, outRoot, goOut, out)
+	// Sidecars next to generated layers/minimaps survive the rewrite too (the
+	// converter must not delete whole managed directories).
+	layerSidecar := filepath.Join(outRoot, "content", "layers", "map_01", "01_Background.png.import")
+	writeTestFile(t, layerSidecar, []byte("[remap]\n"))
+	// ...and a sidecar without its generated file survives as a Godot sidecar
+	// is ignored by the managed-file diff.
+	writeTestFile(t, filepath.Join(outRoot, "content", "minimap", "stale.png.import"), []byte("[remap]\n"))
 	// Sidecars survive a rewrite, stale content files do not.
 	writeTestFile(t, filepath.Join(outRoot, "content", "levels", "map_99.json"), []byte("{}"))
 	writeTestFile(t, filepath.Join(outRoot, "content", "layers", "stale.png"), []byte("x"))
@@ -289,6 +308,8 @@ func TestCheckIgnoresGodotSidecars(t *testing.T) {
 		"assets/tilesets/mini.png.import",
 		"assets/tilesets/mini.png.uid",
 		"assets/fonts/PixelOperator8.ttf.import",
+		"content/layers/map_01/01_Background.png.import",
+		"content/minimap/stale.png.import",
 	} {
 		if _, err := os.Stat(filepath.Join(outRoot, filepath.FromSlash(rel))); err != nil {
 			t.Fatalf("sidecar %s should be preserved: %v", rel, err)

@@ -345,8 +345,9 @@ func last_view() -> Dictionary
   `{view}` for snapshot, `{session_id, view, events}` for create). On failure `result == {}`
   and `error == {"code": ..., "message": ...}`. Transport failure: callbacks pending get
   `error = {"code":"transport","message":...}`, emit `transport_failed`.
-* Handles `id`, `v=1`, response matching, `ok`, error envelopes, seq counter (increment for
-  every `send_command`, never for snapshot; reset on successful create), max queue 64 →
+* Handles `id`, `v=2` (см. §7.2: кооперативные методы и `hello` v2), response matching,
+  `ok`, error envelopes, seq counter (increment for every `send_command`, never for
+  snapshot; reset on successful create/coop create), max queue 64 →
   on overflow emit `transport_failed("command queue overflow")` and fail the request.
 * Timeouts (e.g. 3 s per request, 5 s for hello) checked in `_process`; on timeout emit
   `transport_failed` and stop sending. No automatic retry of an ambiguous command.
@@ -440,8 +441,9 @@ Flow:
   `view_received` with `status == "waiting_level"` build world for `view.level`:
   free old active world and any paused world (a new game discards PausedRun), instantiate
   `GameWorld` (preload `res://world/game_world.gd`), call
-  `world.configure(catalog, level_number, session_client, input_router, audio, view)` (exact
-  signature in §5), add to GameScreen, connect signals, `world.apply_view(view)`, then send
+  `world.configure(catalog, level_number, session_client, input_router, audio, view, palette_id())`
+  (добавлен необязательный параметр палитры, см. §7.2; прежний вызов из 6 аргументов равен
+  `orange`), add to GameScreen, connect signals, `world.apply_view(view)`, then send
   `session.send_command("level.ready", {}, ...)`. While building, ignore snapshots.
 * `view_received(view)`: if a session.create/command response changed things, always feed:
   - `status == "waiting_level"`: if no active world with `world.level_number == view.level`
@@ -673,3 +675,345 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
   next level → victory path checks; plus failure path).
 * Lead reviews all diffs and runs `go test -race ./...`, `go vet ./...`,
   `sonya-convert --check`.
+
+---
+
+## 7. LAN-кооператив, палитры и протокол v2 (реализовано поверх §1–§6)
+
+План: `plan-multiplayer.md`; архитектурное решение: `docs/adr/ADR-004-lan-host-authority.md`.
+Соло-путь (`GameWorld`/`App`/`Session`/`Player` по умолчанию) не меняет поведения: все
+новые параметры имеют значения по умолчанию, эквивалентные прежнему поведению.
+
+### 7.1. Go
+
+* `internal/game/coop.go` — `CoopSession` (чистый домен, без I/O и горутин): ростер
+  игроков 1..4 (хозяин 1 обязателен), личные `lives`/`score`/`at_exit`/`eliminated`/
+  `connected`, общие `level`/`counters`/wall/timer, `Status`/`GameOverReason` те же, что
+  у соло. Методы: `NewCoopSession(id, manifest, rules, timerEnabled, playerIDs)`,
+  `ID()`, `View() CoopView`, `LevelReady()`, `Pause()`, `Resume()`, `Pickups(playerID, Pickups)`,
+  `PlayerFell(playerID)`, `ExitReached(playerID)`, `PlayerLeft(playerID)`, `Tick(dt)`.
+  Возвращают `CoopResult{View, Events, Accepted}`. Типы: `CoopView{SessionID, Revision,
+  Status, Reason, Level, NextLevel, Coins, Fruits, Timer, WallUnlocked, Players []CoopPlayerView}`,
+  `CoopPlayerView{ID, Lives, MaxLives, Score, AtExit, Eliminated, Connected}`.
+  События с игроком: `respawn{player}`, `player_eliminated{player}`, `player_at_exit{player}`,
+  `player_left{player}` (`Event.Player`, в JSON `omitempty`); общие `unlock_wall`,
+  `load_level{level}`, `game_over{reason}`, `victory`. `Tick` обновляет `revision` на
+  каждый шаг; мутирующая команда — ровно +1.
+* `internal/game/session.go`/`types.go` не меняют поведения соло; в `Event` добавлено
+  только необязательное поле `player`.
+* `internal/buildinfo/buildinfo.go` — `AppVersion = "0.2.0"`, `ProtocolVersion = 2`.
+* `internal/protocol/protocol.go` — `Version = buildinfo.ProtocolVersion` (2); методы
+  `coop.create`, `coop.command`, `coop.snapshot` (список `Methods` пополнен в конце);
+  команда `player.left`.
+* `internal/server/service.go` — `activeSession` хранит либо `solo *game.Session`, либо
+  `coop *game.CoopSession` (одна активная сессия); `coop.create/command/snapshot`
+  обрабатываются с тем же `seq`-кэшем и `replayed`; `session.close` общий;
+  `session.snapshot`/`session.command` видят только соло-сессию, `coop.*` — только
+  кооперативную; `Tick` двигает активную сессию; `Options.ContentFingerprint`,
+  `Options.AppBuildID` попадают в `hello`; `cmd/sonya-server` заполняет их из
+  `content.EmbeddedBuildInfo()`.
+* `internal/content` — палитры и build_info (см. §7.5).
+* Тесты: `internal/game/coop_test.go` (правила, матрица «команда × состояние»,
+  рандомизированные инварианты, таймер/пауза, кворум, отложенный кворум),
+  `internal/game/coop_content_test.go` (реальный встроенный манифест, все 23 уровня,
+  победа), `internal/server/coop_test.go` (`coop.*` через `HandleLine`, seq-кэш и replay,
+  атомарность, гонки с тикером, конкурентные запросы, мусор без паники).
+
+### 7.2. Godot core: `SessionClient` v2 и палитры
+
+`godot/app/session_client.gd`:
+
+* `PROTOCOL_VERSION := 2`; `hello` должен вернуть `protocol == 2`; из результата
+  сохраняются `content_fingerprint` и `app_build_id` (`content_fingerprint()`,
+  `app_build_id()`), они же в результате `initialize`-колбэка.
+* `create_coop(timer_enabled, player_ids, callback)` → `coop.create` (заменяет сессию,
+  отбрасывает поставленные в очередь команды); `send_coop_command(command, callback)` →
+  `coop.command` с общим `_seq`; `send_coop_snapshot(callback)` → `coop.snapshot` с
+  `priority = 1` и **без** `session.snapshot`. В `_pump()` запрос с большим `priority`
+  уходит раньше очереди мутаций; FIFO внутри одного приоритета; уже отправленный запрос
+  не прерывается. Одновременно в очереди допускается не более одного `coop_snapshot`
+  (повторный вызов получает `{"code":"busy"}`). `close_session` общий для solo/coop.
+* События `view_received` эмитятся и для кооперативных ответов (у них тоже есть `view`);
+  подписчик должен различать форму `View`/`CoopView`. Соло-методы (`create_session`,
+  `send_command`, `send_snapshot`) не изменили семантики.
+* Прочее без изменений: одна команда в полёте, `QUEUE_LIMIT = 64`, таймауты 3 с/5 с.
+
+Палитры в Godot:
+
+* `gameplay.player.palettes[] = {id, title, sprite_prefix, colors{shadow, main, light}}`
+  (порядок: orange, blue, violet, green, pink, gold); `player.sprite_prefix` остался
+  `res://assets/tilesets/cat/cat` для совместимости. Orange использует прежние кадры
+  `res://assets/tilesets/cat/cat_*`; остальные пять — 48 PNG в
+  `res://assets/tilesets/cat/<id>/`.
+* `godot/world/player.gd` — `configure(gameplay, spawn_pos, selected_palette := "orange")`;
+  префикс кадров берётся из `player.palettes`; неизвестный id → `config_error = "unknown
+  player palette: <id>"`, `configure()` возвращает `false` (без тихого отката).
+  Публичное поле `palette_id` — фактически применённая палитра. Контент без `palettes`
+  поддерживает только `orange`. Хитбоксы/физика от цвета не зависят.
+* `godot/world/level_loader.gd` — `build(level, gameplay, palette_id := "orange",
+  create_player := true)`; при `create_player = false` игрок не создаётся (`loader.player
+  = null`), остальные узлы строятся как раньше (нужно сетевому миру для ростера кошек).
+* `godot/world/game_world.gd` — `configure(..., initial_view, palette_id := "orange")`,
+  палитра передаётся в `LevelLoader.build`; остальная соло-логика не изменена.
+* `godot/app/app.gd` — `preferences["cat_palette"]` (по умолчанию `"orange"`),
+  `palette_id()` (валидный id или откат на `orange`), `set_cat_palette(id)` (валидация,
+  неизвестный id → `orange`); новая одиночная игра получает палитру через `palette_id()`.
+  Уже идущая/приостановленная партия цвет не меняет. Настройки по-прежнему только в памяти.
+* `godot/screens/preferences.gd` — две колонки (левая: громкости, таймер, полный экран,
+  vsync, «Назад»; правая: «Цвет кошки» с предпросмотром `idle0` и шестью кнопками с
+  цветным образцом, затем «Сетевая игра»: «Создать игру», «Подключиться»). Выбранная
+  палитра помечена текстом `✓ ` и рамкой (не только цветом). Фокус-цепочки: левая
+  колонка — прежняя вертикальная с замыканием (`back → sound_slider`); правая
+  (палитры → кнопки сети) — отдельная вертикальная с замыканием; `SIDE_RIGHT` левых
+  контролов ведёт на первую палитру, `SIDE_LEFT` правых — на первый слайдер. Стартовый
+  фокус — слайдер звука. Кнопки сети вызывают `app.request_network_create()` /
+  `app.request_network_join()`, только если такие методы есть (`has_method`); сами
+  методы и переходы — `App.request_network_create/join` поверх `NetworkFlow` (см. §7.4);
+  пока метода нет, кнопка безопасно ничего не делает.
+  Геттеры для тестов: `get_palette_label()`, `get_palette_preview()`,
+  `get_palette_buttons()`, `get_palette_ids()`, `get_palette_button(id)`,
+  `get_selected_palette()`, `get_network_label()`, `get_network_create_button()`,
+  `get_network_join_button()`, `get_focusables()`, плюс прежние геттеры слайдеров/тумблеров.
+
+### 7.3. Godot net: протокол, транспорт, сессия, адаптер правил
+
+Файлы `godot/net/` (plain scripts, без `class_name`, подключаются через `preload`).
+Контракт сообщений/схем — `docs/protocol.md` §8–§14.
+
+* `net_protocol.gd` — константы (`LAN_PROTOCOL=1`, `SNAPSHOT_SCHEMA=1`, каналы 0/1/2,
+  `MAX_MESSAGE_BYTES=16384`, `MAX_PLAYERS=4`, `MIN_PLAYERS=2`, порты 45454/45455,
+  коды отказа, типы сообщений, `PALETTE_IDS`), `encode/decode` (ограничение размера,
+  проверка UTF-8, объекта и `t`), `check_compat`, `build_snapshot`/`validate_snapshot`/
+  `decode_snapshot`, `make_input_mask`/`held_from_mask`, `as_int`/`as_number`,
+  `validate_color_id`, `palette_ids`. Целые поля принимают int и целочисленный float.
+* `net_transport.gd` — базовый интерфейс `NetTransport` (сигналы `message_received`,
+  `peer_connected`, `peer_disconnected`, `connection_failed`; `host`, `join`, `close`,
+  `poll`, `send`, `connected_peers`, `local_port`, `is_active`).
+* `loopback_transport.gd` — `LoopbackTransport` + вложенный `Hub`: детерминированное
+  время (`advance(delta_ms)` только двигает время; `poll()` — no-op), `latency_ms`,
+  `jitter_ms`, `loss`, `duplicate`, `seed_value`; надёжные каналы 0/2 — FIFO без
+  потерь/дублей, канал 1 — потери/дубли/джиттер/переупорядочивание по seeded RNG.
+  `host(port, max_clients)` где `max_clients` — число гостей; id гостей 2,3,4…;
+  `connection_failed("lobby_full"|"connection_refused")` на отказ.
+* `enet_transport.gd` — боевой адаптер на сыром `ENetMultiplayerPeer` (без
+  SceneMultiplayer/RPC, `multiplayer.multiplayer_peer` не назначается). Нужен `poll(delta)`;
+  порядок чтения: `get_packet_peer()`/`get_packet_channel()` до `get_packet()`. Канал 1 —
+  unreliable ordered, 0/2 — reliable. Закрытие хоста отключает гостей через
+  `disconnect_peer(id, false)` + короткие poll'ы, чтобы гости получили
+  `server_disconnected`. Сокеты localhost проверены в `run_net_checks.gd`.
+* `lan_discovery.gd` — responder/browser UDP 45455, TTL 3 с, интервал запроса 1 с,
+  эфемерный порт браузера, `browser_targets` (по умолчанию `["255.255.255.255"]`),
+  валидация записей, дедупликация по `address:port`. Публичные методы: `start_responder`,
+  `set_enabled`, `set_lobby`, `disable_lobby`, `stop_responder`, `is_responder_active`,
+  `build_response_for_request`, `start_browser`, `stop_browser`, `is_browser_active`,
+  `get_browser_port`, `send_query`, `ingest_discovery_packet`, `add_game_record`,
+  `expire`, `get_games`, `get_record_count`, `clear_records`, `poll(delta)`.
+* `network_session.gd` — `NetworkSession` (RefCounted): лобби и матч-протокол поверх
+  `NetTransport`, без мира/правил/UI. Настройка: `setup_host(transport, local_info,
+  host_label := "Хозяин")`, `setup_guest(transport, local_info, preferred_color)`,
+  `join(address, port)`, `poll(delta)` (детерминированные таймеры от накопленного delta).
+  `local_info = {protocol, app_build_id, content_fingerprint}`.
+  * Хост-методы: `host_set_timer(enabled)`, `host_request_color(color_id) -> {ok, code}`,
+    `host_start_match() -> {ok, error?, match_id?, generation?, roster?}`,
+    `host_level_loaded(generation, level)`, `host_run_started() -> bool` (только после
+    `all_loaded` и успешного Go `level.ready`), `host_pause_confirmed()`,
+    `host_resume_confirmed()`, `host_begin_next_level(level, timer_enabled)`,
+    `host_cancel_start(reason)`, `host_publish_snapshot(players, platforms, items,
+    collected, shared_state, rules_state, rules_revision := 0) -> bool`,
+    `host_send_event(type, fields := {}) -> bool`, `host_finish(kind, reason, players)`
+    (`kind`: `"ended"|"cancelled"`), `host_close_lobby(reason := "host_closed_lobby")`,
+    `take_host_input(player_id) -> {held, pressed}`, `get_roster()`, `get_final_payload()`,
+    `host.shutdown()`.
+  * Гость-методы: `guest_set_ready(ready)`, `guest_request_color(color_id)`,
+    `guest_level_loaded(generation, level)`, `guest_send_input(held)`,
+    `guest_press_jump(kind)`, `guest_leave()`, `shutdown()`; геттеры:
+    `get_phase()`, `get_generation()`, `get_phase_revision()`, `get_server_tick()`,
+    `get_match_id()`, `get_local_player_id()`, `get_local_color()`, `get_lobby_state()`,
+    `get_last_snapshot()`, `get_last_final_result()`, `get_last_error()`,
+    `get_connected_count()`, `get_roster_from_lobby()`, `is_active()`.
+  * Сигналы: `lobby_updated(state)`, `joined(player_id, color, lobby_state)`,
+    `join_rejected(code, message)`, `lobby_closed(reason)`, `returned_to_lobby(reason)`,
+    `start_aborted(reason)`, `host_match_started(match_id, generation, roster,
+    timer_enabled, level)`, `match_start_received(match_id, generation, roster,
+    timer_enabled)`, `level_load_requested(generation, level, roster, timer_enabled)`,
+    `all_loaded(generation, level)`, `run_started(generation, server_tick,
+    phase_revision)`, `snapshot_received(snapshot)`, `game_event_received(event)`,
+    `paused_received(...)`, `resumed_received(...)`, `match_ended_received(result)`,
+    `match_cancelled_received(result)`, `final_acked(player_id)`, `peer_left(player_id,
+    reason)`, `loading_timeout(player_id)`, `host_error(message)`, `transport_error(message)`,
+    `session_closed(reason)`, `match_closed()`.
+  * Фазы: `LOBBY`, `STARTING`, `RUNNING`, `PAUSED`, `LOADING_NEXT`, `FINISHING`,
+    `CLOSED`; гость дополнительно `LOADING` (локальная загрузка уровня), `FINISHED`
+    (после финального события) и `"JOINING"` на время рукопожатия.
+  * Таймеры (мс): `JOIN_TIMEOUT_MS=5000`, `LOAD_TIMEOUT_MS=10000`,
+    `INPUT_HOLD_MS=250`, `SILENCE_TIMEOUT_MS=5000`, `FINAL_ACK_TIMEOUT_MS=2000`,
+    `PING_INTERVAL_MS=1000`. Закрытие лобби держит транспорт 300 мс для доставки
+    `match_cancelled`.
+  * Инварианты: хост — единственный источник `generation`, `match_id`, состава, цветов
+    и `phase_revision`; гость фильтрует по поколению/фазе/тика́м (§13 `protocol.md`);
+    `player_id` и цвет не меняются в матче; `LOBBY` → `STARTING` только при ≥2
+    подключённых и готовых гостях; любой уход/таймаут гостя в `STARTING` отменяет первый
+    старт и возвращает в лобби; в `LOADING_NEXT` таймаут исключает только гостя;
+    `FINISHING` ждёт acks ≤2 с и только потом закрывает ENet; `FINISHED` у гостя
+    поглощающая.
+* `host_rules.gd` — `HostRulesAdapter` (RefCounted): обёртка над отдельным
+  `SessionClient` хоста для `coop.*`. `setup(session_client, snapshot_interval := 0.1)`;
+  `start(timer_enabled, player_ids, callback)`; `send_fact(command, callback) -> bool`;
+  обёртки `send_pause`, `send_resume`, `send_level_ready`, `send_player_left`;
+  `poll(delta)` (опрос `coop.snapshot` ~10 Гц через `send_coop_snapshot`);
+  `get_view()`, `get_rules_revision()`, `get_status()`, `is_idle()`, `is_terminal()`,
+  `is_desynced()`, `has_pending()`, `pending_count()`, `get_pending_types()`,
+  `clear_queue(reason := "superseded")`, `close(callback)`, `force_terminal(reason)`.
+  Сигналы: `view_changed(view)`, `command_result(result)` (успешный ответ мутации, с
+  `events`/`accepted`), `waiting_level(view)`, `match_result(kind, view)` (`kind` =
+  `"victory"|"game_over"|"cancelled"`), `desync(message)`, `command_failed(type, error)`,
+  `transport_problem(message)`. Поведение: одна мутация в полёте, FIFO, без повторов;
+  ошибки `invalid_state`/`invalid_params` разрешаются только свежим `coop.snapshot`
+  (объяснимая гонка → штатный результат; необъяснимая → `desync`); терминал/`waiting_level`
+  очищают очередь; факты в `waiting_level` отклоняются локально (`invalid_state`), пока
+  не начат новый уровень; `poll` останавливается после терминала.
+
+Тесты: `godot/tests/run_net_checks.gd` (протокол, политика имени, loopback/fault injection,
+ENet smoke на localhost, discovery — 317 проверок), `godot/tests/run_rules_checks.gd` (`HostRulesAdapter`,
+`SessionClient` v2, реальный sidecar — 1082 проверки), `godot/tests/run_multiplayer_checks.gd`
+(`NetworkSession`: лобби/цвета/совместимость/барьер/фильтрация/ввод/прыжки/пауза/
+таймауты/финал/fsm/fault injection, имена и их fallback; `NetworkWorld` host/guest; экраны
+настроек/диалога имени/лобби/подключения/итогов/паузы, 23-уровневый цикл сессии и
+бюджетные замеры и ввод всех допустимых символов с клавиатуры — 1016 проверок),
+`godot/tests/run_lan_e2e_checks.gd` (два App, реальный ENet и реальные Go sidecar'ы на
+localhost, имена в лобби/HUD/тегах/итогах, 95 проверок) и `godot/tests/run_lan_23levels_checks.gd`
+(test-only ускоритель всех 23 уровней через реальный сетевой цикл и Go, 225 проверок).
+Все они входят в цикл
+`tools/test.sh` вместе с `run_core_checks.gd`, `run_world_checks.gd` и `run_all.gd`.
+
+### 7.4. Интеграция: `NetworkWorld` и `NetworkFlow`
+
+Файлы добавлены после первичной фиксации §7.1–§7.3; краткое описание фактического API
+(сверяться с кодом, если он ещё меняется):
+
+* `godot/world/network_world.gd` — `NetworkWorld extends Node2D`, отдельный от
+  `GameWorld`; строит уровень через `LevelLoader.build(..., create_player=false)` и
+  создаёт кошек по ростеру (`Player` с палитрами из ростера). Режимы:
+  * хост: `configure_host(catalog, level_number, roster, local_player_id, input_router,
+    rules, net, audio, match_id := "")`. Симуляция — `host_tick(dt)`: платформы тикают
+    один раз, затем `Player.tick` для играющих кошек в порядке `player_id`; вход
+    хозяина — из `InputRouter`, гостей — `net.take_host_input(player_id)`; факты
+    (падение → выход → подбор) отправляются через `rules.send_fact(...)` не более одного
+    ожидающего факта на игрока; занятые предметы помечаются сразу; лишние сердца
+    возвращаются (`accepted.hearts`); стена снимается по `CoopView`. Ожидающие
+    `fall`/`exit` блокируют кошку. Сигналы: `snapshot_fields(fields, rules_revision)`
+    (хост публикует снимок), `world_event(type, fields)` (для `host_send_event`),
+    `local_eliminated(player_id)`, `local_at_exit(player_id)`, `level_built()`,
+    `build_failed(message)`. Методы: `apply_rules_view(view)`,
+    `get_host_snapshot_fields()`, `get_rules_view()`, `is_awaiting_fact(player_id := 0)`,
+    `set_active(active)`, `set_overlay_text(text)`, `get_overlay_text()`,
+    `unlock_wall()`, `is_wall_unlocked()`.
+  * гость: `configure_guest(catalog, level_number, roster, local_player_id,
+    input_router, net, audio)`; физика не симулируется. `apply_snapshot(snapshot)`
+    применяет снимок к представлению; удалённые объекты/кошки интерполируются по
+    playout-часам (`advance_replica(delta_ms)`, `PLAYOUT_MIN_MS=50`,
+    `PLAYOUT_MAX_MS=150`, буфер снимков — до 12); своя кошка — по последнему снимку.
+    Гость отправляет ввод (`net.guest_send_input(held)`) и прыжки
+    (`net.guest_press_jump(kind)`) из своего физического тика; `InputRouter`
+    сбрасывается при смене фазы (пауза/возобновление/загрузка). Методы для тестов/UI:
+    `discover_players()`, `get_player_node(id)`, `get_player_position(id)`,
+    `get_replica_stats()`, `get_hud_snapshot()`, `toggle_minimap()`,
+    `is_minimap_open()`.
+  * HUD/миникарта/подписи над кошками — расширения `hud.gd`/`minimap.gd` с
+    кооперативным режимом (личные жизни/очки/статусы в `rules_state`, маркеры всех
+    живых кошек, выделение локальной); см. фактический код.
+* `godot/app/network_flow.gd` — `NetworkFlow` (создаётся `App`, не autoload):
+  `setup(app)`; `poll_network(delta_ms)` (вызывается из `App._process`); владеет
+  `NetTransport` (ENet или Loopback — фабрика `_new_transport`), `NetworkSession`,
+  отдельным `ProcessSupervisor` + `SessionClient` хоста и `HostRulesAdapter`,
+  `LanDiscovery` и `NetworkWorld`. Публичное API для экранов/тестов:
+  `create_lobby(port := 45454, timer_enabled := false, discovery_port := 45455,
+  enable_discovery := true) -> Dictionary`, `join_game(address, port,
+  preferred_color := "orange") -> Dictionary`, `start_browser(discovery_port := 45455)`,
+  `stop_browser()`, `get_discovered_games()`, `get_local_addresses()`,
+  `get_discovery_warning()`, `get_lobby_state()`, `get_mode()`, `get_world()`,
+  `get_session()`, `get_rules()`, `get_transport()`, `get_phase()`,
+  `host_set_timer(enabled)`, `host_request_color(color_id)`, `host_start_match()`,
+  `host_cancel_start()`, `host_close_lobby()`, `host_pause()`, `host_resume()`,
+  `host_abort_match(reason := "host_aborted")`, `host_disconnect()`,
+  `guest_set_ready(ready)`, `guest_request_color(color_id)`, `guest_leave()`,
+  `shutdown()`. Сигналы: `lobby_changed(state)`, `status_message(text)`,
+  `join_failed(code, message)`, `world_ready(world, level)`, `match_running()`,
+  `paused_for_ui()`, `resumed_for_ui()`, `match_result_for_ui(kind, reason, players)`,
+  `network_error(message)`, `flow_closed(reason)`, `discovered_games_changed(games)`.
+  Оркестратор: лобби/цвета/готовность → `NetworkSession`; `start_match` → Go
+  `coop.create`, сборка мира хоста/гостя, барьер `level_loaded` → Go `level.ready` →
+  `host_run_started`/`run_started`; `world.snapshot_fields` → `host_publish_snapshot`;
+  `world.world_event` → `host_send_event`; `rules.command_result`/`view_changed` →
+  применение `CoopView` и рассылка событий; `waiting_level` → следующий барьер
+  (`host_begin_next_level`); `match_result`/`host_finish` → доставка финала; уходы
+  `peer_left` → Go `player.left`; ошибки/desync → отмена матча. При закрытии
+  освобождает транспорт, discovery, таймеры, Go-процесс и мир.
+  * Хост создаёт транспорт с одним дополнительным «ожидающим» слотом сверх 3 гостей
+    (4), чтобы гость, пришедший в полное лобби, получил протокольный
+    `join_rejected{lobby_full}`, а не обрыв соединения ENet.
+  * `local_info` для рукопожатия строится из `godot/content/build_info.json`
+    (`_get_local_info()`): `{protocol: LAN_PROTOCOL, app_build_id, content_fingerprint}`.
+* `godot/screens/lobby_screen.gd` — общий экран лобби для хоста и гостя
+  (`var app`, `var flow`, `var role := "host"`): `apply_state(state)` показывает игроков
+  (подпись/цвет/готовность/метка хоста), адрес и порт (`get_address_text()`), статус и
+  предупреждение об автодетекте; кнопки хоста «Начать игру»/«Закрыть лобби», переключатель
+  таймера, выбор свободного цвета; для гостя «Готов»/«Не готов», цвет и «Выйти».
+  Геттеры для тестов: `get_title_text()`, `get_status_text()`, `get_address_text()`,
+  `get_start_button()`, `get_close_button()`, `get_ready_button()`, `get_leave_button()`,
+  `get_timer_toggle()`, `get_color_button(id)`, `gameplay()`.
+* `godot/screens/network_join.gd` — экран подключения гостя (`app`, `flow`): список
+  найденных лобби (до 6 кнопок, `games_changed` → `_on_games_changed`), ручной ввод
+  IPv4+порта (`LineEdit`), кнопка «Подключиться», «Назад», статус ошибок/таймаута
+  (`_on_join_failed`). Геттеры: `get_status_text()`, `get_ip_field()`, `get_port_field()`,
+  `get_connect_button()`, `get_back_button()`, `get_game_buttons()`,
+  `get_list_label_text()`.
+* Тесты: `godot/tests/run_rules_checks.gd` — `HostRulesAdapter` против фейкового
+  `SessionClient` (FIFO, один запрос в полёте, приоритетный snapshot, очистка очереди,
+  разбор гонок `invalid_state`/`invalid_params`, desync) и `SessionClient` v2 против
+  фейкового supervisor (hello v2, `coop.*`, рост seq, приоритет snapshot, busy,
+  отбрасывание очереди при `create_coop`), плюс короткий прогон против реального Go
+  sidecar. `run_multiplayer_checks.gd` покрывает `NetworkSession`, `NetworkWorld`,
+  экраны, цикл 23 уровней через сессию и бюджеты (размеры снимка/ввода и p95 тика/
+  применения), `run_lan_e2e_checks.gd` — сквозной сценарий двух App с реальным ENet и Go,
+  `run_lan_23levels_checks.gd` — ускоренное прохождение всех 23 уровней. Все наборы
+  входят в `tools/test.sh`.
+
+* `App.request_network_create()/request_network_join()` подключены к кнопкам
+  «Создать игру»/«Подключиться» в настройках: при наличии одиночной партии сначала
+  показывается подтверждение, затем одиночный мир и sidecar закрываются, создаётся
+  `NetworkFlow` (хост — отдельный Go-процесс; гость — без сетевого sidecar) и
+  открывается экран лобби или подключения. Хост ставит паузу/завершает матч для всех,
+  гость может только выйти. Итоговая таблица кооператива показывается
+  `ResultScreen.configure_coop()` и сохраняется после закрытия ENet; после «В меню»
+  flow и сетевые ресурсы освобождаются, одиночная игра снова запускается.
+
+### 7.5. Контент: палитры и `build_info.json`
+
+* `internal/content/palette.go` — `CatPalette{ID,Title,Shadow,Main,Light}`,
+  `DefaultPalettes()` (6 штук в фиксированном порядке), `PaletteOrange = "orange"`.
+  Реколор: три тона шерсти по роли заменяются точечно (индексная замена), контур
+  `#222034`, крем `#D8BBA7`, альфа-маска и силуэт не меняются. Выход — PNG color type 3,
+  `image.Paletted`, ровно 6 записей палитры (transparent, outline, cream, shadow, main,
+  light), bit depth ≤ 8; полупрозрачные пиксели и неизвестные непрозрачные цвета
+  источника — ошибка сборки. Генерируются 5 новых палитр × 48 кадров = 240 PNG в
+  `godot/assets/tilesets/cat/<id>/cat_{idle,walk}N.png`; orange переиспользует старые
+  `cat_*`.
+* `internal/content/buildinfo.go` — `BuildInfo{Schema, ContentVersion,
+  ContentFingerprint, AppBuildID}`, `NewBuildInfo(fingerprint, source)`,
+  `ValidateBuildInfo`, `AppBuildID(source)` = `<AppVersion>+protocol.<ProtocolVersion>+<commit>`
+  (без ОС/бинарника). Fingerprint — SHA-256 по отсортированному списку пар
+  «логический путь + SHA-256 содержимого» для `content/gameplay.json`,
+  `content/manifest.json`, всех `content/levels/*.json` и всех выходных ассетов
+  (`assets/**`, включая 240 PNG палитр). Слои/миникарты, `.import`/`.uid` и сам
+  `build_info.json` в хеш не входят. Генерируются `godot/content/build_info.json` и
+  `internal/content/embedded/build_info.json`; `EmbeddedBuildInfo()` читает встроенную
+  копию; `CheckOutputs`/`WriteOutputs`/`-check` проверяют/пишут оба файла.
+* `Output.Assets` включает сгенерированные PNG (321 ассет всего: 81 исходный + 240
+  палитр). `WriteOutputs` больше не удаляет `*.import`/`*.uid` в управляемых каталогах
+  (синхронизирует только управляемые файлы), поэтому `sonya-convert -check` совместим с
+  `godot --import`.
+* Тесты: `internal/content/palette_test.go` (все 6×48 кадров: размер, индексированный
+  PNG, альфа-маска, контур/крем, набор цветов; 240 файлов; `gameplay.player.palettes`;
+  golden hitboxes; детерминизм и чувствительность fingerprint; build_info) и
+  обновлённые тесты конвертера/выходов/golden.

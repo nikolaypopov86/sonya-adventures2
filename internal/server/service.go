@@ -1,6 +1,6 @@
 // Package server implements the JSON Lines sidecar service: one active game
-// session, the session.command seq cache, snapshots and the stdin/stdout loop
-// with its real-time ticker.
+// session (solo or cooperative), the command seq cache, snapshots and the
+// stdin/stdout loop with its real-time ticker.
 package server
 
 import (
@@ -23,6 +23,10 @@ type Options struct {
 	Rules        game.Rules
 	Version      string        // e.g. "0.2.0", reported by hello
 	TickInterval time.Duration // 0 -> time.Second/60
+	// ContentFingerprint and AppBuildID are reported by hello (v2). The host
+	// compares them with its own build info before allowing LAN play.
+	ContentFingerprint string
+	AppBuildID         string
 }
 
 // Service processes protocol requests. It is safe for concurrent use.
@@ -34,10 +38,26 @@ type Service struct {
 }
 
 // activeSession is the single session currently served plus its seq cache.
+// Exactly one of solo and coop is set.
 type activeSession struct {
-	session *game.Session
+	solo    *game.Session
+	coop    *game.CoopSession
 	lastSeq int64
 	cache   map[int64]cachedResponse
+}
+
+// sessionID returns the id of whichever session is active ("" when none).
+func (a *activeSession) sessionID() string {
+	if a == nil {
+		return ""
+	}
+	if a.solo != nil {
+		return a.solo.ID()
+	}
+	if a.coop != nil {
+		return a.coop.ID()
+	}
+	return ""
 }
 
 // cachedResponse is either a successful command result or an error, exactly
@@ -67,7 +87,12 @@ func (s *Service) Tick(elapsed time.Duration) {
 	if s.active == nil {
 		return
 	}
-	s.active.session.Tick(elapsed.Seconds())
+	if s.active.solo != nil {
+		s.active.solo.Tick(elapsed.Seconds())
+	}
+	if s.active.coop != nil {
+		s.active.coop.Tick(elapsed.Seconds())
+	}
 }
 
 // HandleLine processes exactly one request line (without the trailing
@@ -104,10 +129,10 @@ func (s *Service) handleLine(line []byte) []byte {
 
 	vRaw, present := fields["v"]
 	if !present {
-		return failure(echoID, protocol.CodeVersionUnsupported, "protocol version must be 1")
+		return failure(echoID, protocol.CodeVersionUnsupported, fmt.Sprintf("protocol version must be %d", protocol.Version))
 	}
 	if v, ok := decodeInt(vRaw); !ok || v != protocol.Version {
-		return failure(echoID, protocol.CodeVersionUnsupported, "protocol version must be 1")
+		return failure(echoID, protocol.CodeVersionUnsupported, fmt.Sprintf("protocol version must be %d", protocol.Version))
 	}
 	if !idOK || idVal <= 0 {
 		return failure(echoID, protocol.CodeBadRequest, "id must be a positive integer")
@@ -137,16 +162,24 @@ func (s *Service) handleLine(line []byte) []byte {
 		return s.handleSnapshot(id, params)
 	case protocol.MethodSessionClose:
 		return s.handleClose(id, params)
+	case protocol.MethodCoopCreate:
+		return s.handleCoopCreate(id, params)
+	case protocol.MethodCoopCommand:
+		return s.handleCoopCommand(id, params)
+	case protocol.MethodCoopSnapshot:
+		return s.handleCoopSnapshot(id, params)
 	default:
 		return failure(id, protocol.CodeUnknownMethod, fmt.Sprintf("unknown method %q", method))
 	}
 }
 
 type helloResult struct {
-	Protocol      int      `json:"protocol"`
-	ServerVersion string   `json:"server_version"`
-	Methods       []string `json:"methods"`
-	ContentFormat int      `json:"content_format"`
+	Protocol           int      `json:"protocol"`
+	ServerVersion      string   `json:"server_version"`
+	Methods            []string `json:"methods"`
+	ContentFormat      int      `json:"content_format"`
+	ContentFingerprint string   `json:"content_fingerprint"`
+	AppBuildID         string   `json:"app_build_id"`
 }
 
 type pingResult struct {
@@ -159,8 +192,18 @@ type createResult struct {
 	Events    []game.Event `json:"events"`
 }
 
+type coopCreateResult struct {
+	SessionID string        `json:"session_id"`
+	View      game.CoopView `json:"view"`
+	Events    []game.Event  `json:"events"`
+}
+
 type snapshotResult struct {
 	View game.View `json:"view"`
+}
+
+type coopSnapshotResult struct {
+	View game.CoopView `json:"view"`
 }
 
 type closeResult struct {
@@ -173,10 +216,12 @@ func (s *Service) handleHello(id int64, params json.RawMessage) []byte {
 	}
 	methods := append([]string(nil), protocol.Methods...)
 	return okResponse(id, helloResult{
-		Protocol:      protocol.Version,
-		ServerVersion: s.opts.Version,
-		Methods:       methods,
-		ContentFormat: protocol.ContentFormat,
+		Protocol:           protocol.Version,
+		ServerVersion:      s.opts.Version,
+		Methods:            methods,
+		ContentFormat:      protocol.ContentFormat,
+		ContentFingerprint: s.opts.ContentFingerprint,
+		AppBuildID:         s.opts.AppBuildID,
 	})
 }
 
@@ -209,8 +254,8 @@ func (s *Service) handleCreate(id int64, params json.RawMessage) []byte {
 	}
 	s.next = number
 	s.active = &activeSession{
-		session: session,
-		cache:   make(map[int64]cachedResponse),
+		solo:  session,
+		cache: make(map[int64]cachedResponse),
 	}
 	return okResponse(id, createResult{
 		SessionID: session.ID(),
@@ -233,7 +278,7 @@ func (s *Service) handleCommand(id int64, params json.RawMessage) []byte {
 		return failure(id, protocol.CodeInvalidParams, "session_id must be a string")
 	}
 	act := s.active
-	if act == nil || act.session.ID() != sid {
+	if act == nil || act.solo == nil || act.solo.ID() != sid {
 		return failure(id, protocol.CodeSessionNotFound, fmt.Sprintf("unknown session %q", sid))
 	}
 	seqRaw, present := p["seq"]
@@ -254,7 +299,7 @@ func (s *Service) handleCommand(id int64, params json.RawMessage) []byte {
 	// A new seq is consumed even when its command is malformed or rejected:
 	// the error is cached so that a replay gets the same answer.
 	act.lastSeq = seq
-	result, err := executeCommand(act.session, p["command"])
+	result, err := executeCommand(act.solo, p["command"])
 	if err != nil {
 		code, message := describeError(err)
 		act.cache[seq] = cachedResponse{ok: false, code: code, message: message}
@@ -278,16 +323,242 @@ func (s *Service) handleSnapshot(id int64, params json.RawMessage) []byte {
 	if code != "" {
 		return failure(id, code, message)
 	}
-	return okResponse(id, snapshotResult{View: act.session.View()})
+	return okResponse(id, snapshotResult{View: act.solo.View()})
 }
 
 func (s *Service) handleClose(id int64, params json.RawMessage) []byte {
-	_, code, message := s.sessionFromParams(params)
-	if code != "" {
-		return failure(id, code, message)
+	p, ok := paramsObject(params)
+	if !ok {
+		return failure(id, protocol.CodeInvalidParams, "params must be an object")
+	}
+	raw, present := p["session_id"]
+	if !present {
+		return failure(id, protocol.CodeInvalidParams, "session_id is required")
+	}
+	sid, ok := decodeString(raw)
+	if !ok {
+		return failure(id, protocol.CodeInvalidParams, "session_id must be a string")
+	}
+	if s.active == nil || s.active.sessionID() != sid || s.active.sessionID() == "" {
+		return failure(id, protocol.CodeSessionNotFound, fmt.Sprintf("unknown session %q", sid))
 	}
 	s.active = nil
 	return okResponse(id, closeResult{Closed: true})
+}
+
+// coopSessionFromParams parses {"session_id": "..."} and checks it against
+// the active cooperative session.
+func (s *Service) coopSessionFromParams(params json.RawMessage) (*activeSession, string, string) {
+	p, ok := paramsObject(params)
+	if !ok {
+		return nil, protocol.CodeInvalidParams, "params must be an object"
+	}
+	raw, present := p["session_id"]
+	if !present {
+		return nil, protocol.CodeInvalidParams, "session_id is required"
+	}
+	sid, ok := decodeString(raw)
+	if !ok {
+		return nil, protocol.CodeInvalidParams, "session_id must be a string"
+	}
+	if s.active == nil || s.active.coop == nil || s.active.coop.ID() != sid {
+		return nil, protocol.CodeSessionNotFound, fmt.Sprintf("unknown session %q", sid)
+	}
+	return s.active, "", ""
+}
+
+// handleCoopCreate starts a cooperative session on level 1 with a fresh
+// roster. Like session.create it replaces any currently active session.
+func (s *Service) handleCoopCreate(id int64, params json.RawMessage) []byte {
+	p, ok := paramsObject(params)
+	if !ok {
+		return failure(id, protocol.CodeInvalidParams, "params must be an object")
+	}
+	timerEnabled := false
+	if raw, present := p["timer_enabled"]; present {
+		v, ok := decodeBool(raw)
+		if !ok {
+			return failure(id, protocol.CodeInvalidParams, "timer_enabled must be a boolean")
+		}
+		timerEnabled = v
+	}
+	rawIDs, present := p["player_ids"]
+	if !present {
+		return failure(id, protocol.CodeInvalidParams, "player_ids is required")
+	}
+	trimmedIDs := bytes.TrimSpace(rawIDs)
+	if len(trimmedIDs) == 0 || trimmedIDs[0] != '[' {
+		return failure(id, protocol.CodeInvalidParams, "player_ids must be an array")
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(trimmedIDs, &items); err != nil {
+		return failure(id, protocol.CodeInvalidParams, "player_ids must be an array of integers")
+	}
+	if len(items) == 0 || len(items) > game.MaxCoopPlayers {
+		return failure(id, protocol.CodeInvalidParams,
+			fmt.Sprintf("player_ids must contain between 1 and %d players", game.MaxCoopPlayers))
+	}
+	ids := make([]int, 0, len(items))
+	seen := make(map[int]bool, len(items))
+	for _, raw := range items {
+		v, ok := decodeInt(raw)
+		if !ok || v < 1 || v > int64(game.MaxCoopPlayers) {
+			return failure(id, protocol.CodeInvalidParams,
+				fmt.Sprintf("player_ids must contain integers in 1..%d", game.MaxCoopPlayers))
+		}
+		if seen[int(v)] {
+			return failure(id, protocol.CodeInvalidParams, fmt.Sprintf("player_ids contains duplicate %d", v))
+		}
+		seen[int(v)] = true
+		ids = append(ids, int(v))
+	}
+	if !seen[1] {
+		return failure(id, protocol.CodeInvalidParams, "player_ids must include the host (player 1)")
+	}
+	number := s.next + 1
+	coop, err := game.NewCoopSession(fmt.Sprintf("coop-%d", number), s.opts.Manifest, s.opts.Rules, timerEnabled, ids)
+	if err != nil {
+		return failure(id, protocol.CodeInternal, "cannot create cooperative session: "+err.Error())
+	}
+	s.next = number
+	s.active = &activeSession{
+		coop:  coop,
+		cache: make(map[int64]cachedResponse),
+	}
+	return okResponse(id, coopCreateResult{
+		SessionID: coop.ID(),
+		View:      coop.View(),
+		Events:    []game.Event{},
+	})
+}
+
+// handleCoopCommand applies one cooperative command through the same seq
+// cache as solo commands: replays are idempotent and never re-execute.
+func (s *Service) handleCoopCommand(id int64, params json.RawMessage) []byte {
+	p, ok := paramsObject(params)
+	if !ok {
+		return failure(id, protocol.CodeInvalidParams, "params must be an object")
+	}
+	sidRaw, present := p["session_id"]
+	if !present {
+		return failure(id, protocol.CodeInvalidParams, "session_id is required")
+	}
+	sid, ok := decodeString(sidRaw)
+	if !ok {
+		return failure(id, protocol.CodeInvalidParams, "session_id must be a string")
+	}
+	act := s.active
+	if act == nil || act.coop == nil || act.coop.ID() != sid {
+		return failure(id, protocol.CodeSessionNotFound, fmt.Sprintf("unknown session %q", sid))
+	}
+	seqRaw, present := p["seq"]
+	if !present {
+		return failure(id, protocol.CodeInvalidParams, "seq is required")
+	}
+	seq, ok := decodeInt(seqRaw)
+	if !ok || seq <= 0 {
+		return failure(id, protocol.CodeInvalidParams, "seq must be a positive integer")
+	}
+	if cached, known := act.cache[seq]; known {
+		return replayResponse(id, cached)
+	}
+	if seq <= act.lastSeq {
+		return failure(id, protocol.CodeSeqOutOfOrder,
+			fmt.Sprintf("seq %d is not after last_seq %d and was not cached", seq, act.lastSeq))
+	}
+	act.lastSeq = seq
+	result, err := executeCoopCommand(act.coop, p["command"])
+	if err != nil {
+		code, message := describeError(err)
+		act.cache[seq] = cachedResponse{ok: false, code: code, message: message}
+		return failure(id, code, message)
+	}
+	raw, merr := json.Marshal(result)
+	if merr != nil {
+		code := protocol.CodeInternal
+		message := "failed to encode command result: " + merr.Error()
+		act.cache[seq] = cachedResponse{ok: false, code: code, message: message}
+		return failure(id, code, message)
+	}
+	act.cache[seq] = newCachedSuccess(raw)
+	return okResponse(id, json.RawMessage(raw))
+}
+
+// handleCoopSnapshot returns the current CoopView without mutating anything.
+func (s *Service) handleCoopSnapshot(id int64, params json.RawMessage) []byte {
+	act, code, message := s.coopSessionFromParams(params)
+	if code != "" {
+		return failure(id, code, message)
+	}
+	return okResponse(id, coopSnapshotResult{View: act.coop.View()})
+}
+
+// decodePlayerID reads the mandatory player field of a cooperative command.
+func decodePlayerID(cmd map[string]json.RawMessage) (int, error) {
+	raw, present := cmd["player"]
+	if !present {
+		return 0, paramError("command.player is required")
+	}
+	v, ok := decodeInt(raw)
+	if !ok || v <= 0 || v > int64(math.MaxInt) {
+		return 0, paramError("command.player must be a positive integer")
+	}
+	return int(v), nil
+}
+
+// executeCoopCommand decodes one cooperative command and runs it against the
+// session. All validation happens before the domain call mutates anything.
+func executeCoopCommand(coop *game.CoopSession, raw json.RawMessage) (game.CoopResult, error) {
+	cmd, ok := paramsObject(raw)
+	if !ok {
+		return game.CoopResult{}, paramError("command must be an object")
+	}
+	typeRaw, present := cmd["type"]
+	if !present {
+		return game.CoopResult{}, paramError("command.type is required")
+	}
+	commandType, ok := decodeString(typeRaw)
+	if !ok || commandType == "" {
+		return game.CoopResult{}, paramError("command.type must be a non-empty string")
+	}
+	switch commandType {
+	case protocol.CommandLevelReady:
+		return coop.LevelReady()
+	case protocol.CommandPause:
+		return coop.Pause()
+	case protocol.CommandResume:
+		return coop.Resume()
+	case protocol.CommandPickups:
+		player, err := decodePlayerID(cmd)
+		if err != nil {
+			return game.CoopResult{}, err
+		}
+		pickups, err := decodePickups(cmd)
+		if err != nil {
+			return game.CoopResult{}, err
+		}
+		return coop.Pickups(player, pickups)
+	case protocol.CommandPlayerFell:
+		player, err := decodePlayerID(cmd)
+		if err != nil {
+			return game.CoopResult{}, err
+		}
+		return coop.PlayerFell(player)
+	case protocol.CommandExitReached:
+		player, err := decodePlayerID(cmd)
+		if err != nil {
+			return game.CoopResult{}, err
+		}
+		return coop.ExitReached(player)
+	case protocol.CommandPlayerLeft:
+		player, err := decodePlayerID(cmd)
+		if err != nil {
+			return game.CoopResult{}, err
+		}
+		return coop.PlayerLeft(player)
+	default:
+		return game.CoopResult{}, &commandError{code: protocol.CodeUnknownCommand, message: fmt.Sprintf("unknown command %q", commandType)}
+	}
 }
 
 // sessionFromParams parses {"session_id": "..."} and checks it against the
@@ -305,7 +576,7 @@ func (s *Service) sessionFromParams(params json.RawMessage) (act *activeSession,
 	if !ok {
 		return nil, protocol.CodeInvalidParams, "session_id must be a string"
 	}
-	if s.active == nil || s.active.session.ID() != sid {
+	if s.active == nil || s.active.solo == nil || s.active.solo.ID() != sid {
 		return nil, protocol.CodeSessionNotFound, fmt.Sprintf("unknown session %q", sid)
 	}
 	return s.active, "", ""

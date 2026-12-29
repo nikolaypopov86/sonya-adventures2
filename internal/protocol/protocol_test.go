@@ -7,8 +7,8 @@ import (
 )
 
 func TestVersionConstants(t *testing.T) {
-	if Version != 1 {
-		t.Fatalf("Version = %d, want 1", Version)
+	if Version != 2 {
+		t.Fatalf("Version = %d, want 2", Version)
 	}
 	if ContentFormat != 1 {
 		t.Fatalf("ContentFormat = %d, want 1", ContentFormat)
@@ -52,6 +52,9 @@ func TestMethodConstantsAndHelloList(t *testing.T) {
 		"session.command",
 		"session.snapshot",
 		"session.close",
+		"coop.create",
+		"coop.command",
+		"coop.snapshot",
 	}
 	if !reflect.DeepEqual(Methods, want) {
 		t.Fatalf("Methods = %v, want %v", Methods, want)
@@ -63,6 +66,9 @@ func TestMethodConstantsAndHelloList(t *testing.T) {
 		{MethodSessionCommand, "session.command"},
 		{MethodSessionSnapshot, "session.snapshot"},
 		{MethodSessionClose, "session.close"},
+		{MethodCoopCreate, "coop.create"},
+		{MethodCoopCommand, "coop.command"},
+		{MethodCoopSnapshot, "coop.snapshot"},
 	}
 	for _, p := range pairs {
 		if p.got != p.want {
@@ -90,6 +96,7 @@ func TestCommandConstants(t *testing.T) {
 		{"pickups", CommandPickups, "pickups"},
 		{"player.fell", CommandPlayerFell, "player.fell"},
 		{"exit.reached", CommandExitReached, "exit.reached"},
+		{"player.left", CommandPlayerLeft, "player.left"},
 	}
 	for _, tc := range cases {
 		if tc.got != tc.want {
@@ -100,7 +107,7 @@ func TestCommandConstants(t *testing.T) {
 
 func TestRequestEnvelopeJSON(t *testing.T) {
 	req := Request{
-		V:      1,
+		V:      2,
 		ID:     123,
 		Method: MethodSessionCommand,
 		Params: json.RawMessage(`{"session_id":"run-1","seq":7,"command":{"type":"pickups","coins":2}}`),
@@ -109,16 +116,16 @@ func TestRequestEnvelopeJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("json.Marshal(Request) error = %v", err)
 	}
-	want := `{"v":1,"id":123,"method":"session.command","params":{"session_id":"run-1","seq":7,"command":{"type":"pickups","coins":2}}}`
+	want := `{"v":2,"id":123,"method":"session.command","params":{"session_id":"run-1","seq":7,"command":{"type":"pickups","coins":2}}}`
 	if string(raw) != want {
 		t.Fatalf("Request JSON = %s, want %s", raw, want)
 	}
 	// params is omitted when empty.
-	raw, err = json.Marshal(Request{V: 1, ID: 1, Method: MethodPing})
+	raw, err = json.Marshal(Request{V: 2, ID: 1, Method: MethodPing})
 	if err != nil {
 		t.Fatalf("json.Marshal(Request) error = %v", err)
 	}
-	if string(raw) != `{"v":1,"id":1,"method":"ping"}` {
+	if string(raw) != `{"v":2,"id":1,"method":"ping"}` {
 		t.Fatalf("Request without params JSON = %s", raw)
 	}
 }

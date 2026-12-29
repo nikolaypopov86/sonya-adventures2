@@ -1,6 +1,6 @@
 class_name SessionClient
 extends Node
-## JSONL client for the Go sidecar (protocol v1).
+## JSONL client for the Go sidecar (protocol v2: solo session.* and coop.*).
 ##
 ## One request is in flight at a time, commands are queued FIFO (max 64),
 ## snapshots are dropped unless the client is idle. Every callback and signal
@@ -12,7 +12,7 @@ signal view_received(view: Dictionary)
 signal transport_failed(message: String)
 signal command_rejected(command_type: String, error: Dictionary)
 
-const PROTOCOL_VERSION := 1
+const PROTOCOL_VERSION := 2
 const REQUEST_TIMEOUT_MSEC := 3000
 const HELLO_TIMEOUT_MSEC := 5000
 const QUEUE_LIMIT := 64
@@ -34,6 +34,8 @@ var _init_waiters: Array = []
 var _shutting_down: bool = false
 var _protocol: int = 0
 var _server_version: String = ""
+var _content_fingerprint: String = ""
+var _app_build_id: String = ""
 var _stderr_tail: Array = []
 
 var _pending: Dictionary = {}  # request id -> request dictionary
@@ -72,7 +74,12 @@ func initialize(callback: Callable = Callable()) -> void:
 	if _shutting_down:
 		_shutting_down = false
 	if _initialized and not _failed:
-		_callback(callback, {"protocol": _protocol, "server_version": _server_version}, {})
+		_callback(callback, {
+			"protocol": _protocol,
+			"server_version": _server_version,
+			"content_fingerprint": _content_fingerprint,
+			"app_build_id": _app_build_id,
+		}, {})
 		return
 	if callback.is_valid():
 		_init_waiters.append(callback)
@@ -87,6 +94,8 @@ func initialize(callback: Callable = Callable()) -> void:
 	_last_view = {}
 	_protocol = 0
 	_server_version = ""
+	_content_fingerprint = ""
+	_app_build_id = ""
 	_in_flight_id = 0
 	_pending.clear()
 	_queue.clear()
@@ -181,6 +190,89 @@ func send_snapshot(callback: Callable = Callable()) -> void:
 	})
 
 
+## Creates a cooperative session on the sidecar (LAN host). Replaces any
+## previous session, like create_session, and drops queued commands.
+func create_coop(timer_enabled: bool, player_ids: Array, callback: Callable = Callable()) -> void:
+	if _shutting_down or _failed:
+		_callback(callback, {}, _transport_error())
+		return
+	if not _initialized:
+		_callback(callback, {}, {"code": "not_ready", "message": "session client is not initialized"})
+		return
+	_drop_queued_commands()
+	var req := {
+		"method": "coop.create",
+		"kind": "coop_create",
+		"timer_enabled": timer_enabled,
+		"player_ids": player_ids.duplicate(),
+		"callback": callback,
+		"deadline_ms": 0,
+	}
+	if _in_flight_id == 0 and _queue.is_empty():
+		_send_request(req)
+	else:
+		_queue.append(req)
+
+
+## Sends one cooperative command through the shared seq counter. The caller
+## owns the mutation ordering; the server's seq cache makes replays harmless.
+func send_coop_command(command: Dictionary, callback: Callable = Callable()) -> void:
+	if _shutting_down or _failed:
+		_callback(callback, {}, _transport_error())
+		return
+	if not _initialized or _session_id == "":
+		_callback(callback, {}, {"code": "not_ready", "message": "no active session"})
+		return
+	_seq += 1
+	var req := {
+		"method": "coop.command",
+		"kind": "coop_command",
+		"command_type": "coop." + str(command.get("type", "")),
+		"command": command.duplicate(true),
+		"seq": _seq,
+		"session_id": _session_id,
+		"callback": callback,
+		"deadline_ms": 0,
+		"priority": 0,
+	}
+	if _in_flight_id == 0 and _queue.is_empty():
+		_send_request(req)
+		return
+	if _queue.size() >= QUEUE_LIMIT:
+		_fail_transport("command queue overflow")
+		_callback(callback, {}, {"code": "transport", "message": "command queue overflow"})
+		return
+	_queue.append(req)
+
+
+## Read-only cooperative snapshot with priority over queued mutations: after
+## the in-flight request completes, a queued snapshot is sent before any
+## queued command. It never interrupts an already sent request. At most one
+## snapshot is queued; further calls get "busy" until it is picked up.
+func send_coop_snapshot(callback: Callable = Callable()) -> void:
+	if _shutting_down or _failed:
+		_callback(callback, {}, _transport_error())
+		return
+	if not _initialized or _session_id == "":
+		_callback(callback, {}, {"code": "not_ready", "message": "no active session"})
+		return
+	for req in _queue:
+		if str(req.get("kind", "")) == "coop_snapshot":
+			_callback(callback, {}, {"code": "busy", "message": "coop snapshot already queued"})
+			return
+	var req := {
+		"method": "coop.snapshot",
+		"kind": "coop_snapshot",
+		"callback": callback,
+		"deadline_ms": 0,
+		"priority": 1,
+	}
+	if _in_flight_id == 0 and _queue.is_empty():
+		_send_request(req)
+		return
+	_queue.append(req)
+
+
 func close_session(callback: Callable = Callable()) -> void:
 	if _shutting_down or _failed:
 		_callback(callback, {}, _transport_error())
@@ -235,6 +327,14 @@ func server_version() -> String:
 	return _server_version
 
 
+func content_fingerprint() -> String:
+	return _content_fingerprint
+
+
+func app_build_id() -> String:
+	return _app_build_id
+
+
 func stderr_tail() -> Array:
 	return _stderr_tail.duplicate()
 
@@ -250,6 +350,8 @@ func shutdown() -> void:
 	_session_id = ""
 	_seq = 0
 	_last_view = {}
+	_content_fingerprint = ""
+	_app_build_id = ""
 	var pending := _pending.values()
 	pending.append_array(_queue)
 	_pending.clear()
@@ -299,7 +401,8 @@ func _drop_queued_commands() -> void:
 	var kept: Array = []
 	var dropped: Array = []
 	for req in _queue:
-		if str(req.get("kind", "")) == "command":
+		var qkind := str(req.get("kind", ""))
+		if qkind == "command" or qkind == "coop_command":
 			dropped.append(req)
 		else:
 			kept.append(req)
@@ -313,7 +416,7 @@ func _send_request(req: Dictionary) -> bool:
 		return false
 	var kind := str(req.get("kind", ""))
 	var method := str(req.get("method", ""))
-	if kind == "create":
+	if kind == "create" or kind == "coop_create":
 		_seq = 0
 		_session_id = ""
 	var req_params: Dictionary = {}
@@ -328,7 +431,18 @@ func _send_request(req: Dictionary) -> bool:
 				"seq": int(req.get("seq", 0)),
 				"command": req.get("command", {}),
 			}
-		"snapshot", "close":
+		"coop_create":
+			req_params = {
+				"timer_enabled": bool(req.get("timer_enabled", false)),
+				"player_ids": req.get("player_ids", []),
+			}
+		"coop_command":
+			req_params = {
+				"session_id": str(req.get("session_id", "")),
+				"seq": int(req.get("seq", 0)),
+				"command": req.get("command", {}),
+			}
+		"coop_snapshot", "snapshot", "close":
 			req_params = {"session_id": _session_id}
 		_:
 			req_params = {}
@@ -357,7 +471,14 @@ func _pump() -> void:
 		return
 	_pumping = true
 	while _in_flight_id == 0 and not _queue.is_empty() and not _failed and not _shutting_down:
-		var req: Dictionary = _queue.pop_front()
+		# Priority requests (coop.snapshot) jump ahead of queued mutations;
+		# within one priority the FIFO order is preserved.
+		var best := 0
+		for i in range(1, _queue.size()):
+			if int(_queue[i].get("priority", 0)) > int(_queue[best].get("priority", 0)):
+				best = i
+		var req: Dictionary = _queue[best]
+		_queue.remove_at(best)
 		if not _send_request(req):
 			break
 	_pumping = false
@@ -404,6 +525,8 @@ func _handle_success(req: Dictionary, result: Dictionary) -> void:
 				return
 			_protocol = proto
 			_server_version = str(result.get("server_version", ""))
+			_content_fingerprint = str(result.get("content_fingerprint", ""))
+			_app_build_id = str(result.get("app_build_id", ""))
 			_initialized = true
 			_init_in_progress = false
 			var waiters := _init_waiters.duplicate()
@@ -411,16 +534,13 @@ func _handle_success(req: Dictionary, result: Dictionary) -> void:
 			_callback(cb, result, {})
 			for w in waiters:
 				_callback(w, result, {})
-		"create":
+		"create", "coop_create":
 			_session_id = str(result.get("session_id", ""))
 			_seq = 0
 			_last_view = {}
 			_emit_view(result)
 			_callback(cb, result, {})
-		"command":
-			_emit_view(result)
-			_callback(cb, result, {})
-		"snapshot":
+		"command", "coop_command", "snapshot", "coop_snapshot":
 			_emit_view(result)
 			_callback(cb, result, {})
 		"close":
@@ -438,7 +558,7 @@ func _handle_error(req: Dictionary, error: Dictionary) -> void:
 	if kind == "hello":
 		_fail_transport("handshake failed: %s" % str(error.get("message", error.get("code", ""))))
 		return
-	if kind == "command":
+	if kind == "command" or kind == "coop_command":
 		command_rejected.emit(str(req.get("command_type", "")), error)
 	_callback(cb, {}, error)
 
@@ -461,6 +581,8 @@ func _fail_transport(message: String) -> void:
 	_init_in_progress = false
 	_in_flight_id = 0
 	_session_id = ""
+	_content_fingerprint = ""
+	_app_build_id = ""
 	var pending := _pending.values()
 	pending.append_array(_queue)
 	_pending.clear()

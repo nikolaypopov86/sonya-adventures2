@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
@@ -130,7 +131,9 @@ func writeFakeSource(t *testing.T) string {
 	catImg := image.NewNRGBA(image.Rect(0, 0, 32, 32))
 	for y := 0; y < 32; y++ {
 		for x := 0; x < 32; x++ {
-			catImg.SetNRGBA(x, y, color.NRGBA{R: 200, G: 120, B: 40, A: 255})
+			// A documented source fur tone: the palette pipeline rejects
+			// unknown opaque colors instead of guessing.
+			catImg.SetNRGBA(x, y, color.NRGBA{R: 0xCF, G: 0x65, B: 0x1D, A: 255})
 		}
 	}
 	var catBuf bytes.Buffer
@@ -215,6 +218,7 @@ func TestRunWritesAndCheckPasses(t *testing.T) {
 	for _, rel := range []string{
 		"content/manifest.json",
 		"content/gameplay.json",
+		"content/build_info.json",
 		"content/levels/map_01.json",
 		"content/levels/map_23.json",
 		"content/layers/map_01/01_Background.png",
@@ -222,6 +226,8 @@ func TestRunWritesAndCheckPasses(t *testing.T) {
 		"content/minimap/map_01.png",
 		"content/minimap/map_23.png",
 		"assets/tilesets/mini.png",
+		"assets/tilesets/cat/blue/cat_idle0.png",
+		"assets/tilesets/cat/gold/cat_walk31.png",
 		"assets/fonts/Roboto/Roboto-Bold.ttf",
 		"assets/sounds/jump.wav",
 	} {
@@ -232,7 +238,7 @@ func TestRunWritesAndCheckPasses(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outDir, "assets", "tilesets", "mini.tsx")); !os.IsNotExist(err) {
 		t.Fatalf("tsx file must not be copied (err=%v)", err)
 	}
-	for _, rel := range []string{"manifest.json", "gameplay.json"} {
+	for _, rel := range []string{"manifest.json", "gameplay.json", "build_info.json"} {
 		if _, err := os.Stat(filepath.Join(goOut, rel)); err != nil {
 			t.Fatalf("missing embedded %s: %v", rel, err)
 		}
@@ -247,6 +253,31 @@ func TestRunWritesAndCheckPasses(t *testing.T) {
 	}
 	if string(a) != string(b) {
 		t.Fatal("embedded manifest differs from godot manifest")
+	}
+	// build_info.json is written to both trees with identical bytes and its
+	// embedded copy matches the Godot one; the fingerprint is a 64-char hex.
+	bi, err := os.ReadFile(filepath.Join(outDir, "content", "build_info.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	biEmbedded, err := os.ReadFile(filepath.Join(goOut, "build_info.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(bi) != string(biEmbedded) {
+		t.Fatal("embedded build_info.json differs from godot build_info.json")
+	}
+	var info struct {
+		Schema             int    `json:"schema"`
+		ContentVersion     string `json:"content_version"`
+		ContentFingerprint string `json:"content_fingerprint"`
+		AppBuildID         string `json:"app_build_id"`
+	}
+	if err := json.Unmarshal(bi, &info); err != nil {
+		t.Fatalf("decode build_info.json: %v", err)
+	}
+	if info.Schema != 1 || info.ContentFingerprint == "" || len(info.ContentFingerprint) != 64 || !strings.HasPrefix(info.AppBuildID, "0.2.0+protocol.2") {
+		t.Fatalf("unexpected build_info.json: %+v", info)
 	}
 
 	code, stdout, stderr = runCLI(t, "-src", src, "-out", outDir, "-go-out", goOut, "-check")
@@ -324,6 +355,53 @@ func TestRunWritesAndCheckPasses(t *testing.T) {
 	code, _, stderr = runCLI(t, "-src", src, "-out", outDir, "-go-out", goOut, "-check")
 	if code != 0 {
 		t.Fatalf("check after rewrite exit=%d stderr=%s", code, stderr)
+	}
+
+	// A tampered build_info.json is caught like any other generated file...
+	infoPath := filepath.Join(outDir, "content", "build_info.json")
+	infoOrig, err := os.ReadFile(infoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(infoPath, append(append([]byte(nil), infoOrig...), ' '), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr = runCLI(t, "-src", src, "-out", outDir, "-go-out", goOut, "-check")
+	if code != 1 || !strings.Contains(stderr, "build_info.json") {
+		t.Fatalf("check after build_info tamper exit=%d stderr=%s", code, stderr)
+	}
+	if err := os.WriteFile(infoPath, infoOrig, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// ...and so is a changed or missing generated palette frame.
+	palettePath := filepath.Join(outDir, "assets", "tilesets", "cat", "blue", "cat_idle0.png")
+	paletteOrig, err := os.ReadFile(palettePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(palettePath, []byte("not a png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr = runCLI(t, "-src", src, "-out", outDir, "-go-out", goOut, "-check")
+	if code != 1 || !strings.Contains(stderr, "cat_idle0.png") {
+		t.Fatalf("check after palette tamper exit=%d stderr=%s", code, stderr)
+	}
+	if err := os.WriteFile(palettePath, paletteOrig, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(palettePath); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr = runCLI(t, "-src", src, "-out", outDir, "-go-out", goOut, "-check")
+	if code != 1 || !strings.Contains(stderr, "missing") || !strings.Contains(stderr, "cat_idle0.png") {
+		t.Fatalf("check after palette removal exit=%d stderr=%s", code, stderr)
+	}
+	if err := os.WriteFile(palettePath, paletteOrig, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr = runCLI(t, "-src", src, "-out", outDir, "-go-out", goOut, "-check")
+	if code != 0 {
+		t.Fatalf("check after restoring palette exit=%d stderr=%s", code, stderr)
 	}
 }
 
@@ -519,7 +597,7 @@ func TestRunSyncSource(t *testing.T) {
 			t.Fatalf("sync run did not generate %s: %v", rel, err)
 		}
 	}
-	for _, rel := range []string{"manifest.json", "gameplay.json"} {
+	for _, rel := range []string{"manifest.json", "gameplay.json", "build_info.json"} {
 		if _, err := os.Stat(filepath.Join(goOut, rel)); err != nil {
 			t.Fatalf("sync run did not generate embedded %s: %v", rel, err)
 		}

@@ -75,6 +75,9 @@ type Event struct {
 	Type   string `json:"type"`
 	Level  int    `json:"level,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Player is the player_id a cooperative event refers to. It is omitted
+	// for solo events and for world-wide cooperative events.
+	Player int `json:"player,omitempty"`
 }
 
 // CounterView is a "collected / total" pair for the HUD.

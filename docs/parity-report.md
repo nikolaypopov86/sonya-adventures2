@@ -31,8 +31,13 @@ bash tools/build-server.sh                      godot/bin/sonya-server (darwin/a
 godot --headless --path godot --import          OK
 run_core_checks.gd                              245 passed, 0 failed
 run_world_checks.gd                             1210 assertions, 0 failures, ~11.6 s
+run_net_checks.gd                               317 passed, 0 failed, 0 skipped
+run_rules_checks.gd                             1082 passed, 0 failed
+run_multiplayer_checks.gd                       1016 passed, 0 failed
+run_lan_e2e_checks.gd                           95 passed, 0 failed
+run_lan_23levels_checks.gd                      225 passed, 0 failed
 run_all.gd                                      74 passed, 0 failed
-capture_screens.gd (windowed 1440x960)          8 screenshots
+capture_screens.gd (windowed 1440x960)          13 screenshots
 ```
 
 Покрытие Go: `internal/game` 96.6%, `internal/server` 94.0%. Единственные ERROR-строки в
@@ -258,6 +263,11 @@ Pymunk-тело игрока создавалось один раз по кад�
 | [03_gameplay_minimap.png](screenshots/03_gameplay_minimap.png) | миникарта по N (сверху справа) |
 | [04_gameplay_score.png](screenshots/04_gameplay_score.png) | HUD после сбора монет |
 | [05_main_menu_continue.png](screenshots/05_main_menu_continue.png) | меню с «Продолжить» после паузы |
-| [06_preferences.png](screenshots/06_preferences.png) | настройки: громкости, таймер, fullscreen, VSync |
+| [06_preferences.png](screenshots/06_preferences.png) | настройки: громкости, таймер, fullscreen, VSync, цвет кошки и сетевой раздел |
 | [07_game_over.png](screenshots/07_game_over.png) | поражение с причиной и счётом |
 | [08_gameplay_level2.png](screenshots/08_gameplay_level2.png) | уровень 2 (зимний tileset), HUD |
+| [09_player_name_dialog.png](screenshots/09_player_name_dialog.png) | модальный диалог «Имя персонажа» поверх настроек |
+| [10_lobby_named_host.png](screenshots/10_lobby_named_host.png) | лобби хоста с выбранным именем до подключения гостя |
+| [11_lobby_named_guest.png](screenshots/11_lobby_named_guest.png) | лобби гостя: имена обоих игроков, цвета и готовность |
+| [12_gameplay_network_guest.png](screenshots/12_gameplay_network_guest.png) | сетевой матч глазами гостя: HUD с именами и теги над кошками |
+| [13_result_network_guest.png](screenshots/13_result_network_guest.png) | итоговая таблица сетевого матча с именами игроков |

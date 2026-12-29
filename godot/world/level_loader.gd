@@ -71,7 +71,10 @@ func _sprite_texture(entry: Dictionary, what: String) -> Texture2D:
 	return Tex.make_atlas(base, sprite.get("region", []))
 
 
-func build(level: Dictionary, gameplay: Dictionary) -> bool:
+## Builds the level nodes. palette_id selects the player's sprite palette;
+## create_player=false lets the network world create its own roster of cats
+## (the solo world keeps the default single player).
+func build(level: Dictionary, gameplay: Dictionary, palette_id: String = "orange", create_player: bool = true) -> bool:
 	error_message = ""
 	if typeof(level) != TYPE_DICTIONARY or level.is_empty():
 		return _fail("level data is missing or invalid")
@@ -287,13 +290,16 @@ func build(level: Dictionary, gameplay: Dictionary) -> bool:
 				hearts.append(pk)
 
 	# --- 6. player (added last so it draws above pickups at equal z) ---
-	var p = PlayerScript.new()
-	p.name = "Player"
-	if not p.configure(gameplay, spawn):
-		var perr: String = p.config_error if p.config_error != "" else "player could not be configured"
-		p.free()
-		return _fail(perr)
-	p.z_index = player_z
-	level_root.add_child(p)
-	player = p
+	if create_player:
+		var p = PlayerScript.new()
+		p.name = "Player"
+		if not p.configure(gameplay, spawn, palette_id):
+			var perr: String = p.config_error if p.config_error != "" else "player could not be configured"
+			p.free()
+			return _fail(perr)
+		p.z_index = player_z
+		level_root.add_child(p)
+		player = p
+	else:
+		player = null
 	return true

@@ -11,12 +11,19 @@ const ProcessSupervisorScript := preload("res://app/process_supervisor.gd")
 const SessionClientScript := preload("res://app/session_client.gd")
 const InputRouterScript := preload("res://app/input_router.gd")
 const AudioServiceScript := preload("res://app/audio_service.gd")
+const NetProtocol := preload("res://net/net_protocol.gd")
+const PlayerName := preload("res://net/player_name.gd")
 const GameWorldScript := preload("res://world/game_world.gd")
 const MainMenuScreen := preload("res://screens/main_menu.gd")
 const PreferencesScreen := preload("res://screens/preferences.gd")
 const GameScreenScript := preload("res://screens/game_screen.gd")
 const ResultScreen := preload("res://screens/result_screen.gd")
 const ErrorOverlayScreen := preload("res://screens/error_overlay.gd")
+const NetworkFlowScript := preload("res://app/network_flow.gd")
+const LobbyScreen := preload("res://screens/lobby_screen.gd")
+const NetworkJoinScreen := preload("res://screens/network_join.gd")
+const NetworkPauseScreen := preload("res://screens/network_pause.gd")
+const PlayerNameDialogScript := preload("res://screens/player_name_dialog.gd")
 
 const UI_LAYER := 20
 const SNAPSHOT_INTERVAL := 0.1
@@ -28,6 +35,7 @@ var input_router = null       # InputRouter
 var audio = null              # AudioService
 var preferences: Dictionary = {}
 var supervisor = null         # ProcessSupervisor
+var network_flow = null       # NetworkFlow (LAN host/guest), created on demand
 
 var active_world: Node:
 	get:
@@ -55,6 +63,12 @@ var _last_view: Dictionary = {}
 var _snapshot_accum: float = 0.0
 var _shutdown_done: bool = false
 var _last_error_message: String = ""
+var _network_game_active: bool = false
+var _network_confirm_dialog: ConfirmationDialog = null
+var _network_confirm_action: Callable = Callable()
+var _player_name_dialog = null
+var _pending_network_mode := ""
+var _player_name_edit_callback: Callable = Callable()
 
 
 func _ready() -> void:
@@ -179,6 +193,8 @@ func get_last_error_message() -> String:
 func start_new_game() -> void:
 	if _starting_new_game:
 		return
+	if network_flow != null and is_instance_valid(network_flow):
+		_cleanup_network_flow()
 	input_router.reset()
 	_starting_new_game = true
 	_new_game_pending = true
@@ -229,12 +245,16 @@ func open_preferences() -> void:
 func open_main_menu() -> void:
 	if _active_world != null:
 		return
+	if network_flow != null and is_instance_valid(network_flow):
+		_cleanup_network_flow()
 	input_router.reset()
 	_show_main_menu()
 
 
 func quit_game() -> void:
 	audio.stop_music()
+	if network_flow != null and is_instance_valid(network_flow):
+		network_flow.shutdown()
 	_teardown_worlds()
 	_shutdown_transport()
 	get_tree().quit()
@@ -268,6 +288,34 @@ func set_music_volume(v: float) -> void:
 	preferences["music_volume"] = value
 	if audio != null:
 		audio.set_music_volume(value)
+
+
+## Selected cat palette (validated against the content palette list). Unknown
+## ids fall back to orange; the choice applies to new solo and network games,
+## never to an already running one.
+func palette_id() -> String:
+	var wanted := str(preferences.get("cat_palette", "orange"))
+	return wanted if _is_valid_palette(wanted) else "orange"
+
+
+func set_cat_palette(id: String) -> void:
+	var wanted := id
+	if not _is_valid_palette(wanted):
+		wanted = "orange"
+	preferences["cat_palette"] = wanted
+
+
+func _is_valid_palette(id: String) -> bool:
+	var pl = _gameplay.get("player", {})
+	if typeof(pl) != TYPE_DICTIONARY:
+		return id == "orange"
+	var palettes = pl.get("palettes", [])
+	if typeof(palettes) != TYPE_ARRAY or palettes.is_empty():
+		return id == "orange"
+	for entry in palettes:
+		if typeof(entry) == TYPE_DICTIONARY and str(entry.get("id", "")) == id:
+			return true
+	return false
 
 
 func apply_fullscreen(enabled: bool) -> void:
@@ -388,7 +436,7 @@ func _build_world(level: int, view: Dictionary) -> void:
 	_active_world = world
 	# configure() may be called before the node enters the tree; the world builds
 	# in _ready(), after the parameters are stored.
-	world.configure(catalog, level, session_client, input_router, audio, view)
+	world.configure(catalog, level, session_client, input_router, audio, view, palette_id())
 	if _active_world != world or not is_instance_valid(world):
 		_build_in_progress = false
 		return
@@ -545,6 +593,7 @@ func _build_ui_layer() -> void:
 
 
 func _replace_ui_screen(screen: Control, kind: String) -> void:
+	_close_player_name_dialog(false)
 	if _current_screen != null and is_instance_valid(_current_screen):
 		if _current_screen.get_parent() == _screen_host:
 			_screen_host.remove_child(_current_screen)
@@ -558,6 +607,7 @@ func _replace_ui_screen(screen: Control, kind: String) -> void:
 
 
 func _clear_ui_screen() -> void:
+	_close_player_name_dialog(false)
 	if _current_screen != null and is_instance_valid(_current_screen):
 		if _current_screen.get_parent() == _screen_host:
 			_screen_host.remove_child(_current_screen)
@@ -671,10 +721,436 @@ func _shutdown_transport() -> void:
 	if _shutdown_done:
 		return
 	_shutdown_done = true
+	if network_flow != null and is_instance_valid(network_flow):
+		network_flow.shutdown()
+		network_flow.queue_free()
+		network_flow = null
 	if session_client != null:
 		session_client.shutdown()
 	if supervisor != null:
 		supervisor.stop()
+
+
+# ---------------------------------------------------------------------------
+# LAN multiplayer (NetworkFlow owns transport, session, rules adapter, world)
+# ---------------------------------------------------------------------------
+
+
+func request_network_create() -> void:
+	_request_network_mode("create")
+
+
+func request_network_join() -> void:
+	_request_network_mode("join")
+
+
+## Returns the last valid name stored for this session, or "" if there is none.
+func get_player_name() -> String:
+	var result: Dictionary = PlayerName.validate(str(preferences.get("player_name", "")))
+	return str(result.get("name", "")) if bool(result.get("ok", false)) else ""
+
+
+func get_player_name_dialog():
+	return _player_name_dialog
+
+
+## Opens the same name dialog over the join screen for pre-connection editing.
+## The optional callback receives the normalized new name.
+func request_player_name_edit(on_changed: Callable = Callable()) -> bool:
+	if _overlay_active or _network_game_active or _starting_new_game or _player_name_dialog != null:
+		return false
+	_pending_network_mode = ""
+	_player_name_edit_callback = on_changed
+	_open_player_name_dialog(get_player_name())
+	return true
+
+
+func _request_network_mode(mode: String) -> void:
+	if _overlay_active or _network_game_active or _starting_new_game or _player_name_dialog != null:
+		return
+	if has_paused_run():
+		_ask_network_confirmation(
+			"Сетевая игра закроет одиночную партию. Продолжить?",
+			func() -> void: _prompt_network_mode_name(mode))
+		return
+	_prompt_network_mode_name(mode)
+
+
+func _ask_network_confirmation(text: String, action: Callable) -> void:
+	if _network_confirm_dialog == null:
+		_network_confirm_dialog = ConfirmationDialog.new()
+		_network_confirm_dialog.name = "NetworkConfirm"
+		_network_confirm_dialog.title = "Сетевая игра"
+		_network_confirm_dialog.ok_button_text = "Продолжить"
+		_network_confirm_dialog.cancel_button_text = "Отмена"
+		_network_confirm_dialog.confirmed.connect(confirm_network_transition)
+		add_child(_network_confirm_dialog)
+	_network_confirm_dialog.dialog_text = text
+	_network_confirm_action = action
+	_network_confirm_dialog.popup_centered()
+
+
+## Confirms the pending "network game will close the solo run" dialog.
+func confirm_network_transition() -> void:
+	if _network_confirm_dialog != null:
+		_network_confirm_dialog.hide()
+	var action := _network_confirm_action
+	_network_confirm_action = Callable()
+	if action.is_valid():
+		action.call()
+
+
+func get_network_confirm_dialog() -> ConfirmationDialog:
+	return _network_confirm_dialog
+
+
+func _prompt_network_mode_name(mode: String) -> void:
+	if _overlay_active or _network_game_active or _starting_new_game or _player_name_dialog != null:
+		return
+	_pending_network_mode = mode
+	_player_name_edit_callback = Callable()
+	_open_player_name_dialog(get_player_name())
+
+
+func _open_player_name_dialog(initial_name: String) -> void:
+	if _player_name_dialog != null and is_instance_valid(_player_name_dialog):
+		return
+	var dialog = PlayerNameDialogScript.new()
+	dialog.name = "PlayerNameDialog"
+	_screen_host.add_child(dialog)
+	dialog.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dialog.submitted.connect(_on_player_name_submitted)
+	dialog.cancelled.connect(_on_player_name_cancelled)
+	_player_name_dialog = dialog
+	dialog.open_dialog(initial_name, _gameplay)
+
+
+func _on_player_name_submitted(name: String) -> void:
+	var result: Dictionary = PlayerName.validate(name)
+	var mode := _pending_network_mode
+	var callback := _player_name_edit_callback
+	_pending_network_mode = ""
+	_player_name_edit_callback = Callable()
+	_close_player_name_dialog(false, false)
+	if not bool(result.get("ok", false)):
+		if mode != "":
+			_prompt_network_mode_name(mode)
+		return
+	var normalized := str(result.get("name", ""))
+	preferences["player_name"] = normalized
+	if mode == "create" or mode == "join":
+		_open_network_mode(mode, normalized)
+	elif callback.is_valid():
+		callback.call(normalized)
+
+
+func _on_player_name_cancelled() -> void:
+	_pending_network_mode = ""
+	_player_name_edit_callback = Callable()
+	_close_player_name_dialog(false, false)
+
+
+## Closes and frees the dialog. clear_context=false is used by the signal
+## handlers, which have already captured the pending action.
+func _close_player_name_dialog(restore_focus: bool = true, clear_context: bool = true) -> void:
+	if clear_context:
+		_pending_network_mode = ""
+		_player_name_edit_callback = Callable()
+	var dialog = _player_name_dialog
+	_player_name_dialog = null
+	if dialog != null and is_instance_valid(dialog):
+		if dialog.has_method("close_dialog"):
+			dialog.close_dialog(restore_focus)
+		var parent = dialog.get_parent()
+		if parent != null:
+			parent.remove_child(dialog)
+		dialog.queue_free()
+
+
+func _open_network_mode(mode: String, player_name: String = "") -> void:
+	var name_result: Dictionary = PlayerName.validate(player_name)
+	if not bool(name_result.get("ok", false)):
+		_prompt_network_mode_name(mode)
+		return
+	var normalized_name := str(name_result.get("name", ""))
+	preferences["player_name"] = normalized_name
+	_prepare_for_network_mode()
+	_clear_ui_screen()
+	_ensure_network_flow()
+	if mode == "create":
+		var port := int(preferences.get("network_port", 45454))
+		if port < 1 or port > 65535:
+			port = 45454
+		var res: Dictionary = network_flow.create_lobby(
+			port,
+			bool(preferences.get("timer_enabled", false)),
+			NetProtocol.DEFAULT_DISCOVERY_PORT,
+			true,
+			normalized_name
+		)
+		if not bool(res.get("ok", false)):
+			if str(res.get("error", "")) == "port_in_use":
+				_show_error_overlay("Порт %d занят. Измените порт для создания игры в настройках и попробуйте снова." % port)
+			else:
+				_show_error_overlay("Не удалось создать лобби")
+			return
+		_show_lobby_screen()
+	else:
+		_show_network_join_screen()
+
+
+func _prepare_for_network_mode() -> void:
+	# Close the paused/active solo run and stop the solo sidecar; the network
+	# host owns its own Go process, the guest runs none for the network match.
+	input_router.reset()
+	_teardown_worlds()
+	_starting_new_game = false
+	_new_game_pending = false
+	_build_in_progress = false
+	_level_ready_pending = false
+	_pausing_requested = false
+	_snapshot_accum = 0.0
+	_last_status = ""
+	_last_view = {}
+	audio.stop_music()
+	if session_client != null:
+		session_client.shutdown()
+	if supervisor != null:
+		supervisor.stop()
+
+
+func _ensure_network_flow() -> void:
+	if network_flow != null and is_instance_valid(network_flow):
+		return
+	network_flow = NetworkFlowScript.new()
+	network_flow.name = "NetworkFlow"
+	add_child(network_flow)
+	network_flow.setup(self)
+	network_flow.lobby_changed.connect(_on_network_lobby_changed)
+	network_flow.world_ready.connect(_on_network_world_ready)
+	network_flow.match_running.connect(_on_network_match_running)
+	network_flow.paused_for_ui.connect(_on_network_paused)
+	network_flow.resumed_for_ui.connect(_on_network_resumed)
+	network_flow.match_result_for_ui.connect(_on_network_result)
+	network_flow.network_error.connect(_on_network_error)
+	network_flow.flow_closed.connect(_on_network_flow_closed)
+
+
+func _cleanup_network_flow() -> void:
+	if network_flow != null and is_instance_valid(network_flow):
+		if _game_screen != null and is_instance_valid(_game_screen):
+			_game_screen.detach_world()
+		network_flow.shutdown()
+		network_flow.queue_free()
+		network_flow = null
+	_network_game_active = false
+	_dispose_game_screen()
+
+
+func _show_lobby_screen() -> void:
+	if network_flow == null:
+		return
+	audio.stop_music()
+	input_router.reset()
+	var screen = LobbyScreen.new()
+	screen.app = self
+	screen.flow = network_flow
+	_replace_ui_screen(screen, "lobby")
+
+
+func _show_network_join_screen() -> void:
+	if network_flow == null:
+		return
+	audio.stop_music()
+	input_router.reset()
+	var screen = NetworkJoinScreen.new()
+	screen.app = self
+	screen.flow = network_flow
+	_replace_ui_screen(screen, "network_join")
+
+
+func _on_network_lobby_changed(state: Dictionary) -> void:
+	if network_flow == null:
+		return
+	# The match returned to the lobby (first start cancelled): drop any
+	# loading world and the pause/leave overlay, then show the lobby again.
+	if network_flow.get_phase() == "LOBBY":
+		_network_game_active = false
+		if _game_screen != null and is_instance_valid(_game_screen):
+			_game_screen.detach_world()
+		_dispose_game_screen()
+		if _current_screen_kind != "lobby":
+			_show_lobby_screen()
+			return
+		if _current_screen != null and _current_screen.has_method("apply_state"):
+			_current_screen.apply_state(state)
+		return
+	if _current_screen_kind == "network_join":
+		var joined := false
+		if network_flow.get_session() != null:
+			joined = int(network_flow.get_session().get_local_player_id()) > 0
+		if joined:
+			_show_lobby_screen()
+			return
+	elif _current_screen_kind == "lobby" and _current_screen != null and _current_screen.has_method("apply_state"):
+		_current_screen.apply_state(state)
+
+
+func _on_network_world_ready(world, _level: int) -> void:
+	if world == null or not is_instance_valid(world):
+		return
+	_network_game_active = true
+	_clear_ui_screen()
+	_ensure_game_screen()
+	_game_screen.attach_world(world)
+	audio.play_music()
+
+
+func _on_network_match_running() -> void:
+	_network_game_active = true
+	if _current_screen_kind == "lobby" or _current_screen_kind == "network_join":
+		_clear_ui_screen()
+
+
+func _on_network_paused() -> void:
+	if not _network_game_active or network_flow == null:
+		return
+	_show_network_pause(true)
+
+
+func _on_network_resumed() -> void:
+	if _current_screen_kind == "network_pause":
+		_clear_ui_screen()
+
+
+func _show_network_pause(guest_paused: bool = true) -> void:
+	if network_flow == null:
+		return
+	var is_host: bool = str(network_flow.get_mode()) == "host"
+	var screen = NetworkPauseScreen.new()
+	screen.app = self
+	screen.configure(network_flow, is_host, guest_paused)
+	_replace_ui_screen(screen, "network_pause")
+
+
+func hide_network_pause() -> void:
+	if _current_screen_kind == "network_pause":
+		_clear_ui_screen()
+
+
+func network_pause_resume() -> void:
+	if network_flow == null or not is_instance_valid(network_flow):
+		return
+	var phase: String = network_flow.get_phase()
+	if phase == "PAUSED":
+		network_flow.host_resume()
+	elif phase == "STARTING" or phase == "LOADING_NEXT":
+		# During loading there is no shared pause: the overlay only asks
+		# whether to abort the match. "Продолжить" cancels the question.
+		hide_network_pause()
+
+
+func network_pause_abort() -> void:
+	if network_flow != null and is_instance_valid(network_flow):
+		network_flow.host_abort_match("host_aborted")
+
+
+func network_pause_leave() -> void:
+	if network_flow != null and is_instance_valid(network_flow):
+		network_flow.guest_leave()
+
+
+func _on_network_result(kind: String, reason: String, players: Array) -> void:
+	_network_game_active = false
+	audio.stop_music()
+	input_router.reset()
+	var heading := ""
+	var reason_text := ""
+	match kind:
+		"victory":
+			heading = "Ура! Все приключения пройдены!"
+			reason_text = ""
+		"game_over":
+			if reason == "time_up":
+				heading = "Время вышло"
+				reason_text = "Закончилось время"
+			else:
+				heading = "Все кошки выбыли"
+				reason_text = "Закончились жизни"
+		"cancelled":
+			heading = "Матч прерван хозяином"
+			match reason:
+				"host_error":
+					reason_text = "Ошибка у хозяина"
+				"host_build_failed":
+					reason_text = "Хозяин не смог загрузить уровень"
+				"host_closed":
+					reason_text = "Хозяин закрыл игру"
+				"desync":
+					reason_text = "Ошибка синхронизации"
+				_:
+					reason_text = ""
+		_:
+			heading = "Матч завершён"
+			reason_text = reason
+	var local_id := 1
+	if network_flow != null and network_flow.get_session() != null:
+		local_id = int(network_flow.get_session().get_local_player_id())
+		if local_id <= 0:
+			local_id = 1
+	var screen = ResultScreen.new()
+	screen.app = self
+	screen.configure_coop(heading, reason_text, players, local_id)
+	_replace_ui_screen(screen, "result")
+
+
+func _on_network_error(message: String) -> void:
+	_show_error_overlay(message)
+
+
+func _on_network_flow_closed(_reason: String) -> void:
+	# Keep the flow object alive briefly for the graceful transport close and
+	# final delivery; it is cleaned on the next open_main_menu/start_new_game
+	# or on application quit. When a result table is on screen (the host's
+	# transport closes right after the guest acks), the table stays visible
+	# until the player presses "В меню"; otherwise return to the main menu.
+	_network_game_active = false
+	if _game_screen != null and is_instance_valid(_game_screen):
+		_game_screen.detach_world()
+	_dispose_game_screen()
+	if _current_screen_kind == "result":
+		return
+	audio.stop_music()
+	input_router.reset()
+	_clear_ui_screen()
+	_show_main_menu()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _network_game_active or network_flow == null:
+		return
+	if event.is_action_pressed("back") or event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_on_network_back_requested()
+
+
+func _on_network_back_requested() -> void:
+	var phase: String = network_flow.get_phase() if network_flow != null else "CLOSED"
+	var is_host: bool = network_flow != null and str(network_flow.get_mode()) == "host"
+	if is_host:
+		if phase == "RUNNING":
+			network_flow.host_pause()
+		elif phase == "PAUSED":
+			_show_network_pause(true)
+		elif phase == "STARTING" or phase == "LOADING_NEXT":
+			# Pause is not available while a level is loading; ask whether to
+			# abort the match for everyone instead.
+			_show_network_pause(true)
+	else:
+		if phase == "PAUSED":
+			_show_network_pause(true)
+		elif phase == "RUNNING":
+			_show_network_pause(false)
 
 
 func _default_preferences() -> Dictionary:
@@ -690,4 +1166,7 @@ func _default_preferences() -> Dictionary:
 		"timer_enabled": bool(rules.get("default_timer_enabled", false)),
 		"fullscreen": true,
 		"vsync": true,
+		"cat_palette": "orange",
+		"network_port": 45454,
+		"player_name": "",
 	}
