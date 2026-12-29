@@ -15,8 +15,33 @@ const LoopbackTransport := preload("res://net/loopback_transport.gd")
 const EnetTransport := preload("res://net/enet_transport.gd")
 const LanDiscovery := preload("res://net/lan_discovery.gd")
 const PlayerName := preload("res://net/player_name.gd")
+const LanSecurity := preload("res://net/lan_security.gd")
+const LanIdentityClient := preload("res://net/lan_identity_client.gd")
 
 const WATCHDOG_SECONDS := 90.0
+
+# Test-only fixture: a compact ECDSA P-256 self-signed certificate and key.
+# The lobby fixture is RSA-2048, so "lobby cert + this cert" fits the 2048-byte
+# identity response limit and reproduces the former PEM-bundle trust bypass.
+const ATTACKER_KEY_PEM := """-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgKswvG+wbyJz3lNAL
+4JfqxdoqcFhhglSYTvKwZdICoIihRANCAAS6LYsJd/oojqY8s9DkALEGnZpYvKLO
+QsmwZBSvcl43jVqi1z7G3sR/ICl4bJwC+otnbwz17pnAjq9EHMmd/RE7
+-----END PRIVATE KEY-----
+"""
+const ATTACKER_CERT_PEM := """-----BEGIN CERTIFICATE-----
+MIIBsjCCAVigAwIBAgIUFpH9KQWKTuoEGKM2Swp8WkbJNpQwCgYIKoZIzj0EAwIw
+GTEXMBUGA1UEAwwOc29ueWEtbGFuLWhvc3QwHhcNMjYxMjI5MjAyODExWhcNMzYx
+MjI2MjAyODExWjAZMRcwFQYDVQQDDA5zb255YS1sYW4taG9zdDBZMBMGByqGSM49
+AgEGCCqGSM49AwEHA0IABLotiwl3+iiOpjyz0OQAsQadmli8os5CybBkFK9yXjeN
+WqLXPsbexH8gKXhsnAL6i2dvDPXumcCOr0QcyZ39ETujfjB8MB0GA1UdDgQWBBT/
+g9UOop30+CsivZCaWGMpflJKOTAfBgNVHSMEGDAWgBT/g9UOop30+CsivZCaWGMp
+flJKOTAZBgNVHREEEjAQgg5zb255YS1sYW4taG9zdDAPBgNVHRMBAf8EBTADAQH/
+MA4GA1UdDwEB/wQEAwIChDAKBggqhkjOPQQDAgNIADBFAiBjMBHvFRWiAxEPs5TG
+DAnsn9vmLW8Q78cRd8FEcCwYrQIhAI4ZwcQXlQs/szGxUrBEiYPkeLnqU1reK58m
+GShjhkCT
+-----END CERTIFICATE-----
+"""
 
 var _passed := 0
 var _failed := 0
@@ -42,6 +67,7 @@ func _run() -> void:
 	_test_input_mask()
 	_test_snapshot()
 	_test_compat()
+	_test_lan_security()
 	_test_loopback_handshake()
 	_test_loopback_channels()
 	_test_loopback_fault_injection()
@@ -50,7 +76,9 @@ func _run() -> void:
 	await _test_enet_smoke()
 	_test_discovery_records()
 	_test_discovery_protocol()
+	_test_discovery_browser_parsing()
 	await _test_discovery_sockets()
+	await _test_identity_sockets()
 	_finish()
 
 
@@ -123,7 +151,7 @@ func _valid_snapshot() -> Dictionary:
 
 
 func _test_protocol() -> void:
-	_check_eq(Protocol.LAN_PROTOCOL, 1, "protocol: LAN_PROTOCOL is 1")
+	_check_eq(Protocol.LAN_PROTOCOL, 2, "protocol: LAN_PROTOCOL is 2 (encrypted-only)")
 	_check_eq(Protocol.SNAPSHOT_SCHEMA, 1, "protocol: SNAPSHOT_SCHEMA is 1")
 	_check_eq(Protocol.CH_CONTROL, 0, "protocol: control channel is 0")
 	_check_eq(Protocol.CH_FAST, 1, "protocol: fast channel is 1")
@@ -201,9 +229,9 @@ func _test_protocol() -> void:
 	}))
 	_check_eq(Protocol.as_int(jump.get("event_id", null)), 77, "protocol: JSON round-trip jump event_id reads as int")
 	var join: Dictionary = Protocol.decode(Protocol.encode("join_request", {
-		"protocol": 1, "app_build_id": "b", "content_fingerprint": "f", "preferred_color": "blue",
+		"protocol": 2, "app_build_id": "b", "content_fingerprint": "f", "preferred_color": "blue",
 	}))
-	_check_eq(Protocol.as_int(join.get("protocol", null)), 1, "protocol: JSON round-trip join_request protocol reads as int")
+	_check_eq(Protocol.as_int(join.get("protocol", null)), 2, "protocol: JSON round-trip join_request protocol reads as int")
 	_check_eq(Protocol.as_int("12", -1), -1, "protocol: as_int rejects strings")
 	_check_eq(Protocol.as_int(true, -1), -1, "protocol: as_int rejects booleans")
 	_check_eq(Protocol.as_int(1.5, -1), -1, "protocol: as_int rejects fractional floats")
@@ -330,7 +358,7 @@ func _test_player_name() -> void:
 		"player-name: guest fallback keeps the existing Гость N format")
 
 	var join_fields := {
-		"protocol": 1, "app_build_id": "b", "content_fingerprint": "f",
+		"protocol": 2, "app_build_id": "b", "content_fingerprint": "f",
 		"preferred_color": "blue", "player_name": "  Анна   Мария ",
 	}
 	var join: Dictionary = Protocol.decode(Protocol.encode("join_request", join_fields))
@@ -339,7 +367,7 @@ func _test_player_name() -> void:
 	_check_eq(PlayerName.validated_or(join.get("player_name", null), "Гость 2"), "Анна Мария",
 		"player-name: host normalizes player_name from the wire")
 	var legacy_join: Dictionary = Protocol.decode(Protocol.encode("join_request", {
-		"protocol": 1, "app_build_id": "b", "content_fingerprint": "f", "preferred_color": "blue",
+		"protocol": 2, "app_build_id": "b", "content_fingerprint": "f", "preferred_color": "blue",
 	}))
 	_check(not legacy_join.has("player_name"), "player-name: join_request without player_name stays valid")
 	_check_eq(PlayerName.validated_or(legacy_join.get("player_name", null), PlayerName.fallback_for_player(2)),
@@ -347,10 +375,10 @@ func _test_player_name() -> void:
 
 
 func _test_compat() -> void:
-	var local := {"protocol": 1, "app_build_id": "0.6.0+p2+abc", "content_fingerprint": "fp-1"}
+	var local := {"protocol": 2, "app_build_id": "0.6.0+p2+abc", "content_fingerprint": "fp-1"}
 	_check_eq(Protocol.check_compat(local, local.duplicate()), "", "compat: identical peers are compatible")
 	var remote_version := local.duplicate()
-	remote_version["protocol"] = 2
+	remote_version["protocol"] = 3
 	_check_eq(Protocol.check_compat(local, remote_version), Protocol.REJECT_VERSION, "compat: protocol mismatch")
 	var remote_build := local.duplicate()
 	remote_build["app_build_id"] = "other"
@@ -360,7 +388,7 @@ func _test_compat() -> void:
 	_check_eq(Protocol.check_compat(local, remote_content), Protocol.REJECT_CONTENT, "compat: content mismatch")
 	var all_bad := {"protocol": 9, "app_build_id": "x", "content_fingerprint": "y"}
 	_check_eq(Protocol.check_compat(local, all_bad), Protocol.REJECT_VERSION, "compat: version wins over build and content")
-	var build_and_content := {"protocol": 1, "app_build_id": "x", "content_fingerprint": "y"}
+	var build_and_content := {"protocol": 2, "app_build_id": "x", "content_fingerprint": "y"}
 	_check_eq(Protocol.check_compat(local, build_and_content), Protocol.REJECT_BUILD, "compat: build wins over content")
 	_check_eq(Protocol.check_compat(local, {}), Protocol.REJECT_VERSION, "compat: missing fields are a mismatch")
 	_check_eq(Protocol.check_compat({}, local), Protocol.REJECT_VERSION, "compat: missing local protocol is a mismatch")
@@ -370,12 +398,12 @@ func _test_compat() -> void:
 	var empty_fp := local.duplicate()
 	empty_fp["content_fingerprint"] = ""
 	_check_eq(Protocol.check_compat(local, empty_fp), Protocol.REJECT_CONTENT, "compat: empty fingerprint is a mismatch")
-	var both_empty := {"protocol": 1, "app_build_id": "", "content_fingerprint": ""}
-	_check_eq(Protocol.check_compat({"protocol": 1, "app_build_id": "", "content_fingerprint": "x"}, both_empty),
+	var both_empty := {"protocol": 2, "app_build_id": "", "content_fingerprint": ""}
+	_check_eq(Protocol.check_compat({"protocol": 2, "app_build_id": "", "content_fingerprint": "x"}, both_empty),
 		Protocol.REJECT_BUILD, "compat: two missing build ids are still a mismatch")
 	_check_eq(Protocol.check_compat(local, "nope"), Protocol.REJECT_VERSION, "compat: non-dictionary remote is a mismatch")
 	var wrong_type := local.duplicate()
-	wrong_type["protocol"] = "1"
+	wrong_type["protocol"] = "2"
 	_check_eq(Protocol.check_compat(local, wrong_type), Protocol.REJECT_VERSION, "compat: non-numeric protocol is a mismatch")
 
 
@@ -833,6 +861,177 @@ func _test_loopback_limits_and_close() -> void:
 # ---------------------------------------------------------------------------
 
 
+func _word_bytes(value: int) -> PackedByteArray:
+	return PackedByteArray([
+		(value >> 24) & 0xff, (value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff,
+	])
+
+
+func _identity_response_payload(cert_pem: String, game_port: int, nonce_b64: String) -> PackedByteArray:
+	return JSON.stringify({
+		"magic": LanSecurity.IDENTITY_MAGIC,
+		"type": LanSecurity.IDENTITY_RESPONSE,
+		"identity_protocol": LanSecurity.IDENTITY_PROTOCOL,
+		"lan_protocol": Protocol.LAN_PROTOCOL,
+		"game_port": game_port,
+		"nonce": nonce_b64,
+		"host_label": "Хозяин",
+		"cert_pem": cert_pem,
+	}).to_utf8_buffer()
+
+
+func _test_lan_security() -> void:
+	_check_eq(LanSecurity.FRUIT_COUNT, 12, "security: fruit alphabet has 12 entries")
+	_check_eq(LanSecurity.FRUIT_NAMES.size(), 12, "security: every fruit has an accessibility name")
+	_check_eq(LanSecurity.FRUIT_POSITIONS, 6, "security: six fruit positions")
+	_check_eq(LanSecurity.FRUIT_SPACE, 2985984, "security: 12^6 fruit combinations")
+	_check_eq(LanSecurity.FRUIT_POWERS_12, [248832, 20736, 1728, 144, 12, 1],
+		"security: base-12 powers are ordered from most significant")
+	_check(LanSecurity.FRUIT_REJECTION_LIMIT <= 4294967296 \
+		and LanSecurity.FRUIT_REJECTION_LIMIT % LanSecurity.FRUIT_SPACE == 0,
+		"security: rejection limit is a multiple of the fruit space")
+
+	var first: Dictionary = LanSecurity.generate_identity()
+	var second: Dictionary = LanSecurity.generate_identity()
+	_check(bool(first.get("ok", false)) and bool(second.get("ok", false)),
+		"security: ephemeral lobby identities can be generated")
+	if first.get("ok", false) and second.get("ok", false):
+		_check(first["key"] != null and first["cert"] != null, "security: identity has key and certificate")
+		_check(str(first["cert_pem"]) != str(second["cert_pem"]),
+			"security: two lobby identities have different certificates")
+		var seq: Array = first["sequence"]
+		var valid_indices := seq.size() == 6
+		for value in seq:
+			if typeof(value) != TYPE_INT or int(value) < 0 or int(value) >= 12:
+				valid_indices = false
+		_check(valid_indices, "security: fruit sequence is six indices in 0..11")
+		_check(LanSecurity.pem_to_der(str(first["cert_pem"])).size() > 0,
+			"security: PEM certificate decodes to DER")
+		_check(LanSecurity.pem_to_der("not a certificate").is_empty(),
+			"security: non-PEM text does not decode to DER")
+		_check(LanSecurity.certificate_from_pem(str(first["cert_pem"])) != null,
+			"security: PEM certificate loads as X509Certificate")
+		_check(LanSecurity.certificate_from_pem("not a certificate") == null,
+			"security: invalid certificate text is rejected")
+		_check(LanSecurity.fruit_sequence_from_pem(str(first["cert_pem"])) == seq,
+			"security: sequence is deterministic for one certificate")
+		_check(LanSecurity.fruit_sequence_from_pem(str(second["cert_pem"])) == second["sequence"],
+			"security: sequence is derived from the second certificate too")
+		_check(LanSecurity.sequence_names(seq) != "",
+			"security: sequence has a readable fruit-name alternative")
+		_check(_has_no_salt_argument(), "security: derivation has no salt/nonce/sequence parameter")
+
+	# Rejection sampling: a 0xffffffff word is skipped; the next word 0 is used.
+	var mixed: Array = [PackedByteArray([0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0])]
+	_check_eq(LanSecurity.fruit_sequence_from_digest_blocks(mixed), [0, 0, 0, 0, 0, 0],
+		"security: rejected word falls through to the next word")
+	_check(LanSecurity.fruit_sequence_from_digest_blocks([_word_bytes(LanSecurity.FRUIT_REJECTION_LIMIT)]).is_empty(),
+		"security: a rejected final word yields no sequence")
+	_check_eq(LanSecurity.fruit_sequence_from_digest_blocks([
+		_word_bytes(LanSecurity.FRUIT_REJECTION_LIMIT), _word_bytes(0),
+	]), [0, 0, 0, 0, 0, 0], "security: boundary word is rejected, following word is accepted")
+	_check_eq(LanSecurity.fruit_sequence_from_digest_blocks([
+		_word_bytes(LanSecurity.FRUIT_REJECTION_LIMIT - 1),
+	]), [11, 11, 11, 11, 11, 11], "security: largest accepted word maps to the final sequence")
+	_check_eq(LanSecurity.fruit_sequence_from_digest_blocks([_word_bytes(1)]), [0, 0, 0, 0, 0, 1],
+		"security: most significant fruit is on the left")
+
+	var nonce: PackedByteArray = LanSecurity.make_nonce()
+	var nonce_b64 := Marshalls.raw_to_base64(nonce)
+	_check_eq(nonce.size(), LanSecurity.NONCE_BYTES, "security: identity nonce has 16 bytes")
+	_check(LanSecurity.nonce_is_valid(nonce_b64), "security: canonical nonce base64 is accepted")
+	_check(not LanSecurity.nonce_is_valid("bad!"), "security: malformed nonce base64 is rejected")
+	_check(not LanSecurity.nonce_is_valid(Marshalls.raw_to_base64(PackedByteArray([1, 2, 3]))),
+		"security: wrong-length nonce is rejected")
+	var req: PackedByteArray = LanSecurity.build_identity_request(45454, nonce)
+	_check(not req.is_empty() and req.size() <= LanSecurity.MAX_IDENTITY_REQUEST_BYTES,
+		"security: identity request fits the request limit")
+	var parsed_req: Dictionary = LanSecurity.parse_identity_request(req, 45454)
+	_check(not parsed_req.is_empty() and str(parsed_req.get("nonce_b64", "")) == nonce_b64,
+		"security: valid identity request round-trips")
+	_check(LanSecurity.parse_identity_request(req, 45455).is_empty(),
+		"security: identity request for another game port is rejected")
+
+	if first.get("ok", false):
+		var cert_pem := str(first["cert_pem"])
+		var response: PackedByteArray = LanSecurity.build_identity_response(45454, nonce_b64, "Хозяин", cert_pem)
+		_check(not response.is_empty() and response.size() <= LanSecurity.MAX_IDENTITY_PACKET_BYTES,
+			"security: identity response fits the packet limit")
+		var parsed: Dictionary = LanSecurity.parse_identity_response(response, 45454, nonce_b64)
+		_check(not parsed.is_empty() and parsed.get("sequence", []) == first["sequence"],
+			"security: valid identity response yields the derived fruit sequence")
+		_check(LanSecurity.parse_identity_response(response, 45454, Marshalls.raw_to_base64(LanSecurity.make_nonce())).is_empty(),
+			"security: identity response with another nonce is rejected")
+		_check(LanSecurity.parse_identity_response(response, 45455, nonce_b64).is_empty(),
+			"security: identity response for another port is rejected")
+		# The parser ignores any sequence-like field from the network.
+		var decoded = JSON.parse_string(response.get_string_from_utf8())
+		var spoofed: Dictionary = decoded
+		spoofed["sequence"] = [11, 11, 11, 11, 11, 11]
+		spoofed["fruits"] = [11, 11, 11, 11, 11, 11]
+		var spoof_resp := LanSecurity.parse_identity_response(
+			JSON.stringify(spoofed).to_utf8_buffer(), 45454, nonce_b64
+		)
+		_check(not spoof_resp.is_empty() and spoof_resp.get("sequence", []) == first["sequence"],
+			"security: network-provided sequence fields are ignored")
+		var bad_cert: PackedByteArray = JSON.stringify({
+			"magic": LanSecurity.IDENTITY_MAGIC, "type": LanSecurity.IDENTITY_RESPONSE,
+			"identity_protocol": LanSecurity.IDENTITY_PROTOCOL,
+			"lan_protocol": Protocol.LAN_PROTOCOL, "game_port": 45454,
+			"nonce": nonce_b64, "host_label": "Хозяин", "cert_pem": "not a certificate",
+		}).to_utf8_buffer()
+		_check(LanSecurity.parse_identity_response(bad_cert, 45454, nonce_b64).is_empty(),
+			"security: identity response with an invalid certificate is rejected")
+		_check(LanSecurity.identity_response_matches_request(bad_cert, 45454, nonce_b64),
+			"security: a malformed certificate in a matching envelope is detectable")
+		if bool(second.get("ok", false)):
+			var other_pem := str(second["cert_pem"])
+			var bundle := cert_pem + "\n" + other_pem
+			var single: Dictionary = LanSecurity.parse_single_certificate(cert_pem)
+			_check(not single.is_empty() and single.get("sequence", []) == first["sequence"] \
+				and single.get("cert", null) is X509Certificate,
+				"security: strict parser accepts one certificate and its sequence")
+			_check(LanSecurity.pem_to_der(bundle).is_empty(),
+				"security: PEM bundle is not decoded as one certificate")
+			_check(LanSecurity.parse_single_certificate(bundle).is_empty(),
+				"security: PEM bundle is rejected by the strict parser")
+			_check(LanSecurity.certificate_from_pem(bundle) == null,
+				"security: PEM bundle does not produce a trusted X509Certificate")
+			_check(LanSecurity.fruit_sequence_from_pem(bundle).is_empty(),
+				"security: no fruit sequence is derived from a PEM bundle")
+			_check(LanSecurity.build_identity_response(45454, nonce_b64, "Хозяин", bundle).is_empty(),
+				"security: identity response builder refuses a PEM bundle")
+			_check(LanSecurity.parse_single_certificate(cert_pem + "junk").is_empty(),
+				"security: trailing non-whitespace after a certificate is rejected")
+			_check(LanSecurity.parse_single_certificate("junk\n" + cert_pem).is_empty(),
+				"security: leading non-whitespace before a certificate is rejected")
+			_check(LanSecurity.parse_single_certificate(cert_pem.replace("\n", "\r\n")).get("sequence", []) == first["sequence"],
+				"security: CRLF line endings are accepted for one certificate")
+			var extra_der: PackedByteArray = LanSecurity.pem_to_der(cert_pem)
+			extra_der.append(0)
+			var extra_pem := "-----BEGIN CERTIFICATE-----\n" + Marshalls.raw_to_base64(extra_der) + "\n-----END CERTIFICATE-----\n"
+			_check(LanSecurity.parse_single_certificate(extra_pem).is_empty(),
+				"security: one PEM block with trailing DER bytes is rejected")
+			var compact_bundle := cert_pem + "\n" + ATTACKER_CERT_PEM
+			var compact_response := _identity_response_payload(compact_bundle, 45454, nonce_b64)
+			_check(compact_response.size() <= LanSecurity.MAX_IDENTITY_PACKET_BYTES,
+				"security: compact two-certificate attack packet fits the size limit")
+			_check(LanSecurity.parse_identity_response(compact_response, 45454, nonce_b64).is_empty(),
+				"security: identity response with a compact second certificate is rejected")
+	_check(LanSecurity.build_identity_request(70000, nonce).is_empty(),
+		"security: identity request rejects an invalid game port")
+	_check(LanSecurity.build_identity_request(45454, PackedByteArray([1, 2])).is_empty(),
+		"security: identity request rejects a wrong-length nonce")
+
+
+func _has_no_salt_argument() -> bool:
+	var security = LanSecurity.new()
+	for m in security.get_method_list():
+		if str(m.get("name", "")) == "fruit_sequence_from_der":
+			return m.get("args", []).size() == 1
+	return false
+
+
 func _pump(transports: Array, ms: int, condition: Callable = Callable()) -> bool:
 	var deadline := Time.get_ticks_msec() + ms
 	while Time.get_ticks_msec() < deadline:
@@ -846,11 +1045,22 @@ func _pump(transports: Array, ms: int, condition: Callable = Callable()) -> bool
 
 func _test_enet_smoke() -> void:
 	var port := 46217
+	var identity: Dictionary = LanSecurity.generate_identity()
+	_check(bool(identity.get("ok", false)), "enet: ephemeral RSA identity is generated")
+	var pin := {"cert_pem": str(identity.get("cert_pem", "")), "sequence": identity.get("sequence", [])}
+	var no_security_host = EnetTransport.new()
+	_check_eq(no_security_host.host(port + 90, 3), ERR_UNAVAILABLE,
+		"enet: host without an ephemeral identity is refused")
+	no_security_host.close()
+	var no_security_client = EnetTransport.new()
+	_check_eq(no_security_client.join("127.0.0.1", port + 90), ERR_UNAVAILABLE,
+		"enet: client without a pinned certificate is refused")
+	no_security_client.close()
 	var host = EnetTransport.new()
 	var host_ok := false
 	var host_err: int = ERR_CANT_CREATE
 	for attempt in 8:
-		host_err = host.host(port + attempt, 3)
+		host_err = host.host(port + attempt, 3, identity)
 		if host_err == OK:
 			host_ok = true
 			port = port + attempt
@@ -861,6 +1071,10 @@ func _test_enet_smoke() -> void:
 		return
 	_check(host.is_active() and host.is_host, "enet: host is active")
 	_check_eq(host.local_port(), port, "enet: host reports the bound port")
+	var busy = EnetTransport.new()
+	_check_eq(busy.host(port, 3, identity), ERR_ALREADY_IN_USE,
+		"enet: a second DTLS host on the same UDP port is rejected")
+	busy.close()
 	var client = EnetTransport.new()
 	var client_connected := {"n": 0}
 	var host_disconnected := {"ids": []}
@@ -878,7 +1092,7 @@ func _test_enet_smoke() -> void:
 	client.message_received.connect(func(pid: int, channel: int, payload: PackedByteArray) -> void:
 		client_received.append({"peer": pid, "channel": channel, "payload": payload.get_string_from_utf8()}))
 
-	var join_err: int = client.join("127.0.0.1", port)
+	var join_err: int = client.join("127.0.0.1", port, pin)
 	_check_eq(join_err, OK, "enet: client join returns OK")
 	var connected: bool = await _pump([host, client], 3000, func() -> bool:
 		return int(client_connected["n"]) > 0 and not host_connected["ids"].is_empty())
@@ -926,6 +1140,87 @@ func _test_enet_smoke() -> void:
 	_check(not client.send(2, Protocol.CH_CONTROL, "spoof".to_utf8_buffer()), "enet: client cannot send to a non-host peer id")
 	_check(not host.send(999999, Protocol.CH_CONTROL, "nobody".to_utf8_buffer()), "enet: host cannot send to an unknown peer id")
 
+	# A client that pins another certificate must fail before any app message.
+	var wrong_identity: Dictionary = LanSecurity.generate_identity()
+	var wrong_client = EnetTransport.new()
+	var wrong_state := {"connected": 0, "failed": []}
+	wrong_client.peer_connected.connect(func(_pid: int) -> void: wrong_state["connected"] += 1)
+	wrong_client.connection_failed.connect(func(reason: String) -> void: wrong_state["failed"].append(reason))
+	_check_eq(wrong_client.join("127.0.0.1", port, {
+		"cert_pem": str(wrong_identity.get("cert_pem", "")),
+		"sequence": wrong_identity.get("sequence", []),
+	}), OK, "enet: wrong-pin client starts its DTLS handshake")
+	await _pump([host, wrong_client], 8000, func() -> bool:
+		return int(wrong_state["connected"]) > 0 or not wrong_state["failed"].is_empty())
+	_check_eq(int(wrong_state["connected"]), 0, "enet: a mismatched certificate never emits peer_connected")
+	_check(not wrong_state["failed"].is_empty(), "enet: a mismatched certificate reports connection_failed")
+	_check(not wrong_client.is_active(), "enet: a failed DTLS handshake releases the client")
+	wrong_client.close()
+
+	# The certificate is a mandatory pin, not an optional extra.
+	var no_sequence_client = EnetTransport.new()
+	_check_eq(no_sequence_client.join("127.0.0.1", port, {
+		"cert_pem": str(identity.get("cert_pem", "")),
+	}), ERR_INVALID_PARAMETER, "enet: a pinned certificate without the confirmed sequence is refused")
+	no_sequence_client.close()
+
+	# Regression for the former PEM-bundle bypass: the genuine host cert first,
+	# a compact attacker cert second. Fruits come from the genuine cert, but the
+	# attacker's server must never become a trusted DTLS peer.
+	var attacker_key := CryptoKey.new()
+	var attacker_cert := X509Certificate.new()
+	var fixtures_ok: bool = attacker_key.load_from_string(ATTACKER_KEY_PEM) == OK \
+		and attacker_cert.load_from_string(ATTACKER_CERT_PEM) == OK
+	_check(fixtures_ok, "enet: compact attacker certificate fixture loads")
+	if fixtures_ok:
+		var attack_host = EnetTransport.new()
+		var attack_port := port + 70
+		var attack_host_ok := false
+		for attempt in 12:
+			if attack_host.host(attack_port + attempt, 3, {
+				"key": attacker_key, "cert": attacker_cert,
+			}) == OK:
+				attack_port += attempt
+				attack_host_ok = true
+				break
+			OS.delay_msec(10)
+		_check(attack_host_ok, "enet: attacker fixture host starts on localhost")
+		if attack_host_ok:
+			var bundle := str(identity.get("cert_pem", "")) + "\n" + ATTACKER_CERT_PEM
+			var bundle_client = EnetTransport.new()
+			var bundle_state := {"connected": 0, "failed": []}
+			bundle_client.peer_connected.connect(func(_pid: int) -> void: bundle_state["connected"] += 1)
+			bundle_client.connection_failed.connect(func(reason: String) -> void: bundle_state["failed"].append(reason))
+			var bundle_err: int = bundle_client.join("127.0.0.1", attack_port, {
+				"cert_pem": bundle,
+				"sequence": identity.get("sequence", []),
+			})
+			_check(bundle_err != OK, "enet: bundle pin H+A is rejected before DTLS")
+			await _pump([attack_host, bundle_client], 500, func() -> bool:
+				return int(bundle_state["connected"]) > 0 or not bundle_state["failed"].is_empty())
+			_check_eq(int(bundle_state["connected"]), 0,
+				"enet: bundle pin never connects to the attacker's key")
+			_check(not bundle_client.is_active(), "enet: rejected bundle pin releases the client")
+			bundle_client.close()
+		attack_host.close()
+
+	# A raw plaintext ENet client must never reach the application session.
+	var plain_client := ENetConnection.new()
+	plain_client.create_host(4, 3, 0, 0)
+	plain_client.connect_to_host("127.0.0.1", port, 3, 0)
+	var plain_connected := false
+	var plain_start := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - plain_start < 900:
+		host.poll(0.01)
+		var plain_event: Array = plain_client.service(0)
+		if int(plain_event[0]) == ENetConnection.EVENT_CONNECT:
+			plain_connected = true
+		plain_client.flush()
+		OS.delay_msec(2)
+	_check(not plain_connected and host_connected["ids"].size() == 1,
+		"enet: a plaintext ENet client cannot establish a DTLS lobby session")
+	plain_client.destroy()
+
 	# Client close -> host sees peer_disconnected.
 	client.close()
 	var disc: bool = await _pump([host], 2000, func() -> bool: return not host_disconnected["ids"].is_empty())
@@ -936,11 +1231,12 @@ func _test_enet_smoke() -> void:
 	# Host close releases the port: host again on the same port works.
 	host.close()
 	_check(not host.is_active(), "enet: closed host is inactive")
+	var identity2: Dictionary = LanSecurity.generate_identity()
 	var host2 = EnetTransport.new()
 	var rehost_err: int = ERR_CANT_CREATE
 	var rehost_ok := false
 	for attempt in 10:
-		rehost_err = host2.host(port, 3)
+		rehost_err = host2.host(port, 3, identity2)
 		if rehost_err == OK:
 			rehost_ok = true
 			break
@@ -950,11 +1246,13 @@ func _test_enet_smoke() -> void:
 
 	# A second client can also connect and be tracked; then host close emits
 	# peer_disconnected on the guest.
+	var identity3: Dictionary = LanSecurity.generate_identity()
+	var pin3 := {"cert_pem": str(identity3.get("cert_pem", "")), "sequence": identity3.get("sequence", [])}
 	var host3 = EnetTransport.new()
 	var port3 := port + 40
 	var host3_ok := false
 	for attempt in 8:
-		if host3.host(port3 + attempt, 3) == OK:
+		if host3.host(port3 + attempt, 3, identity3) == OK:
 			host3_ok = true
 			port3 = port3 + attempt
 			break
@@ -965,7 +1263,7 @@ func _test_enet_smoke() -> void:
 		c2.peer_disconnected.connect(func(pid: int) -> void:
 			if pid == 1:
 				c2_disc["n"] += 1)
-		c2.join("127.0.0.1", port3)
+		c2.join("127.0.0.1", port3, pin3)
 		var up: bool = await _pump([host3, c2], 3000, func() -> bool:
 			return c2.is_connected_to_host() and not host3.connected_peers().is_empty())
 		_check(up, "enet: second client connects")
@@ -984,7 +1282,7 @@ func _test_enet_smoke() -> void:
 
 func _discovery_record(port: int = 45454, players: int = 1) -> Dictionary:
 	return {
-		"address": "192.168.1.10", "port": port, "protocol": 1,
+		"address": "192.168.1.10", "port": port, "protocol": 2, "encryption": "dtls",
 		"app_build_id": "0.6.0+p2+abc", "content_fingerprint": "fp-1",
 		"players": players, "max_players": 4, "timer_enabled": true, "host_label": "Хозяин",
 	}
@@ -1033,12 +1331,12 @@ func _test_discovery_records() -> void:
 	# Untrusted record validation.
 	var bad_records: Array = [
 		{},
-		{"address": "", "port": 45454, "protocol": 1, "app_build_id": "a", "content_fingerprint": "b", "players": 1, "max_players": 4, "timer_enabled": false, "host_label": "h"},
-		{"address": "1.2.3.4", "port": 0, "protocol": 1, "app_build_id": "a", "content_fingerprint": "b", "players": 1, "max_players": 4, "timer_enabled": false, "host_label": "h"},
-		{"address": "1.2.3.4", "port": 45454, "protocol": 1, "app_build_id": "a", "content_fingerprint": "b", "players": 9, "max_players": 4, "timer_enabled": false, "host_label": "h"},
-		{"address": "1.2.3.4", "port": 45454, "protocol": "1", "app_build_id": "a", "content_fingerprint": "b", "players": 1, "max_players": 4, "timer_enabled": false, "host_label": "h"},
-		{"address": "1.2.3.4", "port": 45454, "protocol": 1, "app_build_id": 5, "content_fingerprint": "b", "players": 1, "max_players": 4, "timer_enabled": false, "host_label": "h"},
-		{"address": "1.2.3.4", "port": 45454, "protocol": 1, "app_build_id": "a", "content_fingerprint": "b", "players": 1, "max_players": 4, "timer_enabled": "no", "host_label": "h"},
+		{"address": "", "port": 45454, "protocol": 2, "encryption": "dtls", "app_build_id": "a", "content_fingerprint": "b", "players": 1, "max_players": 4, "timer_enabled": false, "host_label": "h"},
+		{"address": "1.2.3.4", "port": 0, "protocol": 2, "encryption": "dtls", "app_build_id": "a", "content_fingerprint": "b", "players": 1, "max_players": 4, "timer_enabled": false, "host_label": "h"},
+		{"address": "1.2.3.4", "port": 45454, "protocol": 2, "encryption": "dtls", "app_build_id": "a", "content_fingerprint": "b", "players": 9, "max_players": 4, "timer_enabled": false, "host_label": "h"},
+		{"address": "1.2.3.4", "port": 45454, "protocol": "2", "encryption": "dtls", "app_build_id": "a", "content_fingerprint": "b", "players": 1, "max_players": 4, "timer_enabled": false, "host_label": "h"},
+		{"address": "1.2.3.4", "port": 45454, "protocol": 2, "encryption": "dtls", "app_build_id": 5, "content_fingerprint": "b", "players": 1, "max_players": 4, "timer_enabled": false, "host_label": "h"},
+		{"address": "1.2.3.4", "port": 45454, "protocol": 2, "encryption": "dtls", "app_build_id": "a", "content_fingerprint": "b", "players": 1, "max_players": 4, "timer_enabled": "no", "host_label": "h"},
 	]
 	var before := disc.get_record_count()
 	for i in bad_records.size():
@@ -1061,7 +1359,7 @@ func _test_discovery_protocol() -> void:
 		return
 	_check(host.is_responder_active(), "discovery: responder binds the discovery port")
 	var request: PackedByteArray = JSON.stringify({
-		"magic": LanDiscovery.MAGIC, "type": LanDiscovery.TYPE_REQUEST, "protocol": 1,
+		"magic": LanDiscovery.MAGIC, "type": LanDiscovery.TYPE_REQUEST, "protocol": 2,
 	}).to_utf8_buffer()
 	# A fresh responder starts with the lobby closed: silent even when enabled.
 	host.set_enabled(true)
@@ -1081,6 +1379,8 @@ func _test_discovery_protocol() -> void:
 		_check_eq(str(response.get("type", "")), LanDiscovery.TYPE_RESPONSE, "discovery: response carries its type")
 		_check_eq(int(response.get("port", 0)), 45454, "discovery: response advertises the game port")
 		_check_eq(int(response.get("protocol", 0)), Protocol.LAN_PROTOCOL, "discovery: response advertises the LAN protocol")
+		_check_eq(str(response.get("encryption", "")), LanDiscovery.ENCRYPTION_DTLS,
+			"discovery: response advertises DTLS")
 		_check_eq(int(response.get("players", 0)), 2, "discovery: response advertises player count")
 		_check_eq(bool(response.get("timer_enabled", false)), true, "discovery: response advertises timer option")
 	_check(host.build_response_for_request("not json".to_utf8_buffer()).is_empty(), "discovery: malformed request gets no answer")
@@ -1100,11 +1400,104 @@ func _test_discovery_protocol() -> void:
 	_check_eq(host2.start_responder(45454, {}), OK, "discovery: discovery port is reusable after stop_responder")
 	host2.stop_responder()
 
+
+func _test_identity_sockets() -> void:
+	var identity: Dictionary = LanSecurity.generate_identity()
+	if not bool(identity.get("ok", false)):
+		_skip("identity sockets: could not generate a test identity")
+		return
+	var identity_port := 46462
+	var game_port := 46461
+	var host = LanDiscovery.new()
+	host.port = identity_port
+	var info := {
+		"app_build_id": "0.6.0+p2+abc", "content_fingerprint": "fp-1",
+		"players": 2, "max_players": 4, "timer_enabled": true, "host_label": "Хозяин",
+	}
+	var derr: int = host.start_responder(game_port, info, str(identity["cert_pem"]))
+	if derr != OK:
+		_skip("identity sockets: could not bind test port %d (error %d)" % [identity_port, derr])
+		return
+	# Identity must work while broadcast discovery is disabled; only the open
+	# lobby and the certificate gate the response.
+	host.set_enabled(false)
+	host.set_lobby(true, info)
+	var nonce: PackedByteArray = LanSecurity.make_nonce()
+	var request: PackedByteArray = LanSecurity.build_identity_request(game_port, nonce)
+	var pure: PackedByteArray = host.build_identity_response_for_request(request)
+	_check(not pure.is_empty(), "identity sockets: identity answers with discovery broadcasts disabled")
+	var pure_parsed: Dictionary = LanSecurity.parse_identity_response(
+		pure, game_port, Marshalls.raw_to_base64(nonce)
+	)
+	_check(not pure_parsed.is_empty() and pure_parsed.get("sequence", []) == identity["sequence"],
+		"identity sockets: pure identity response carries the lobby certificate sequence")
+	var rate_key := "10.99.99.99"
+	var allowed_all := true
+	for i in LanDiscovery.MAX_IDENTITY_REQUESTS_PER_WINDOW:
+		if not host.is_identity_request_allowed(rate_key, 1000.0 + i * 10.0):
+			allowed_all = false
+	_check(allowed_all, "identity sockets: requests within the rate window are allowed")
+	_check(not host.is_identity_request_allowed(rate_key, 1200.0),
+		"identity sockets: excess requests for one IP are rate-limited")
+	_check(host.is_identity_request_allowed(rate_key, 12000.0),
+		"identity sockets: rate limit expires after the window")
+
+	var client = LanIdentityClient.new()
+	client.identity_port = identity_port
+	var got: Array = []
+	var fails: Array = []
+	client.identity_received.connect(func(result: Dictionary) -> void: got.append(result))
+	client.identity_failed.connect(func(reason: String) -> void: fails.append(reason))
+	var begin_err: int = client.begin("127.0.0.1", game_port, identity_port)
+	_check_eq(begin_err, OK, "identity sockets: client begins a UDP identity request")
+	var deadline := Time.get_ticks_msec() + 2000
+	while Time.get_ticks_msec() < deadline and got.is_empty() and fails.is_empty():
+		host.poll(0.02)
+		client.poll(20.0)
+		OS.delay_msec(2)
+	_check(not got.is_empty() and fails.is_empty(), "identity sockets: client receives the lobby certificate")
+	if not got.is_empty():
+		var result: Dictionary = got[0]
+		_check(result.get("sequence", []) == identity["sequence"],
+			"identity sockets: host and guest derive the same fruit sequence")
+		_check(str(result.get("cert_pem", "")) == str(identity["cert_pem"]),
+			"identity sockets: client pins exactly the host certificate")
+		_check_eq(str(result.get("host_label", "")), "Хозяин", "identity sockets: host label is carried as a hint")
+		_check_eq(str(result.get("address", "")), "127.0.0.1", "identity sockets: client records the identity source address")
+	_check(not client.is_active(), "identity sockets: successful client releases its UDP socket")
+
+	host.set_lobby(false, {})
+	_check(host.build_identity_response_for_request(request).is_empty(),
+		"identity sockets: closed lobby does not answer identity requests")
+	var closed_client = LanIdentityClient.new()
+	closed_client.identity_port = identity_port
+	closed_client.timeout_ms = 350.0
+	var closed_got: Array = []
+	var closed_failed: Array = []
+	closed_client.identity_received.connect(func(result: Dictionary) -> void: closed_got.append(result))
+	closed_client.identity_failed.connect(func(reason: String) -> void: closed_failed.append(reason))
+	_check_eq(closed_client.begin("127.0.0.1", game_port, identity_port), OK,
+		"identity sockets: client can query a closed/unavailable identity endpoint")
+	var wait_closed := Time.get_ticks_msec() + 1500
+	while Time.get_ticks_msec() < wait_closed and closed_got.is_empty() and closed_failed.is_empty():
+		host.poll(0.02)
+		closed_client.poll(20.0)
+		OS.delay_msec(2)
+	_check(closed_got.is_empty() and closed_failed.has("identity_timeout"),
+		"identity sockets: no answer from a closed lobby ends in identity_timeout")
+	_check(not closed_client.is_active(), "identity sockets: timed-out client releases its UDP socket")
+	host.stop_responder()
+
+
+func _test_discovery_browser_parsing() -> void:
+	var request: PackedByteArray = JSON.stringify({
+		"magic": LanDiscovery.MAGIC, "type": LanDiscovery.TYPE_REQUEST, "protocol": 2,
+	}).to_utf8_buffer()
 	# Browser-side parsing: response fields come from validated body, address
 	# from the packet sender.
 	var browser = LanDiscovery.new()
 	var response_payload: PackedByteArray = JSON.stringify({
-		"magic": LanDiscovery.MAGIC, "type": LanDiscovery.TYPE_RESPONSE, "protocol": 1,
+		"magic": LanDiscovery.MAGIC, "type": LanDiscovery.TYPE_RESPONSE, "protocol": 2, "encryption": "dtls",
 		"port": 45454, "app_build_id": "0.6.0+p2+abc", "content_fingerprint": "fp-1",
 		"players": 2, "max_players": 4, "timer_enabled": false, "host_label": "Хозяин",
 	}).to_utf8_buffer()
@@ -1114,11 +1507,26 @@ func _test_discovery_protocol() -> void:
 		var rec: Dictionary = browser.get_games()[0]
 		_check_eq(str(rec.get("address", "")), "192.168.1.50", "discovery: address comes from the packet sender")
 		_check_eq(int(rec.get("port", 0)), 45454, "discovery: game port comes from the response")
+	var old_protocol: PackedByteArray = JSON.stringify({
+		"magic": LanDiscovery.MAGIC, "type": LanDiscovery.TYPE_RESPONSE, "protocol": 1,
+		"encryption": "dtls", "port": 45454, "app_build_id": "a", "content_fingerprint": "b",
+		"players": 1, "max_players": 4, "timer_enabled": false, "host_label": "h",
+	}).to_utf8_buffer()
+	_check(not browser.ingest_discovery_packet(old_protocol, "192.168.1.53", 1150),
+		"discovery: old LAN protocol records are hidden")
+	var no_encryption: PackedByteArray = JSON.stringify({
+		"magic": LanDiscovery.MAGIC, "type": LanDiscovery.TYPE_RESPONSE, "protocol": 2,
+		"port": 45454, "app_build_id": "a", "content_fingerprint": "b",
+		"players": 1, "max_players": 4, "timer_enabled": false, "host_label": "h",
+	}).to_utf8_buffer()
+	_check(not browser.ingest_discovery_packet(no_encryption, "192.168.1.54", 1160),
+		"discovery: records without the DTLS marker are hidden")
+	_check_eq(browser.get_record_count(), 1, "discovery: rejected protocol/encryption records do not enter the list")
 	_check(not browser.ingest_discovery_packet("garbage".to_utf8_buffer(), "192.168.1.50", 1100),
 		"discovery: garbage response is ignored")
 	_check(not browser.ingest_discovery_packet(response_payload, "", 1100), "discovery: response without sender address is ignored")
 	var bad_port: PackedByteArray = JSON.stringify({
-		"magic": LanDiscovery.MAGIC, "type": LanDiscovery.TYPE_RESPONSE, "protocol": 1,
+		"magic": LanDiscovery.MAGIC, "type": LanDiscovery.TYPE_RESPONSE, "protocol": 2, "encryption": "dtls",
 		"port": 99999, "app_build_id": "a", "content_fingerprint": "b",
 		"players": 1, "max_players": 4, "timer_enabled": false, "host_label": "h",
 	}).to_utf8_buffer()

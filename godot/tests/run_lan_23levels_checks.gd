@@ -123,6 +123,12 @@ func _run() -> void:
 	join_screen.get_port_field().text = str(PORT)
 	join_screen.get_connect_button().pressed.emit()
 	_check(guest_flow.get_mode() == "guest", "23lvl: guest starts connecting from the join screen")
+	ok = await _wait_until(func() -> bool: return join_screen.is_pairing_visible(), 6.0)
+	_check(ok, "23lvl: guest receives the lobby certificate and sees fruit confirmation")
+	if not ok:
+		await _finish()
+		return
+	join_screen.get_pairing_confirm_button().pressed.emit()
 	ok = await _wait_until(func() -> bool:
 		return _guest_app.get_screen_kind() == "lobby" and guest_flow.get_session() != null \
 			and guest_flow.get_session().get_local_player_id() == 2, 6.0)

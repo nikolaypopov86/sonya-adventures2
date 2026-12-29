@@ -14,6 +14,8 @@ const NetProtocol := preload("res://net/net_protocol.gd")
 const ENetTransportScript := preload("res://net/enet_transport.gd")
 const LoopbackTransportScript := preload("res://net/loopback_transport.gd")
 const LanDiscoveryScript := preload("res://net/lan_discovery.gd")
+const LanSecurityScript := preload("res://net/lan_security.gd")
+const LanIdentityClientScript := preload("res://net/lan_identity_client.gd")
 const NetworkSessionScript := preload("res://net/network_session.gd")
 const HostRulesAdapterScript := preload("res://net/host_rules.gd")
 const NetworkWorldScript := preload("res://world/network_world.gd")
@@ -32,6 +34,9 @@ signal match_result_for_ui(kind: String, reason: String, players: Array)
 signal network_error(message: String)
 signal flow_closed(reason: String)
 signal discovered_games_changed(games: Array)
+## Guest: identity was fetched and the fruit sequence is ready for explicit
+## user confirmation. No ENet connection exists at this point.
+signal join_identity_ready(sequence: Array, host_label: String, address: String, port: int)
 
 const HOST_LABEL := "Хозяин"
 
@@ -40,6 +45,7 @@ var auto_poll := true
 
 var transport_factory: Callable = Callable()     # tests override with Loopback
 var discovery_factory: Callable = Callable()     # null Callable -> default LAN discovery
+var identity_factory: Callable = Callable()      # tests override the per-lobby identity
 
 var _mode := ""
 var _local_player_name := ""
@@ -49,6 +55,9 @@ var _discovery = null
 var _discovery_port := NetProtocol.DEFAULT_DISCOVERY_PORT
 var _discovery_warning := ""
 var _browser_active := false
+var _lobby_identity: Dictionary = {}
+var _identity_client = null
+var _pending_pairing: Dictionary = {}
 
 # host Go sidecar
 var _supervisor = null
@@ -97,6 +106,8 @@ func _exit_tree() -> void:
 	if _supervisor != null and is_instance_valid(_supervisor):
 		_supervisor.stop()
 		_supervisor = null
+	_close_identity_client()
+	_pending_pairing = {}
 	_stop_discovery()
 	_close_transport()
 
@@ -114,6 +125,8 @@ func poll_network(delta_ms: float) -> void:
 		_session.poll(d)
 	if _rules != null:
 		_rules.poll(d)
+	if _identity_client != null:
+		_identity_client.poll(delta_ms)
 	if _discovery != null:
 		_discovery.poll(d)
 
@@ -144,6 +157,41 @@ func _new_discovery():
 	if discovery_factory.is_valid():
 		return discovery_factory.call()
 	return LanDiscoveryScript.new()
+
+
+func _new_lobby_identity() -> Dictionary:
+	if identity_factory.is_valid():
+		var made = identity_factory.call()
+		return made if typeof(made) == TYPE_DICTIONARY else {}
+	return LanSecurityScript.generate_identity()
+
+
+## An identity is usable only if it carries a real key/certificate pair and its
+## fruit sequence is exactly what the certificate derives. This also guards
+## tests and future identity factories from introducing a parallel sequence.
+func _valid_lobby_identity(identity: Dictionary) -> bool:
+	if typeof(identity) != TYPE_DICTIONARY or identity.is_empty():
+		return false
+	if not bool(identity.get("ok", true)):
+		return false
+	if identity.get("key", null) == null or identity.get("cert", null) == null:
+		return false
+	var pem = identity.get("cert_pem", null)
+	if typeof(pem) != TYPE_STRING or str(pem) == "":
+		return false
+	var sequence = identity.get("sequence", null)
+	if not LanSecurityScript.sequence_is_valid(sequence):
+		return false
+	return LanSecurityScript.fruit_sequence_from_pem(str(pem)) == sequence
+
+
+func get_host_sequence() -> Array:
+	var sequence = _lobby_identity.get("sequence", [])
+	return sequence.duplicate() if typeof(sequence) == TYPE_ARRAY else []
+
+
+func get_host_identity_cert_pem() -> String:
+	return str(_lobby_identity.get("cert_pem", ""))
 
 
 func _catalog():
@@ -205,6 +253,7 @@ func _close_transport() -> void:
 		if _transport.has_method("close"):
 			_transport.close()
 		_transport = null
+	_lobby_identity = {}
 
 
 func _disconnect_transport_session() -> void:
@@ -229,6 +278,8 @@ func _teardown_all(emit_closed: bool = false) -> void:
 		# Host session shutdown closes connections; guest shutdown just closes.
 		_session.shutdown()
 		_session = null
+	_close_identity_client()
+	_pending_pairing = {}
 	_stop_discovery()
 	_close_transport()
 	_mode = ""
@@ -294,44 +345,63 @@ func create_lobby(port: int = NetProtocol.DEFAULT_PORT, timer_enabled: bool = fa
 	_timer_enabled = timer_enabled
 	_discovery_warning = ""
 	_discovery_port = discovery_port
+	# New ephemeral identity for every lobby. It is never persisted and is
+	# released in _close_transport(); the fruit sequence is derived from it.
+	var identity: Dictionary = _new_lobby_identity()
+	if not _valid_lobby_identity(identity):
+		_lobby_identity = {}
+		_mode = ""
+		return {"ok": false, "error": "lobby_identity_failed"}
+	_lobby_identity = identity
 	var t = _new_transport()
 	if t == null:
+		_lobby_identity = {}
 		_mode = ""
 		return {"ok": false, "error": "transport_unavailable"}
-	var err: int = int(t.host(port, NetProtocol.MAX_PLAYERS))  # 3 guests + 1 pending handshake slot
+	var err: int = int(t.host(port, NetProtocol.MAX_PLAYERS, _lobby_identity))
 	if err != OK:
+		_lobby_identity = {}
 		_mode = ""
-		return {"ok": false, "error": "port_in_use", "code": err}
+		var error_code := "lobby_create_failed"
+		if err == ERR_ALREADY_IN_USE:
+			error_code = "port_in_use"
+		elif err == ERR_UNAVAILABLE:
+			error_code = "encryption_unavailable"
+		return {"ok": false, "error": error_code, "code": err}
 	_transport = t
 	_session = NetworkSessionScript.new()
 	_connect_host_signals()
 	_session.setup_host(_transport, _get_local_info(), _local_player_name)
 	if timer_enabled:
 		_session.host_set_timer(true)
-	# Discovery responder is optional: if its port is taken, the lobby still
-	# works through manual IP:port and the host UI shows a warning.
+	# The responder socket carries both broadcast discovery and the mandatory
+	# unicast identity/certificate endpoint. A lobby cannot open without it.
 	_discovery = _new_discovery()
 	_discovery.port = discovery_port
-	if _discovery != null:
-		if _discovery.has_method("games_changed"):
-			_discovery.games_changed.connect(func(games: Array) -> void: discovered_games_changed.emit(games))
-		var derr := OK
-		if enable_discovery:
-			derr = int(_discovery.start_responder(port, _discovery_info()))
-		if enable_discovery and derr == OK:
-			_discovery.set_enabled(true)
-			_discovery.set_lobby(true, _discovery_info())
-		else:
-			_discovery_warning = "Автопоиск недоступен, подключайтесь по IP"
-			if _discovery.has_method("stop_responder"):
-				_discovery.stop_responder()
-			_discovery = null
+	if _discovery == null or not _discovery.has_method("start_responder") \
+			or not _discovery.has_method("set_host_identity"):
+		_teardown_all(false)
+		_mode = ""
+		return {"ok": false, "error": "identity_service_unavailable"}
+	if _discovery.has_method("games_changed"):
+		_discovery.games_changed.connect(func(games: Array) -> void: discovered_games_changed.emit(games))
+	var derr: int = int(_discovery.start_responder(port, _discovery_info()))
+	if derr != OK:
+		_teardown_all(false)
+		_mode = ""
+		return {"ok": false, "error": "identity_port_busy", "code": derr}
+	_discovery.set_host_identity(str(_lobby_identity.get("cert_pem", "")))
+	# enable_discovery=false turns off broadcast answers only; identity requests
+	# continue to be served while the lobby is open.
+	_discovery.set_enabled(enable_discovery)
+	_discovery.set_lobby(true, _discovery_info())
 	return {
 		"ok": true,
 		"port": port,
 		"lobby": _session.get_lobby_state(),
 		"discovery_warning": _discovery_warning,
 		"addresses": get_local_addresses(),
+		"sequence": get_host_sequence(),
 	}
 
 
@@ -492,17 +562,134 @@ func host_disconnect() -> void:
 
 # --- guest: joining ---------------------------------------------------------
 
-func join_game(address: String, port: int, preferred_color: String = "orange", player_name: String = "") -> Dictionary:
-	_closed = false
-	_teardown_all(false)
+func _connect_identity_client(client) -> void:
+	if not client.identity_received.is_connected(_on_identity_received):
+		client.identity_received.connect(_on_identity_received)
+	if not client.identity_failed.is_connected(_on_identity_failed):
+		client.identity_failed.connect(_on_identity_failed)
+
+
+func _close_identity_client() -> void:
+	if _identity_client == null:
+		return
+	if _identity_client.identity_received.is_connected(_on_identity_received):
+		_identity_client.identity_received.disconnect(_on_identity_received)
+	if _identity_client.identity_failed.is_connected(_on_identity_failed):
+		_identity_client.identity_failed.disconnect(_on_identity_failed)
+	_identity_client.cancel()
+	_identity_client = null
+
+
+## Begins a guest join by fetching the lobby certificate only. No ENet session
+## or game-port traffic is created until confirm_join() is called explicitly.
+func begin_join(
+		address: String, port: int, preferred_color: String = "orange",
+		player_name: String = "", identity_port: int = -1
+) -> Dictionary:
+	if _is_host():
+		return {"ok": false, "error": "already_hosting"}
+	var host := address.strip_edges()
+	if host == "" or port < 1 or port > 65535:
+		return {"ok": false, "error": "invalid_address"}
+	var id_port := identity_port if identity_port >= 0 else _discovery_port
+	if id_port < 1 or id_port > 65535:
+		return {"ok": false, "error": "invalid_identity_port"}
+	# A retry while another ENet session/transport exists tears the old attempt
+	# down, but a live browser-only join screen keeps its discovery socket.
+	if _session != null or _transport != null:
+		_teardown_all(false)
+	_close_identity_client()
+	_pending_pairing = {}
 	_flow_closed_emitted = false
 	_mode = "guest"
 	_local_player_name = PlayerName.validated_or(player_name, "")
 	_guest_got_final = false
 	_guest_join_failed = false
-	if _discovery != null and _browser_active:
-		_discovery.stop_browser()
-		_browser_active = false
+	var preferred := preferred_color if NetProtocol.validate_color_id(preferred_color) else "orange"
+	var pending := {
+		"address": host,
+		"port": port,
+		"identity_port": id_port,
+		"preferred_color": preferred,
+		"player_name": _local_player_name,
+	}
+	var client = LanIdentityClientScript.new()
+	_connect_identity_client(client)
+	var err: int = int(client.begin(host, port, id_port))
+	if err != OK:
+		client.cancel()
+		if client.identity_received.is_connected(_on_identity_received):
+			client.identity_received.disconnect(_on_identity_received)
+		if client.identity_failed.is_connected(_on_identity_failed):
+			client.identity_failed.disconnect(_on_identity_failed)
+		_mode = ""
+		return {"ok": false, "error": "identity_send_failed", "code": err}
+	_identity_client = client
+	_pending_pairing = pending
+	return {"ok": true}
+
+
+func _on_identity_received(result: Dictionary) -> void:
+	if _mode != "guest" or _pending_pairing.is_empty():
+		return
+	_pending_pairing["cert_pem"] = str(result.get("cert_pem", ""))
+	_pending_pairing["cert"] = result.get("cert", null)
+	_pending_pairing["sequence"] = (result.get("sequence", []) as Array).duplicate()
+	_pending_pairing["host_label"] = str(result.get("host_label", HOST_LABEL))
+	_pending_pairing["address"] = str(result.get("address", _pending_pairing.get("address", "")))
+	_pending_pairing["port"] = int(result.get("port", _pending_pairing.get("port", 0)))
+	join_identity_ready.emit(
+		(_pending_pairing["sequence"] as Array).duplicate(),
+		str(_pending_pairing["host_label"]),
+		str(_pending_pairing["address"]),
+		int(_pending_pairing["port"])
+	)
+
+
+func _on_identity_failed(reason: String) -> void:
+	if _mode != "guest" or _pending_pairing.is_empty():
+		return
+	_close_identity_client()
+	_pending_pairing = {}
+	_mode = ""
+	join_failed.emit(reason, reason)
+
+
+func has_pending_join() -> bool:
+	if _is_host():
+		return false
+	if _identity_client != null or not _pending_pairing.is_empty():
+		return true
+	return _session != null and _session.get_local_player_id() == 0
+
+
+func get_pairing_sequence() -> Array:
+	var seq = _pending_pairing.get("sequence", [])
+	return seq.duplicate() if typeof(seq) == TYPE_ARRAY else []
+
+
+## Starts the pinned DTLS connection after the user explicitly confirmed the
+## fruit sequence. The certificate comes only from the fetched identity; no
+## sequence/salt from the wire is accepted.
+func confirm_join() -> Dictionary:
+	if _mode != "guest" or _pending_pairing.is_empty():
+		return {"ok": false, "error": "identity_required"}
+	var cert_pem := str(_pending_pairing.get("cert_pem", ""))
+	var sequence = _pending_pairing.get("sequence", [])
+	if cert_pem == "" or not LanSecurityScript.sequence_is_valid(sequence):
+		return {"ok": false, "error": "identity_required"}
+	var pairing := _pending_pairing.duplicate(true)
+	_close_identity_client()
+	# Stop the discovery browser/socket and release any prior attempt; the
+	# pairing data is kept locally across the reset.
+	_teardown_all(false)
+	_closed = false
+	_flow_closed_emitted = false
+	_mode = "guest"
+	_local_player_name = str(pairing.get("player_name", ""))
+	_guest_got_final = false
+	_guest_join_failed = false
+	_fatal_guard = false
 	var t = _new_transport()
 	if t == null:
 		_mode = ""
@@ -510,15 +697,36 @@ func join_game(address: String, port: int, preferred_color: String = "orange", p
 	_transport = t
 	_session = NetworkSessionScript.new()
 	_connect_guest_signals()
-	_session.setup_guest(_transport, _get_local_info(), preferred_color, _local_player_name)
-	var err: int = _session.join(address, port)
+	_session.setup_guest(
+		_transport, _get_local_info(), str(pairing.get("preferred_color", "orange")), _local_player_name
+	)
+	var security := {"cert_pem": cert_pem, "sequence": (sequence as Array).duplicate()}
+	var err: int = _session.join(str(pairing.get("address", "")), int(pairing.get("port", 0)), security)
 	if err != OK:
 		_mode = ""
+		if _session != null:
+			_session.shutdown()
+			_session = null
+		_close_transport()
+		return {"ok": false, "error": "connect_failed", "code": err}
+	return {"ok": true}
+
+
+## Cancels only an unjoined guest attempt (identity fetch or ENet handshake).
+## A guest already in a lobby leaves through guest_leave().
+func cancel_join() -> void:
+	if _is_host():
+		return
+	if _session != null and _session.get_local_player_id() > 0:
+		return
+	_close_identity_client()
+	if _session != null:
 		_session.shutdown()
 		_session = null
-		_transport = null
-		return {"ok": false, "error": "connect_failed"}
-	return {"ok": true}
+	_close_transport()
+	_pending_pairing = {}
+	_mode = ""
+	_guest_join_failed = false
 
 
 func guest_set_ready(ready: bool) -> bool:
@@ -537,6 +745,8 @@ func guest_leave() -> void:
 	if _session == null or _is_host():
 		return
 	_teardown_world()
+	_close_identity_client()
+	_pending_pairing = {}
 	_session.guest_leave()
 	_session = null
 	_close_transport()
@@ -571,6 +781,10 @@ func get_discovered_games() -> Array:
 	if _discovery == null or not _browser_active:
 		return []
 	return _discovery.get_games()
+
+
+func is_browser_active() -> bool:
+	return _browser_active
 
 
 # --- host: signal wiring ----------------------------------------------------
@@ -1160,6 +1374,7 @@ func _on_session_session_closed(reason: String) -> void:
 		return  # the result screen stays even after the host closes ENet
 	if _guest_join_failed:
 		return
+	var was_prejoin = _session != null and _session.get_local_player_id() == 0
 	var text := _close_reason_text(reason)
 	_teardown_world()
 	if _session != null:
@@ -1167,6 +1382,13 @@ func _on_session_session_closed(reason: String) -> void:
 		_session = null
 	_close_transport()
 	_mode = ""
+	if was_prejoin:
+		# A failure before join_accepted (including DTLS handshake errors and
+		# the join timeout) belongs on the connect screen, not in a fatal game
+		# overlay: the user can fetch the identity again and retry.
+		_guest_join_failed = true
+		join_failed.emit(reason, text)
+		return
 	network_error.emit(text)
 
 
@@ -1178,6 +1400,8 @@ func _close_reason_text(reason: String) -> String:
 			return "Хозяин закрыл игру"
 		"join_timeout":
 			return "Хозяин не отвечает"
+		"tls_handshake_failed", "connection_failed":
+			return "Не удалось установить защищённое соединение. Возможно, хозяин пересоздал лобби или у него старая версия"
 		"level_load_timeout":
 			return "Уровень не загрузился вовремя"
 		"left":

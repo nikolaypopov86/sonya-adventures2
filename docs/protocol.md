@@ -1,6 +1,7 @@
 # Протоколы: Go sidecar ↔ Godot (JSON Lines v3) и LAN-кооператив (ENet)
 
-Статус: **sidecar v3 зафиксирован**; LAN-контракт независим (`LAN_PROTOCOL = 1`).
+Статус: **sidecar v3 зафиксирован**; LAN-контракт независим (`LAN_PROTOCOL = 2`,
+обязательный DTLS).
 Транспорт sidecar — stdin/stdout дочернего
 процесса `sonya-server`; stdout зарезервирован под протокол: один UTF-8 JSON-объект на
 строку, `\n` в конце. Логи и диагностика пишутся только в stderr.
@@ -14,8 +15,9 @@
 | v2 | 0.3.0 | LAN-кооператив: `coop.create`, `coop.command`, `coop.snapshot`, `player.left`, `hello` с `content_fingerprint`/`app_build_id` |
 | v3 | 0.5.0 | Необязательный `checkpoint {level, score, lives}` в `session.create` |
 
-LAN-контракт поверх ENet/UDP имеет собственную версию `LAN_PROTOCOL = 1` (с 0.3.0) и
-развивается независимо от версии sidecar-протокола.
+LAN-контракт поверх ENet/UDP имеет собственную версию: с 0.3.0 — `LAN_PROTOCOL = 1`,
+в текущей ветке — `LAN_PROTOCOL = 2` с обязательным DTLS и подтверждением лобби
+фруктами (ADR-005). Он развивается независимо от версии sidecar-протокола.
 
 Два независимых контракта:
 
@@ -322,22 +324,27 @@ params `{"session_id":"coop-1"}` → `{"view": CoopView}`. Не меняет с�
 
 * Транспортный шов `NetTransport` (`godot/net/net_transport.gd`): сигналы
   `message_received(peer_id, channel, payload)`, `peer_connected`, `peer_disconnected`,
-  `connection_failed`; методы `host(port, max_clients)`, `join(address, port)`, `close()`,
+  `connection_failed`; методы `host(port, max_clients, security := {})`,
+  `join(address, port, security := {})`, `close()`,
   `poll(delta)`, `send(peer_id, channel, payload, reliable)`, `connected_peers()`,
   `local_port()`, `is_active()`.
-  * `enet_transport.gd` — боевой адаптер на «сыром» `ENetMultiplayerPeer` (без
-    SceneMultiplayer/RPC): `poll(delta)` обязателен; `set_target_peer`/`set_transfer_channel`/
-    `set_transfer_mode`/`put_packet`; `get_packet_peer()`/`get_packet_channel()` читаются
-    до `get_packet()`; канал 1 всегда `TRANSFER_MODE_UNRELIABLE_ORDERED`. Отправитель
-    берётся из ENet (`get_packet_peer`), а не из тела сообщения. Закрытие хоста
-    отключает гостей отдельными `disconnect_peer` с коротким poll, чтобы они получили
-    `server_disconnected`.
+  * `enet_transport.gd` — боевой адаптер на `ENetConnection`/`ENetPacketPeer` с
+    обязательным DTLS: хост передаёт эфемерную identity `{key, cert}`, гость —
+    закреплённый `{cert_pem, sequence}`; `security` без сертификата отклоняется.
+    `cert_pem` содержит один сертификат лобби; `sequence` обязательна, состоит из шести
+    индексов 0..11 и должна совпадать с последовательностью, выведенной из этого
+    сертификата. Иначе защищённое подключение не запускается.
+    `service(0)` возвращает один четырёхэлементный массив события, опрашивается до
+    `EVENT_NONE`; peer_id назначает транспорт (гость видит хост как 1). Канал 0/2 —
+    `FLAG_RELIABLE`, канал 1 — unreliable sequenced (`flags = 0`, не
+    `FLAG_UNSEQUENCED`). Отправитель берётся из ENet-события, а не из тела сообщения.
+    `TLSOptions.client_unsafe` запрещён; у клиента есть собственный таймаут DTLS.
   * `loopback_transport.gd` — детерминированный транспорт для тестов; время двигает
     только `Hub.advance(delta_ms)`. Надёжные каналы 0/2 — FIFO без потерь/дублей;
     ненадёжный канал 1 — посев (`seed_value`), `loss`, `duplicate`, `jitter_ms` и
     переупорядочивание. `latency_ms` — базовая односторонняя задержка.
-* Сеть класса доверия: трафик не шифруется, пароля у лобби нет; рассчитано на
-  доверенную LAN.
+* Сеть: игровой трафик обязательно идёт по DTLS с закреплённым эфемерным сертификатом
+  лобби; пароля у лобби нет. Подтверждение фруктами — не пароль и не контроль доступа.
 
 ## 9. Рукопожатие и лобби
 
@@ -345,7 +352,7 @@ params `{"session_id":"coop-1"}` → `{"view": CoopView}`. Не меняет с�
 
 | Сообщение | Поля | Разрешение/обработка |
 |---|---|---|
-| `join_request` | `protocol` (int = 1), `app_build_id`, `content_fingerprint`, `preferred_color`, необязательный `player_name` (string) | Только от ещё не присоединённого peer. Вне `LOBBY` → `join_rejected{code:"match_started"}`. Проверка совместимости `NetProtocol.check_compat` (приоритет: `version_mismatch`, затем `build_mismatch`, затем `content_mismatch`; пустые поля — mismatch). Полный ростер (≥4 подключённых) → `lobby_full`. Иначе хост назначает свободный `player_id` из 2..4 и цвет: предпочтительный, если валиден и свободен, иначе первый свободный из `orange, blue, violet, green, pink, gold`. `player_name` хост нормализует и проверяет заново (1–16 кодовых точек, ≤ 64 байт UTF-8, кириллица/латиница/цифры/пробел/дефис/апостроф, минимум одна буква): валидное значение становится `label` игрока, отсутствующее/нестроковое/невалидное — fallback `"Гость {player_id}"`. Имя не отклоняет подключение и не обязано быть уникальным. |
+| `join_request` | `protocol` (int = 2), `app_build_id`, `content_fingerprint`, `preferred_color`, необязательный `player_name` (string) | Только от ещё не присоединённого peer. Вне `LOBBY` → `join_rejected{code:"match_started"}`. Проверка совместимости `NetProtocol.check_compat` (приоритет: `version_mismatch`, затем `build_mismatch`, затем `content_mismatch`; пустые поля — mismatch). Полный ростер (≥4 подключённых) → `lobby_full`. Иначе хост назначает свободный `player_id` из 2..4 и цвет: предпочтительный, если валиден и свободен, иначе первый свободный из `orange, blue, violet, green, pink, gold`. `player_name` хост нормализует и проверяет заново (1–16 кодовых точек, ≤ 64 байт UTF-8, кириллица/латиница/цифры/пробел/дефис/апостроф, минимум одна буква): валидное значение становится `label` игрока, отсутствующее/нестроковое/невалидное — fallback `"Гость {player_id}"`. Имя не отклоняет подключение и не обязано быть уникальным. |
 | `set_ready` | `ready` bool | Только в `LOBBY`; меняет готовность гостя, рассылает `lobby_state`. Хозяин готов всегда. |
 | `request_color` | `color` string | Только в `LOBBY`. Занятый/неизвестный цвет → этому гостю `join_rejected{code:"color_taken"\|"bad_request", message, lobby_state}` и `lobby_state`. Свободный — меняет цвет и рассылает `lobby_state`. |
 | `leave` | — | Штатный уход. См. §11. |
@@ -565,9 +572,10 @@ LOBBY ──host_close_lobby──► CLOSED
   порт. Ответ (≤ 1024 байт):
 
 ```json
-{"magic":"SONYA_LAN_DISCOVERY","type":"sonya_discovery_response","protocol":1,"port":45454,
+{"magic":"SONYA_LAN_DISCOVERY","type":"sonya_discovery_response","protocol":2,"port":45454,
  "app_build_id":"0.6.0+protocol.3+cea9def","content_fingerprint":"aa77…",
- "players":2,"max_players":4,"timer_enabled":false,"host_label":"Хозяйка Соня"}
+ "players":2,"max_players":4,"timer_enabled":false,"host_label":"Хозяйка Соня",
+ "encryption":"dtls"}
 ```
 
 * Запись списка: `address` (берётся из адреса отправителя, не из тела), `port`, `protocol`,
@@ -577,16 +585,22 @@ LOBBY ──host_close_lobby──► CLOSED
   дубликаты схлопываются по `address:port`; запись живёт 3 с без нового ответа
   (`now - last_seen > 3000` → удаляется). Сигналы: `games_changed(list)`,
   `discovery_error(message)`.
-* Занятый discovery-порт → ошибка из `start_responder`/`discovery_error`; лобби при этом
-  должно создаваться (решение оркестратора), ручной IP остаётся доступен. Автопоиск —
-  вспомогательный механизм.
+* UDP 45455 (discovery + выдача сертификата лобби) обязателен: занятый порт — ошибка
+  `start_responder`, и защищённое лобби не создаётся. Ручной IP:порт этого не обходит.
+  Автопоиск-бродкаст можно отключить, но identity-сервис на том же сокете — нельзя.
+* На том же сокете хост отвечает на unicast identity-запрос (`SONYA_LAN_IDENTITY`):
+  гость присылает `game_port` и одноразовый `nonce`, хост возвращает `nonce`,
+  `host_label` и один сертификат лобби. Ответ проверяется до показа фруктов;
+  последовательность в ответе не передаётся, а выводится гостём из сертификата.
+  Неудачный ответ не создаёт ENet-соединение.
 * Поля совместимости (`protocol`, `app_build_id`, `content_fingerprint`) для
   `join_request` берутся из `local_info`, который передаёт интегратор; источник истины —
   `godot/content/build_info.json` (генерируется конвертером, см. `content-format.md`).
   Имя гостя передаётся отдельным необязательным полем `player_name`: клиент уже
   нормализует его в диалоге, но хост всё равно применяет ту же политику
-  `godot/net/player_name.gd` к входящему значению. `LAN_PROTOCOL` остаётся 1: поле
-  аддитивное, а отсутствие `player_name` безопасно обрабатывается fallback-подписью.
+  `godot/net/player_name.gd` к входящему значению. Поле `player_name` аддитивное;
+  отсутствие `player_name` безопасно обрабатывается fallback-подписью. Текущий
+  `LAN_PROTOCOL` — 2: повышение связано с обязательным шифрованием (ADR-005).
 
 ## 15. Статус реализации на момент фиксации документа
 

@@ -227,14 +227,14 @@ func _ensure_hub() -> void:
 		hub = Hub.new()
 
 
-func host(port: int, max_clients: int) -> int:
+func host(port: int, max_clients: int, _security: Dictionary = {}) -> int:
 	if _active:
 		return ERR_ALREADY_IN_USE
 	_ensure_hub()
 	return hub.register_host(self, port, max_clients)
 
 
-func join(address: String, port: int) -> int:
+func join(address: String, port: int, _security: Dictionary = {}) -> int:
 	if _active:
 		return ERR_ALREADY_IN_USE
 	_ensure_hub()

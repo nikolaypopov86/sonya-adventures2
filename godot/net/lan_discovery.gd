@@ -4,7 +4,12 @@ extends RefCounted
 ## Host role (responder): binds UDP port 45455 (or a configured one), answers
 ## discovery queries unicast while the lobby is open, and never answers when
 ## the lobby is closed or the match has started. Discovery is only a hint:
-## nothing in a discovery packet is trusted until join_request.
+## nothing in a discovery packet is trusted until the certificate is compared
+## by the user and pinned in DTLS.
+##
+## The same UDP socket also answers unicast identity requests for the current
+## lobby certificate. That service is independent of the broadcast-discovery
+## `enabled` flag and is mandatory while the lobby is open.
 ##
 ## Guest role (browser): uses an ephemeral UDP port, queries the broadcast
 ## address once per second, keeps records for 3 s without a response, drops
@@ -15,6 +20,7 @@ extends RefCounted
 ## poll(delta) uses an accumulated clock so tests can advance time explicitly.
 
 const Preload := preload("res://net/net_protocol.gd")
+const LanSecurity := preload("res://net/lan_security.gd")
 
 signal games_changed(games: Array)
 signal discovery_error(message: String)
@@ -27,6 +33,10 @@ const QUERY_INTERVAL_MS := 1000
 const MAX_PACKET_BYTES := 1024
 const MAX_HOST_LABEL := 64
 const DEFAULT_PORT := 45455
+const ENCRYPTION_DTLS := "dtls"
+const IDENTITY_WINDOW_MS := 5000.0
+const MAX_IDENTITY_REQUESTS_PER_WINDOW := 10
+const MAX_IDENTITY_RATE_KEYS := 64
 
 ## Responder answers only when enabled AND the lobby is open.
 var enabled := false
@@ -42,6 +52,8 @@ var _browser: PacketPeerUDP = null
 var _lobby_open := false
 var _lobby_info: Dictionary = {}
 var _game_port := 0
+var _host_cert_pem := ""
+var _identity_requests: Dictionary = {}   # requester IP -> Array of request times (ms)
 
 
 # ---------------------------------------------------------------------------
@@ -61,7 +73,7 @@ func add_game_record(rec, now_ms: int) -> bool:
 	var changed := previous.is_empty()
 	if not changed:
 		for field in ["address", "port", "protocol", "app_build_id", "content_fingerprint",
-				"players", "max_players", "timer_enabled", "host_label"]:
+				"players", "max_players", "timer_enabled", "host_label", "encryption"]:
 			if previous.get(field, null) != validated.get(field, null):
 				changed = true
 				break
@@ -118,7 +130,7 @@ func get_clock_ms() -> int:
 ## Binds the discovery responder on `port`. Returns OK or a Godot error code;
 ## a busy port is reported through discovery_error as well (the lobby itself
 ## keeps working: the caller shows "auto-discovery unavailable").
-func start_responder(game_port: int, info: Dictionary) -> int:
+func start_responder(game_port: int, info: Dictionary, host_cert_pem: String = "") -> int:
 	if game_port < 1 or game_port > 65535:
 		return ERR_INVALID_PARAMETER
 	stop_responder()
@@ -131,8 +143,16 @@ func start_responder(game_port: int, info: Dictionary) -> int:
 	_responder = udp
 	_game_port = game_port
 	_lobby_info = info.duplicate(true) if typeof(info) == TYPE_DICTIONARY else {}
+	_host_cert_pem = host_cert_pem if host_cert_pem != null else ""
+	_identity_requests.clear()
 	_lobby_open = false
 	return OK
+
+
+## Sets/clears the PEM certificate served by the identity endpoint. Discovery
+## records never contain the certificate or the fruit sequence.
+func set_host_identity(cert_pem: String) -> void:
+	_host_cert_pem = cert_pem if cert_pem != null else ""
 
 
 ## Enables/disables answering. While false the responder socket stays bound
@@ -162,6 +182,8 @@ func stop_responder() -> void:
 	_responder = null
 	_lobby_open = false
 	_game_port = 0
+	_host_cert_pem = ""
+	_identity_requests.clear()
 
 
 func is_responder_active() -> bool:
@@ -181,6 +203,9 @@ func build_response_for_request(payload: PackedByteArray) -> Dictionary:
 	var request: Dictionary = parsed
 	if str(request.get("magic", "")) != MAGIC or str(request.get("type", "")) != TYPE_REQUEST:
 		return {}
+	var request_protocol = request.get("protocol", null)
+	if not _is_intlike(request_protocol) or int(request_protocol) != Preload.LAN_PROTOCOL:
+		return {}
 	var info := _lobby_info
 	var label := str(info.get("host_label", "Хозяин"))
 	if label.length() > MAX_HOST_LABEL:
@@ -196,6 +221,7 @@ func build_response_for_request(payload: PackedByteArray) -> Dictionary:
 		"max_players": clampi(int(info.get("max_players", Preload.MAX_PLAYERS)), 1, Preload.MAX_PLAYERS),
 		"timer_enabled": bool(info.get("timer_enabled", false)),
 		"host_label": label,
+		"encryption": ENCRYPTION_DTLS,
 	}
 	if JSON.stringify(response).to_utf8_buffer().size() > MAX_PACKET_BYTES:
 		return {}
@@ -253,10 +279,16 @@ func ingest_discovery_packet(payload: PackedByteArray, from_ip: String, now_ms: 
 	var d: Dictionary = parsed
 	if str(d.get("magic", "")) != MAGIC or str(d.get("type", "")) != TYPE_RESPONSE:
 		return false
+	var protocol_value = d.get("protocol", null)
+	if not _is_intlike(protocol_value) or int(protocol_value) != Preload.LAN_PROTOCOL:
+		return false
+	if str(d.get("encryption", "")) != ENCRYPTION_DTLS:
+		return false
 	var record := {
 		"address": from_ip,
 		"port": d.get("port", null),
 		"protocol": d.get("protocol", null),
+		"encryption": ENCRYPTION_DTLS,
 		"app_build_id": d.get("app_build_id", null),
 		"content_fingerprint": d.get("content_fingerprint", null),
 		"players": d.get("players", null),
@@ -316,11 +348,64 @@ func send_query() -> void:
 		_browser.put_packet(query)
 
 
+## Pure identity responder: returns the PEM-certificate response bytes for a
+## valid unicast request while the lobby is open and the host identity is set.
+## The discovery `enabled` flag intentionally does not gate this endpoint.
+func build_identity_response_for_request(payload: PackedByteArray) -> PackedByteArray:
+	if not _lobby_open or _host_cert_pem == "" or _game_port <= 0:
+		return PackedByteArray()
+	var request := LanSecurity.parse_identity_request(payload, _game_port)
+	if request.is_empty():
+		return PackedByteArray()
+	var label := str(_lobby_info.get("host_label", "Хозяин"))
+	return LanSecurity.build_identity_response(
+		_game_port, str(request.get("nonce_b64", "")), label, _host_cert_pem
+	)
+
+
+## Sliding-window rate limit for identity replies (per requester IP). Pure and
+## deterministic in now_ms so tests can drive it without sleeping.
+func is_identity_request_allowed(requester_ip: String, now_ms: float) -> bool:
+	if requester_ip == "":
+		return false
+	var has_key := _identity_requests.has(requester_ip)
+	if not has_key and _identity_requests.size() >= MAX_IDENTITY_RATE_KEYS:
+		var cutoff := now_ms - IDENTITY_WINDOW_MS
+		for key in _identity_requests.keys():
+			var old_times: Array = _identity_requests[key]
+			var has_recent := false
+			for t in old_times:
+				if float(t) > cutoff:
+					has_recent = true
+					break
+			if not has_recent:
+				_identity_requests.erase(key)
+		if _identity_requests.size() >= MAX_IDENTITY_RATE_KEYS:
+			return false
+	var times: Array = _identity_requests.get(requester_ip, [])
+	var recent: Array = []
+	for t in times:
+		if now_ms - float(t) <= IDENTITY_WINDOW_MS:
+			recent.append(float(t))
+	if recent.size() >= MAX_IDENTITY_REQUESTS_PER_WINDOW:
+		_identity_requests[requester_ip] = recent
+		return false
+	recent.append(now_ms)
+	_identity_requests[requester_ip] = recent
+	return true
+
+
 func _poll_responder() -> void:
 	while _responder != null and _responder.get_available_packet_count() > 0:
 		var payload := _responder.get_packet()
 		var requester_ip := _responder.get_packet_ip()
 		var requester_port := _responder.get_packet_port()
+		var identity := build_identity_response_for_request(payload)
+		if not identity.is_empty():
+			if is_identity_request_allowed(requester_ip, _clock_ms):
+				_responder.set_dest_address(requester_ip, requester_port)
+				_responder.put_packet(identity)
+			continue
 		var response := build_response_for_request(payload)
 		if response.is_empty():
 			continue
@@ -346,7 +431,10 @@ func _validate_record(rec) -> Dictionary:
 	if not _is_intlike(port) or int(port) < 1 or int(port) > 65535:
 		return {}
 	var protocol = rec.get("protocol", null)
-	if not _is_intlike(protocol) or int(protocol) < 0:
+	if not _is_intlike(protocol) or int(protocol) != Preload.LAN_PROTOCOL:
+		return {}
+	var encryption = rec.get("encryption", null)
+	if typeof(encryption) != TYPE_STRING or str(encryption) != ENCRYPTION_DTLS:
 		return {}
 	var players = rec.get("players", null)
 	if not _is_intlike(players) or int(players) < 0 or int(players) > Preload.MAX_PLAYERS:
@@ -375,6 +463,7 @@ func _validate_record(rec) -> Dictionary:
 		"max_players": int(max_players),
 		"timer_enabled": bool(rec["timer_enabled"]),
 		"host_label": str(label).substr(0, MAX_HOST_LABEL),
+		"encryption": ENCRYPTION_DTLS,
 	}
 
 

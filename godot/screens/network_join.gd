@@ -5,6 +5,7 @@ extends Control
 
 const UiKit := preload("res://screens/ui_kit.gd")
 const PlayerName := preload("res://net/player_name.gd")
+const FruitSequenceViewScript := preload("res://screens/fruit_sequence_view.gd")
 
 const LOGICAL_WIDTH := 1440.0
 const LOGICAL_HEIGHT := 960.0
@@ -36,6 +37,13 @@ var _name_label: Label = null
 var _edit_name_button: Button = null
 var _browser_started := false
 var _connecting := false
+var _pairing_overlay: Control = null
+var _pairing_view: HBoxContainer = null
+var _pairing_host_label: Label = null
+var _pairing_confirm_button: Button = null
+var _pairing_cancel_button: Button = null
+var _pairing_visible := false
+var _pairing_sequence: Array = []
 
 
 func _ready() -> void:
@@ -46,6 +54,8 @@ func _ready() -> void:
 			flow.discovered_games_changed.connect(_on_games_changed)
 		if flow.has_signal("join_failed") and not flow.join_failed.is_connected(_on_join_failed):
 			flow.join_failed.connect(_on_join_failed)
+		if flow.has_signal("join_identity_ready") and not flow.join_identity_ready.is_connected(_on_join_identity_ready):
+			flow.join_identity_ready.connect(_on_join_identity_ready)
 		flow.start_browser()
 		_browser_started = true
 		_on_games_changed(flow.get_discovered_games())
@@ -58,6 +68,10 @@ func _exit_tree() -> void:
 			flow.discovered_games_changed.disconnect(_on_games_changed)
 		if flow.has_signal("join_failed") and flow.join_failed.is_connected(_on_join_failed):
 			flow.join_failed.disconnect(_on_join_failed)
+		if flow.has_signal("join_identity_ready") and flow.join_identity_ready.is_connected(_on_join_identity_ready):
+			flow.join_identity_ready.disconnect(_on_join_identity_ready)
+		if flow.has_method("has_pending_join") and flow.has_pending_join():
+			flow.cancel_join()
 		if _browser_started:
 			flow.stop_browser()
 
@@ -71,6 +85,7 @@ func _build() -> void:
 	_build_discovery_card(gameplay)
 	_build_manual_card(gameplay)
 	_build_back_button(gameplay)
+	_build_pairing_overlay(gameplay)
 	_wire_focus()
 
 
@@ -266,6 +281,88 @@ func _build_manual_card(gameplay: Dictionary) -> void:
 	stickers.add_child(UiKit.make_icon_tile("heart", UiKit.CORAL, UiKit.WHITE, 40.0, 12))
 
 
+func _build_pairing_overlay(gameplay: Dictionary) -> void:
+	_pairing_overlay = Control.new()
+	_pairing_overlay.name = "PairingOverlay"
+	_pairing_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_pairing_overlay.visible = false
+	add_child(_pairing_overlay)
+	_pairing_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var scrim: ColorRect = UiKit.make_scrim()
+	scrim.name = "PairingScrim"
+	_pairing_overlay.add_child(scrim)
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var center := CenterContainer.new()
+	center.name = "PairingCenter"
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pairing_overlay.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var card := UiKit.make_card(30, UiKit.CARD, UiKit.INK, 5, 30.0, 26.0, Vector2(8.0, 8.0))
+	card.name = "PairingCard"
+	card.custom_minimum_size = Vector2(860, 0)
+	center.add_child(card)
+	var column := VBoxContainer.new()
+	column.name = "PairingColumn"
+	column.add_theme_constant_override("separation", 12)
+	card.add_child(column)
+
+	var title := UiKit.make_label(
+		"Сверьте фрукты с экраном хозяина", 32, UiKit.INK, "bold", HORIZONTAL_ALIGNMENT_CENTER
+	)
+	title.name = "PairingTitle"
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(title)
+
+	_pairing_host_label = UiKit.make_label("", 18, UiKit.INK_SOFT, "semi", HORIZONTAL_ALIGNMENT_CENTER)
+	_pairing_host_label.name = "PairingHostLabel"
+	_pairing_host_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(_pairing_host_label)
+
+	_pairing_view = FruitSequenceViewScript.new()
+	_pairing_view.name = "PairingFruitSequence"
+	_pairing_view.set_icon_size(64.0)
+	_pairing_view.alignment = BoxContainer.ALIGNMENT_CENTER
+	_pairing_view.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	column.add_child(_pairing_view)
+
+	var explain := UiKit.make_label(
+		"На экране хозяина должны быть те же фрукты в том же порядке. " +
+		"Если набор или порядок отличаются — не подключайтесь.",
+		19, UiKit.INK_SOFT, "regular", HORIZONTAL_ALIGNMENT_LEFT
+	)
+	explain.name = "PairingExplain"
+	explain.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	explain.custom_minimum_size = Vector2(780, 0)
+	column.add_child(explain)
+
+	var warning := UiKit.make_label(
+		"Сравните все шесть фруктов. Если сомневаетесь — нажмите «Отмена».",
+		17, UiKit.INK_SOFT, "semi", HORIZONTAL_ALIGNMENT_CENTER
+	)
+	warning.name = "PairingWarning"
+	warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(warning)
+
+	var buttons := HBoxContainer.new()
+	buttons.name = "PairingButtons"
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 12)
+	column.add_child(buttons)
+	_pairing_confirm_button = UiKit.make_button(
+		"Фрукты совпадают — подключиться", gameplay, Vector2(390, 64), "primary", "check", 21
+	)
+	_pairing_confirm_button.name = "PairingConfirmButton"
+	_pairing_confirm_button.pressed.connect(_on_pairing_confirm_pressed)
+	buttons.add_child(_pairing_confirm_button)
+	_pairing_cancel_button = UiKit.make_button("Отмена", gameplay, Vector2(190, 64), "secondary", "close", 21)
+	_pairing_cancel_button.name = "PairingCancelButton"
+	_pairing_cancel_button.pressed.connect(_on_pairing_cancel_pressed)
+	buttons.add_child(_pairing_cancel_button)
+
+
 func _build_back_button(gameplay: Dictionary) -> void:
 	_back_button = UiKit.make_button("Назад", gameplay, Vector2(280, 58), "secondary", "back", 22)
 	_back_button.name = "BackButton"
@@ -410,14 +507,14 @@ func _try_connect() -> bool:
 		_set_status("Порт должен быть числом от 1 до 65535")
 		return false
 	_set_connecting(true)
-	_set_status("Подключение к %s:%d…" % [ip, port])
+	_set_status("Подключение к %s:%d: получаем сертификат лобби…" % [ip, port])
 	var preferred := "orange"
 	if app != null and app.has_method("palette_id"):
 		preferred = str(app.palette_id())
-	var res: Dictionary = flow.join_game(ip, port, preferred, _current_player_name())
-	if not bool(res.get("ok", true)) and str(res.get("error", "")) == "connect_failed":
+	var res: Dictionary = flow.begin_join(ip, port, preferred, _current_player_name())
+	if not bool(res.get("ok", false)):
 		_set_connecting(false)
-		_set_status("Не удалось подключиться: проверьте адрес, порт и firewall (UDP 45454)")
+		_set_status("Не удалось начать подключение: проверьте адрес, порт и firewall (UDP 45454 и 45455)")
 		return false
 	return true
 
@@ -428,19 +525,110 @@ func _connect_to_game(rec: Dictionary) -> void:
 	if _connecting:
 		return
 	_set_connecting(true)
-	_set_status("Подключение к %s:%d…" % [str(rec.get("address", "")), int(rec.get("port", 45454))])
+	_set_status("Подключение к %s:%d: получаем сертификат лобби…" % [
+		str(rec.get("address", "")), int(rec.get("port", 45454))
+	])
 	var preferred := "orange"
 	if app != null and app.has_method("palette_id"):
 		preferred = str(app.palette_id())
-	var res: Dictionary = flow.join_game(
+	var res: Dictionary = flow.begin_join(
 		str(rec.get("address", "")),
 		int(rec.get("port", 45454)),
 		preferred,
 		_current_player_name()
 	)
-	if not bool(res.get("ok", true)) and str(res.get("error", "")) == "connect_failed":
+	if not bool(res.get("ok", false)):
 		_set_connecting(false)
-		_set_status("Не удалось подключиться: проверьте адрес, порт и firewall (UDP 45454)")
+		_set_status("Не удалось начать подключение: проверьте адрес, порт и firewall (UDP 45454 и 45455)")
+
+
+func _on_join_identity_ready(sequence: Array, host_label: String, address: String, port: int) -> void:
+	if not is_inside_tree():
+		return
+	_pairing_sequence = sequence.duplicate()
+	if _pairing_view != null:
+		_pairing_view.set_sequence(_pairing_sequence)
+	if _pairing_host_label != null:
+		var label := host_label if host_label != "" else "Хозяин"
+		_pairing_host_label.text = "Хозяин: %s  •  %s:%d" % [label, address, port]
+	_pairing_visible = true
+	if _pairing_overlay != null:
+		_pairing_overlay.visible = true
+	_set_connecting(true)
+	if _pairing_confirm_button != null:
+		_pairing_confirm_button.disabled = false
+	if _pairing_cancel_button != null:
+		_pairing_cancel_button.disabled = false
+	_set_status("Сверьте фрукты с экраном хозяина")
+	call_deferred("_safe_grab_focus", _pairing_cancel_button)
+
+
+func _hide_pairing() -> void:
+	_pairing_visible = false
+	if _pairing_overlay != null:
+		_pairing_overlay.visible = false
+	if _pairing_view != null:
+		_pairing_view.set_sequence([])
+	_pairing_sequence = []
+
+
+func _on_pairing_confirm_pressed() -> void:
+	if not _pairing_visible or flow == null:
+		return
+	if _pairing_confirm_button != null:
+		_pairing_confirm_button.disabled = true
+	if _pairing_cancel_button != null:
+		_pairing_cancel_button.disabled = true
+	var res: Dictionary = flow.confirm_join()
+	if bool(res.get("ok", false)):
+		_hide_pairing()
+		_browser_started = false
+		_set_connecting(true)
+		_set_status("Устанавливаем защищённое соединение…")
+		return
+	_on_local_pairing_failure("Не удалось начать защищённое подключение. Попробуйте снова")
+
+
+func _on_pairing_cancel_pressed() -> void:
+	_cancel_pending_join()
+	_set_status("Подключение отменено")
+
+
+func _cancel_pending_join() -> void:
+	if flow != null and flow.has_method("cancel_join"):
+		flow.cancel_join()
+	_hide_pairing()
+	_set_connecting(false)
+	_browser_started = false
+	# If the first phase was cancelled, the browser is still alive; after a
+	# failed confirmed attempt it must be recreated.
+	_restart_browser_if_needed()
+	call_deferred("_safe_grab_focus", _connect_button)
+
+
+func _on_local_pairing_failure(text: String) -> void:
+	_hide_pairing()
+	_set_connecting(false)
+	_browser_started = false
+	_restart_browser_if_needed()
+	_set_status(text)
+	call_deferred("_safe_grab_focus", _connect_button)
+
+
+func _restart_browser_if_needed() -> void:
+	if flow == null or not is_inside_tree():
+		return
+	var active := false
+	if flow.has_method("is_browser_active"):
+		active = bool(flow.is_browser_active())
+	elif _browser_started:
+		active = true
+	if active:
+		_browser_started = true
+		return
+	if flow.has_method("start_browser"):
+		var err: int = int(flow.start_browser())
+		_browser_started = err == OK
 
 
 func _set_connecting(connecting: bool) -> void:
@@ -492,7 +680,11 @@ func _current_player_name() -> String:
 
 
 func _on_join_failed(code: String, message: String) -> void:
+	_hide_pairing()
+	if flow != null and flow.has_method("cancel_join"):
+		flow.cancel_join()
 	_set_connecting(false)
+	_browser_started = false
 	var text := message
 	match code:
 		"version_mismatch":
@@ -507,12 +699,29 @@ func _on_join_failed(code: String, message: String) -> void:
 			text = "Матч уже начался"
 		"join_timeout":
 			text = "Хозяин не отвечает (таймаут 5 с)"
+		"identity_timeout", "identity_unavailable":
+			text = "Не удалось получить сертификат лобби. Проверьте, что хозяин в лобби и UDP 45455 не закрыт firewall"
+		"identity_invalid":
+			text = "Хозяин прислал некорректный сертификат. Подключение отменено"
+		"identity_send_failed":
+			text = "Не удалось отправить запрос на подключение. Проверьте адрес, порт и firewall"
+		"tls_handshake_failed", "connection_failed", "transport_error":
+			text = "Не удалось установить защищённое соединение. Возможно, хозяин пересоздал лобби или у него старая версия. Попробуйте снова"
 		"connection_refused", "connect_failed":
-			text = "Не удалось подключиться: проверьте IP, порт, одну сеть и firewall (UDP 45454)"
+			text = "Не удалось подключиться: проверьте IP, порт, одну сеть и firewall (UDP 45454 и 45455)"
+	_restart_browser_if_needed()
 	_set_status(text)
+	call_deferred("_safe_grab_focus", _connect_button)
 
 
 func _on_back_pressed() -> void:
+	var pending := _pairing_visible
+	if _connecting and flow != null and flow.has_method("has_pending_join"):
+		pending = pending or bool(flow.has_pending_join())
+	if pending:
+		_cancel_pending_join()
+		_set_status("Подключение отменено")
+		return
 	if flow != null:
 		flow.stop_browser()
 	if app != null:
@@ -574,6 +783,30 @@ func get_edit_name_button() -> Button:
 
 func get_game_buttons() -> Array:
 	return _game_buttons.duplicate()
+
+
+func is_pairing_visible() -> bool:
+	return _pairing_visible
+
+
+func get_pairing_sequence_view():
+	return _pairing_view
+
+
+func get_pairing_sequence() -> Array:
+	return _pairing_sequence.duplicate()
+
+
+func get_pairing_host_label() -> Label:
+	return _pairing_host_label
+
+
+func get_pairing_confirm_button() -> Button:
+	return _pairing_confirm_button
+
+
+func get_pairing_cancel_button() -> Button:
+	return _pairing_cancel_button
 
 
 func get_list_label_text() -> String:

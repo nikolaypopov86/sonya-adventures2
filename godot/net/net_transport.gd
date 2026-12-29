@@ -5,8 +5,8 @@ extends RefCounted
 ## ENet adapter and the deterministic Loopback adapter are interchangeable.
 ## The interface is asynchronous: results arrive as signals and are polled.
 ## Implementations:
-##   res://net/enet_transport.gd      production ENet/UDP
-##   res://net/loopback_transport.gd  deterministic in-memory network for tests
+##   res://net/enet_transport.gd      production DTLS over ENet/UDP (security required)
+##   res://net/loopback_transport.gd  deterministic in-memory network for tests only
 ##
 ## Peer ids: the host is always id 1 as seen by clients. On the host, each
 ## connected guest has its own unique peer id (also id 1 if a loopback host
@@ -22,13 +22,18 @@ var is_host := false
 
 ## Starts listening on port. Returns OK or a Godot error code (for example
 ## ERR_ALREADY_IN_USE when the port is taken). Must not crash on failure.
-func host(_port: int, _max_clients: int) -> int:
+## The production transport requires security={key, cert} (the ephemeral lobby
+## identity) and refuses to start without it. LoopbackTransport ignores this
+## argument because it is a deterministic in-memory test double.
+func host(_port: int, _max_clients: int, _security: Dictionary = {}) -> int:
 	return ERR_UNAVAILABLE
 
 
 ## Starts connecting to address:port. Returns OK when connecting started.
 ## Success is reported by peer_connected(1); failure by connection_failed.
-func join(_address: String, _port: int) -> int:
+## The production transport requires security={cert_pem, sequence}: the pinned
+## certificate from the identity step. It never falls back to plaintext.
+func join(_address: String, _port: int, _security: Dictionary = {}) -> int:
 	return ERR_UNAVAILABLE
 
 
