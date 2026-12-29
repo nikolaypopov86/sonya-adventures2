@@ -21,7 +21,7 @@ import (
 type Options struct {
 	Manifest     game.Manifest
 	Rules        game.Rules
-	Version      string        // e.g. "0.2.0", reported by hello
+	Version      string        // e.g. "0.6.0", reported by hello
 	TickInterval time.Duration // 0 -> time.Second/60
 	// ContentFingerprint and AppBuildID are reported by hello (v2). The host
 	// compares them with its own build info before allowing LAN play.

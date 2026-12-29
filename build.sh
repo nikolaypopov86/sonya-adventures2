@@ -12,7 +12,7 @@
 #
 # Environment:
 #   GODOT_BIN     path to the Godot 4.8 executable (auto-detected when omitted)
-#   SONYA_VERSION package version (default 0.2.0)
+#   SONYA_VERSION package version (default 0.6.0)
 #
 # Notes:
 #   * Works without Godot export templates: resources are packed with
@@ -67,7 +67,7 @@ show_log() {
 # ---------------------------------------------------------------------------
 command -v go >/dev/null 2>&1 || die "Go 1.27 is not installed (go not found in PATH)"
 
-VERSION="${SONYA_VERSION:-0.2.0}"
+VERSION="${SONYA_VERSION:-0.6.0}"
 
 case "$(uname -s)" in
   Darwin)
@@ -303,8 +303,7 @@ cat > "$STAGE/README.txt" <<EOF
 Требования к системе: та же ОС/архитектура, что в имени папки. Go, Python и Godot
 устанавливать не нужно — всё необходимое уже внутри. Интернет не используется.
 
-Настройки (громкость, таймер, полноэкранный режим, VSync) действуют до выхода из игры;
-сохранений на диск нет — как в исходной версии.
+Одиночный прогресс сохраняется автоматически; LAN-матчи не сохраняются.
 
 Сборка использует PCK (godot --export-pack) и локальный runtime Godot, поэтому не
 требует экспортных шаблонов Godot. Для «нативного» экспорта без вложенного runtime

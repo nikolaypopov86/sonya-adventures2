@@ -8,6 +8,15 @@
 Версия v3 добавила необязательный `checkpoint` в `session.create` для загрузки
 одиночных сохранений с начала уровня; кооперативные методы не изменились.
 
+| Версия sidecar | Версия приложения | Решение |
+|---|---|---|
+| v1 | 0.1.0 | Базовые одиночные `session.*` |
+| v2 | 0.3.0 | LAN-кооператив: `coop.create`, `coop.command`, `coop.snapshot`, `player.left`, `hello` с `content_fingerprint`/`app_build_id` |
+| v3 | 0.5.0 | Необязательный `checkpoint {level, score, lives}` в `session.create` |
+
+LAN-контракт поверх ENet/UDP имеет собственную версию `LAN_PROTOCOL = 1` (с 0.3.0) и
+развивается независимо от версии sidecar-протокола.
+
 Два независимых контракта:
 
 1. **Sidecar JSON Lines v3** (§1–§7) — правила партии. Его использует одиночный режим
@@ -74,11 +83,11 @@ result:
 ```json
 {
   "protocol": 3,
-  "server_version": "0.2.0",
+  "server_version": "0.6.0",
   "methods": ["hello","ping","session.create","session.command","session.snapshot","session.close","coop.create","coop.command","coop.snapshot"],
   "content_format": 1,
   "content_fingerprint": "aa77016d5c5c105d8b5c4a69d0a0847694e8c8056c9bee6a626c379016a5e8da",
-  "app_build_id": "0.2.0+protocol.3+cea9def"
+  "app_build_id": "0.6.0+protocol.3+cea9def"
 }
 ```
 
@@ -280,7 +289,7 @@ params `{"session_id":"coop-1"}` → `{"view": CoopView}`. Не меняет с�
 
 ```text
 → {"v":3,"id":1,"method":"hello","params":{}}
-← {"id":1,"ok":true,"result":{"protocol":3,...,"content_fingerprint":"aa77...","app_build_id":"0.2.0+protocol.3+cea9def"}}
+← {"id":1,"ok":true,"result":{"protocol":3,...,"content_fingerprint":"aa77...","app_build_id":"0.6.0+protocol.3+cea9def"}}
 → {"v":3,"id":2,"method":"coop.create","params":{"timer_enabled":false,"player_ids":[1,2]}}
 ← {"id":2,"ok":true,"result":{"session_id":"coop-1","view":{"session_id":"coop-1","revision":0,"status":"waiting_level","reason":"","level":1,"next_level":2,"coins":{"collected":0,"total":63},"fruits":{"collected":0,"total":17},"timer":{"enabled":false,"remaining_ms":300000,"display":"--:--"},"wall_unlocked":false,"players":[{"id":1,"lives":5,"max_lives":7,"score":0,"at_exit":false,"eliminated":false,"connected":true},{"id":2,"lives":5,"max_lives":7,"score":0,"at_exit":false,"eliminated":false,"connected":true}]},"events":[]}}
 → {"v":3,"id":3,"method":"coop.command","params":{"session_id":"coop-1","seq":1,"command":{"type":"level.ready"}}}
@@ -557,7 +566,7 @@ LOBBY ──host_close_lobby──► CLOSED
 
 ```json
 {"magic":"SONYA_LAN_DISCOVERY","type":"sonya_discovery_response","protocol":1,"port":45454,
- "app_build_id":"0.2.0+protocol.3+cea9def","content_fingerprint":"aa77…",
+ "app_build_id":"0.6.0+protocol.3+cea9def","content_fingerprint":"aa77…",
  "players":2,"max_players":4,"timer_enabled":false,"host_label":"Хозяйка Соня"}
 ```
 

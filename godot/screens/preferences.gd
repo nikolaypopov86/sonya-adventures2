@@ -344,14 +344,33 @@ func _build_cat_network_card(prefs: Dictionary) -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(spacer)
 
-	var footer_row := HBoxContainer.new()
-	footer_row.name = "PreferencesFooter"
-	footer_row.alignment = BoxContainer.ALIGNMENT_BEGIN
-	column.add_child(footer_row)
-	var footer_pill := UiKit.make_pill(
-		"Настройки действуют до выхода из игры", "info", UiKit.CARD_ALT, UiKit.INK, 15, 13, 14.0, 6.0, false
+	var note_wrap := CenterContainer.new()
+	note_wrap.name = "PlayfulNoteWrap"
+	note_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(note_wrap)
+	var note := UiKit.make_card(22, UiKit.CARD_ALT, UiKit.INK, 3, 18.0, 11.0, Vector2(4.0, 4.0))
+	note.name = "PlayfulNote"
+	note.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	note.rotation = deg_to_rad(-1.2)
+	note.resized.connect(func() -> void: note.pivot_offset = note.size * 0.5)
+	note_wrap.add_child(note)
+	var note_row := HBoxContainer.new()
+	note_row.name = "PlayfulNoteRow"
+	note_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	note_row.add_theme_constant_override("separation", 10)
+	note_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	note.add_child(note_row)
+	var note_icon := UiKit.make_icon_tile("paw", UiKit.SUN, UiKit.INK, 38.0, 12)
+	note_icon.name = "PlayfulNoteIcon"
+	note_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	note_row.add_child(note_icon)
+	var note_label := UiKit.make_label(
+		"Мур-мур! Цвет — по настроению,\nдрузья — по зову!",
+		20, UiKit.INK, "semi", HORIZONTAL_ALIGNMENT_LEFT
 	)
-	footer_row.add_child(footer_pill)
+	note_label.name = "PlayfulNoteLabel"
+	note_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	note_row.add_child(note_label)
 
 
 func _load_palette_entries(gameplay: Dictionary) -> Array:

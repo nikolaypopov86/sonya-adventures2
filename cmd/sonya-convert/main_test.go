@@ -276,7 +276,7 @@ func TestRunWritesAndCheckPasses(t *testing.T) {
 	if err := json.Unmarshal(bi, &info); err != nil {
 		t.Fatalf("decode build_info.json: %v", err)
 	}
-	if info.Schema != 1 || info.ContentFingerprint == "" || len(info.ContentFingerprint) != 64 || !strings.HasPrefix(info.AppBuildID, "0.2.0+protocol.3") {
+	if info.Schema != 1 || info.ContentFingerprint == "" || len(info.ContentFingerprint) != 64 || !strings.HasPrefix(info.AppBuildID, "0.6.0+protocol.3") {
 		t.Fatalf("unexpected build_info.json: %+v", info)
 	}
 

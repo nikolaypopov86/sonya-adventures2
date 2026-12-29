@@ -347,7 +347,7 @@ func _test_player_name() -> void:
 
 
 func _test_compat() -> void:
-	var local := {"protocol": 1, "app_build_id": "0.2.0+p2+abc", "content_fingerprint": "fp-1"}
+	var local := {"protocol": 1, "app_build_id": "0.6.0+p2+abc", "content_fingerprint": "fp-1"}
 	_check_eq(Protocol.check_compat(local, local.duplicate()), "", "compat: identical peers are compatible")
 	var remote_version := local.duplicate()
 	remote_version["protocol"] = 2
@@ -985,7 +985,7 @@ func _test_enet_smoke() -> void:
 func _discovery_record(port: int = 45454, players: int = 1) -> Dictionary:
 	return {
 		"address": "192.168.1.10", "port": port, "protocol": 1,
-		"app_build_id": "0.2.0+p2+abc", "content_fingerprint": "fp-1",
+		"app_build_id": "0.6.0+p2+abc", "content_fingerprint": "fp-1",
 		"players": players, "max_players": 4, "timer_enabled": true, "host_label": "Хозяин",
 	}
 
@@ -1052,7 +1052,7 @@ func _test_discovery_protocol() -> void:
 	var host = LanDiscovery.new()
 	host.port = 46455
 	var bind_err: int = host.start_responder(45454, {
-		"app_build_id": "0.2.0+p2+abc", "content_fingerprint": "fp-1",
+		"app_build_id": "0.6.0+p2+abc", "content_fingerprint": "fp-1",
 		"players": 2, "max_players": 4, "timer_enabled": true, "host_label": "Хозяин",
 	})
 	var sockets_ok := bind_err == OK
@@ -1071,7 +1071,7 @@ func _test_discovery_protocol() -> void:
 	_check(host.build_response_for_request(request).is_empty(), "discovery: responder is silent while disabled")
 	host.set_enabled(true)
 	host.set_lobby(true, {
-		"app_build_id": "0.2.0+p2+abc", "content_fingerprint": "fp-1",
+		"app_build_id": "0.6.0+p2+abc", "content_fingerprint": "fp-1",
 		"players": 2, "max_players": 4, "timer_enabled": true, "host_label": "Хозяин",
 	})
 	var response: Dictionary = host.build_response_for_request(request)
@@ -1105,7 +1105,7 @@ func _test_discovery_protocol() -> void:
 	var browser = LanDiscovery.new()
 	var response_payload: PackedByteArray = JSON.stringify({
 		"magic": LanDiscovery.MAGIC, "type": LanDiscovery.TYPE_RESPONSE, "protocol": 1,
-		"port": 45454, "app_build_id": "0.2.0+p2+abc", "content_fingerprint": "fp-1",
+		"port": 45454, "app_build_id": "0.6.0+p2+abc", "content_fingerprint": "fp-1",
 		"players": 2, "max_players": 4, "timer_enabled": false, "host_label": "Хозяин",
 	}).to_utf8_buffer()
 	_check(browser.ingest_discovery_packet(response_payload, "192.168.1.50", 1000), "discovery: valid response is ingested")
@@ -1161,7 +1161,7 @@ func _test_discovery_sockets() -> void:
 
 	host.set_enabled(true)
 	host.set_lobby(true, {
-		"app_build_id": "0.2.0+p2+abc", "content_fingerprint": "fp-1",
+		"app_build_id": "0.6.0+p2+abc", "content_fingerprint": "fp-1",
 		"players": 2, "max_players": 4, "timer_enabled": true, "host_label": "Хозяин",
 	})
 	var browser = LanDiscovery.new()
@@ -1188,7 +1188,7 @@ func _test_discovery_sockets() -> void:
 		_check_eq(str(rec.get("address", "")), "127.0.0.1", "discovery sockets: record address is the responder IP")
 		_check_eq(int(rec.get("port", 0)), 45454, "discovery sockets: record advertises the game port")
 		_check_eq(int(rec.get("players", 0)), 2, "discovery sockets: record carries the player count")
-		_check_eq(str(rec.get("app_build_id", "")), "0.2.0+p2+abc", "discovery sockets: record carries the build id")
+		_check_eq(str(rec.get("app_build_id", "")), "0.6.0+p2+abc", "discovery sockets: record carries the build id")
 	# Closing the lobby must silence the responder and expire the record.
 	host.set_lobby(false, {})
 	var gone := false

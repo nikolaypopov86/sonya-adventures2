@@ -1,5 +1,8 @@
 # LAN-кооператив: как играть вдвоём–вчетвером по локальной сети
 
+**Версия решения:** 0.3.0 (LAN v1, sidecar protocol v2; начиная с 0.5.0 — sidecar v3,
+LAN-контракт остаётся `LAN_PROTOCOL = 1`).
+
 Короткая инструкция для игроков. Внутренний протокол — в `docs/protocol.md`, ограничения
 и известные риски — в `plan-multiplayer.md` и `docs/adr/ADR-004-lan-host-authority.md`.
 
