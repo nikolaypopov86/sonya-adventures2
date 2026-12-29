@@ -19,7 +19,7 @@ const NetworkPauseScreenScript := preload("res://screens/network_pause.gd")
 const ResultScreenScript := preload("res://screens/result_screen.gd")
 
 const WATCHDOG_SECONDS := 120.0
-const INFO := {"protocol": 1, "app_build_id": "0.2.0+protocol.2+test", "content_fingerprint": "test-fp"}
+const INFO := {"protocol": 1, "app_build_id": "0.2.0+protocol.3+test", "content_fingerprint": "test-fp"}
 const TEST_PORT := 45654
 
 var _passed := 0
@@ -2761,7 +2761,7 @@ func _test_result_and_pause_ui() -> void:
 	# Solo result path still works as before.
 	screen = ResultScreenScript.new()
 	screen.app = fake_app
-	screen.configure("Кошечка Соня устала и ушла спать", "Закончились жизни", 42)
+	screen.configure("Соня устала и ушла спать", "Закончились жизни", 42)
 	root.add_child(screen)
 	await process_frame
 	_check_eq(screen.get_score_text(), "Ваш результат: 42", "result-ui: solo score text is unchanged")

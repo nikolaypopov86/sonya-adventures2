@@ -9,7 +9,8 @@ const SHOTS := [
 	"07_game_over.png", "08_gameplay_level2.png", "09_player_name_dialog.png",
 	"10_lobby_named_host.png", "11_lobby_named_guest.png", "12_gameplay_network_guest.png",
 	"13_result_network_guest.png", "14_player_name_dialog_error.png", "15_network_join.png",
-	"16_network_pause_guest.png", "17_error_overlay.png",
+	"16_network_pause_guest.png", "17_error_overlay.png", "18_save_select.png",
+	"19_solo_name_dialog.png",
 ]
 
 class PreviewApp extends RefCounted:

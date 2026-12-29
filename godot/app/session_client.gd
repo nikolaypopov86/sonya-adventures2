@@ -1,6 +1,6 @@
 class_name SessionClient
 extends Node
-## JSONL client for the Go sidecar (protocol v2: solo session.* and coop.*).
+## JSONL client for the Go sidecar (protocol v3: solo session.* and coop.*).
 ##
 ## One request is in flight at a time, commands are queued FIFO (max 64),
 ## snapshots are dropped unless the client is idle. Every callback and signal
@@ -12,7 +12,7 @@ signal view_received(view: Dictionary)
 signal transport_failed(message: String)
 signal command_rejected(command_type: String, error: Dictionary)
 
-const PROTOCOL_VERSION := 2
+const PROTOCOL_VERSION := 3
 const REQUEST_TIMEOUT_MSEC := 3000
 const HELLO_TIMEOUT_MSEC := 5000
 const QUEUE_LIMIT := 64
@@ -120,7 +120,7 @@ func initialize(callback: Callable = Callable()) -> void:
 	})
 
 
-func create_session(timer_enabled: bool, callback: Callable = Callable()) -> void:
+func create_session(timer_enabled: bool, callback: Callable = Callable(), checkpoint: Dictionary = {}) -> void:
 	if _shutting_down or _failed:
 		_callback(callback, {}, _transport_error())
 		return
@@ -133,6 +133,7 @@ func create_session(timer_enabled: bool, callback: Callable = Callable()) -> voi
 		"method": "session.create",
 		"kind": "create",
 		"timer_enabled": timer_enabled,
+		"checkpoint": checkpoint.duplicate(true),
 		"callback": callback,
 		"deadline_ms": 0,
 	}
@@ -425,6 +426,9 @@ func _send_request(req: Dictionary) -> bool:
 			req_params = {}
 		"create":
 			req_params = {"timer_enabled": bool(req.get("timer_enabled", false))}
+			var checkpoint = req.get("checkpoint", {})
+			if typeof(checkpoint) == TYPE_DICTIONARY and not (checkpoint as Dictionary).is_empty():
+				req_params["checkpoint"] = checkpoint
 		"command":
 			req_params = {
 				"session_id": str(req.get("session_id", "")),

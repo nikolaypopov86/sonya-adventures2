@@ -226,8 +226,10 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, errOut io.Writer, opt
 * Unknown command type → `unknown_command`. Wrong field types in `command` → `invalid_params`.
   For `pickups`, missing fields default 0; non-integer/negative → `invalid_params`;
   `hearts` negative → invalid params. For `set_timer_enabled`, `enabled` must be present bool.
-* `hello` result includes `protocol: 1`, `server_version`, `methods` list, `content_format: 1`
-  (optional extra is fine). `session.create` result: `{session_id, view, events: []}`.
+* `hello` result includes `protocol: 3`, `server_version`, `methods` list, `content_format: 1`
+  (optional extra is fine). `session.create` result: `{session_id, view, events: []}`;
+  with optional `checkpoint {level, score, lives}` the session starts at that level with
+  the restored total score/lives (v3, solo save loading).
 * Logging: only to `errOut` (startup line, malformed lines summary, errors). Never stdout.
 * `Run`: read lines with `bufio.Reader.ReadBytes('\n')` (lines may be long), skip empty lines,
   trim trailing `\r\n`, write response + `\n`. Ticker: real elapsed since last tick
@@ -345,7 +347,7 @@ func last_view() -> Dictionary
   `{view}` for snapshot, `{session_id, view, events}` for create). On failure `result == {}`
   and `error == {"code": ..., "message": ...}`. Transport failure: callbacks pending get
   `error = {"code":"transport","message":...}`, emit `transport_failed`.
-* Handles `id`, `v=2` (см. §7.2: кооперативные методы и `hello` v2), response matching,
+* Handles `id`, `v=3` (см. §7.2: кооперативные методы и `hello` v3), response matching,
   `ok`, error envelopes, seq counter (increment for every `send_command`, never for
   snapshot; reset on successful create/coop create), max queue 64 →
   on overflow emit `transport_failed("command queue overflow")` and fail the request.
@@ -701,7 +703,7 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
 
 ---
 
-## 7. LAN-кооператив, палитры и протокол v2 (реализовано поверх §1–§6)
+## 7. LAN-кооператив, палитры и протокол v3 (реализовано поверх §1–§6)
 
 План: `plan-multiplayer.md`; архитектурное решение: `docs/adr/ADR-004-lan-host-authority.md`.
 Соло-путь (`GameWorld`/`App`/`Session`/`Player` по умолчанию) не меняет поведения: все
@@ -724,8 +726,8 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
   каждый шаг; мутирующая команда — ровно +1.
 * `internal/game/session.go`/`types.go` не меняют поведения соло; в `Event` добавлено
   только необязательное поле `player`.
-* `internal/buildinfo/buildinfo.go` — `AppVersion = "0.2.0"`, `ProtocolVersion = 2`.
-* `internal/protocol/protocol.go` — `Version = buildinfo.ProtocolVersion` (2); методы
+* `internal/buildinfo/buildinfo.go` — `AppVersion = "0.2.0"`, `ProtocolVersion = 3`.
+* `internal/protocol/protocol.go` — `Version = buildinfo.ProtocolVersion` (3); методы
   `coop.create`, `coop.command`, `coop.snapshot` (список `Methods` пополнен в конце);
   команда `player.left`.
 * `internal/server/service.go` — `activeSession` хранит либо `solo *game.Session`, либо
@@ -742,11 +744,11 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
   победа), `internal/server/coop_test.go` (`coop.*` через `HandleLine`, seq-кэш и replay,
   атомарность, гонки с тикером, конкурентные запросы, мусор без паники).
 
-### 7.2. Godot core: `SessionClient` v2 и палитры
+### 7.2. Godot core: `SessionClient` v3 и палитры
 
 `godot/app/session_client.gd`:
 
-* `PROTOCOL_VERSION := 2`; `hello` должен вернуть `protocol == 2`; из результата
+* `PROTOCOL_VERSION := 3`; `hello` должен вернуть `protocol == 3`; из результата
   сохраняются `content_fingerprint` и `app_build_id` (`content_fingerprint()`,
   `app_build_id()`), они же в результате `initialize`-колбэка.
 * `create_coop(timer_enabled, player_ids, callback)` → `coop.create` (заменяет сессию,
@@ -758,7 +760,8 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
   (повторный вызов получает `{"code":"busy"}`). `close_session` общий для solo/coop.
 * События `view_received` эмитятся и для кооперативных ответов (у них тоже есть `view`);
   подписчик должен различать форму `View`/`CoopView`. Соло-методы (`create_session`,
-  `send_command`, `send_snapshot`) не изменили семантики.
+  `send_command`, `send_snapshot`) сохранили семантику; `create_session` получил
+  необязательный третий аргумент `checkpoint` (v3).
 * Прочее без изменений: одна команда в полёте, `QUEUE_LIMIT = 64`, таймауты 3 с/5 с.
 
 Палитры в Godot:
@@ -784,8 +787,9 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
   `set_hud_opacity(value)` устроены так же.
 * `godot/app/app.gd` — `preferences["cat_palette"]` (по умолчанию `"orange"`),
   `palette_id()` (валидный id или откат на `orange`), `set_cat_palette(id)` (валидация,
-  неизвестный id → `orange`); новая одиночная игра получает палитру через `palette_id()`.
-  Уже идущая/приостановленная партия цвет не меняет. Настройки по-прежнему только в памяти.
+  неизвестный id → `orange`); новая одиночная игра получает палитру через `palette_id()`,
+  загруженная — из `palette_id` записи сохранения. Уже идущая/приостановленная партия
+  цвет не меняет. Настройки по-прежнему только в памяти.
 * **Прозрачность HUD.** `App.preferences["hud_transparency"]` — 0..1 (default 0.1);
   `hud_transparency()` читает и ограничивает значение, `hud_panel_opacity()` возвращает
   `1 − (1 − 0.2) × transparency` (0.92 при default, 1.0 при 0, 0.2 при 1),
@@ -912,7 +916,7 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
 
 Тесты: `godot/tests/run_net_checks.gd` (протокол, политика имени, loopback/fault injection,
 ENet smoke на localhost, discovery — 317 проверок), `godot/tests/run_rules_checks.gd` (`HostRulesAdapter`,
-`SessionClient` v2, реальный sidecar — 1082 проверки), `godot/tests/run_multiplayer_checks.gd`
+`SessionClient` v3, реальный sidecar — 1082 проверки), `godot/tests/run_multiplayer_checks.gd`
 (`NetworkSession`: лобби/цвета/совместимость/барьер/фильтрация/ввод/прыжки/пауза/
 таймауты/финал/fsm/fault injection, имена и их fallback; `NetworkWorld` host/guest; экраны
 настроек/диалога имени/лобби/подключения/итогов/паузы, 23-уровневый цикл сессии и
@@ -923,8 +927,9 @@ localhost, имена в лобби/HUD/тегах/итогах, наследо�
 и `godot/tests/run_lan_23levels_checks.gd`
 (test-only ускоритель всех 23 уровней через реальный сетевой цикл и Go, 225 проверок).
 Визуальный слой «Стикербук Сони» и его контракт проверяет
-`godot/tests/run_ui_kit_checks.gd` (70 проверок; описание — §8). Все они входят в цикл
-`tools/test.sh` вместе с `run_core_checks.gd`, `run_world_checks.gd` и `run_all.gd`.
+`godot/tests/run_ui_kit_checks.gd` (72 проверки; описание — §8) и
+`godot/tests/run_saves_checks.gd` (185 проверок одиночных сохранений). Все они входят
+в цикл `tools/test.sh` вместе с `run_core_checks.gd`, `run_world_checks.gd` и `run_all.gd`.
 
 ### 7.4. Интеграция: `NetworkWorld` и `NetworkFlow`
 
@@ -1010,8 +1015,8 @@ localhost, имена в лобби/HUD/тегах/итогах, наследо�
   `get_list_label_text()`.
 * Тесты: `godot/tests/run_rules_checks.gd` — `HostRulesAdapter` против фейкового
   `SessionClient` (FIFO, один запрос в полёте, приоритетный snapshot, очистка очереди,
-  разбор гонок `invalid_state`/`invalid_params`, desync) и `SessionClient` v2 против
-  фейкового supervisor (hello v2, `coop.*`, рост seq, приоритет snapshot, busy,
+  разбор гонок `invalid_state`/`invalid_params`, desync) и `SessionClient` v3 против
+  фейкового supervisor (hello v3, `coop.*`, рост seq, приоритет snapshot, busy,
   отбрасывание очереди при `create_coop`), плюс короткий прогон против реального Go
   sidecar. `run_multiplayer_checks.gd` покрывает `NetworkSession`, `NetworkWorld`,
   экраны, цикл 23 уровней через сессию и бюджеты (размеры снимка/ввода и p95 тика/
@@ -1106,11 +1111,12 @@ localhost, имена в лобби/HUD/тегах/итогах, наследо�
   mint 5,29:1; navy на sun 8,55:1; белый на violet 5,32:1; disabled.ink на
   disabled.bg 6,59:1. Состояния продублированы текстом/формой (`✓`, `▶`, «занят»,
   «ВЫ», «ГОТОВ», «НЕ ГОТОВ», «Вкл/Выкл»), а не только цветом. Постоянных анимаций нет.
-* **Проверки и эталоны.** `godot/tests/run_ui_kit_checks.gd` (70 проверок, входит в
+* **Проверки и эталоны.** `godot/tests/run_ui_kit_checks.gd` (72 проверки, входит в
   `tools/test.sh`) проверяет токены, WCAG-пары, шрифты, сгенерированные текстуры,
   стикер-компоненты, шесть палитр/стикеров, вписывание итогов для 4 игроков и размеры
-  17 PNG. `capture_screens.gd` снимает 17 эталонов 1440×960 (включая ошибку имени,
-  подключение, общую паузу и экран ошибки) и на HiDPI приводит кадр к 1440×960;
+  19 PNG. `capture_screens.gd` снимает 19 эталонов 1440×960 (включая ошибку имени,
+  подключение, общую паузу, экран ошибки, сохранения и одиночный диалог имени) и на
+  HiDPI приводит кадр к 1440×960;
   скриншоты «до» — в `docs/screenshots/baseline/`.
 * **Границы.** Go-sidecar, правила, физика, LAN-протокол и состав HUD-данных не
   менялись. Ручной LAN-гейт M7 на физических ПК и плейтест с 5–8 участниками остаются

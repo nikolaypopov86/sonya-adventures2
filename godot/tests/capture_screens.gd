@@ -73,7 +73,7 @@ func _run() -> void:
 	await _capture("01_main_menu.png")
 
 	# --- gameplay: level 1 ---
-	_app.start_new_game()
+	_app.start_new_solo_game("Луна")
 	var running := await _wait_until(func() -> bool:
 		return _app.get_last_status() == "running" and _app.get_active_world() != null, 15.0)
 	if not running:
@@ -138,7 +138,7 @@ func _run() -> void:
 	await _wait_until(func() -> bool: return _app.get_screen_kind() == "menu", 3.0)
 
 	# --- level 2 gameplay (different tileset/biome) ---
-	_app.start_new_game()
+	_app.start_new_solo_game("Соня")
 	await _wait_until(func() -> bool:
 		return _app.get_last_status() == "running" and _app.get_active_world() != null, 15.0)
 	if _app.get_active_world() != null:
@@ -150,6 +150,47 @@ func _run() -> void:
 			return w != null and int(w.level_number) == 2 and _app.get_last_status() == "running", 8.0)
 		await _wait(0.6)
 		await _capture("08_gameplay_level2.png")
+
+	# --- save selection and the solo name dialog ------------------------------
+	if _app.get_active_world() != null:
+		_app.get_active_world().back_requested.emit()
+	await _wait_until(func() -> bool:
+		return _app.get_screen_kind() == "menu" and _app.has_paused_run(), 6.0)
+	# Extend the two played saves to six cards so the reference shows the
+	# compact 3x2 album layout.
+	var active_entry = null
+	for entry in _app.get_save_entries():
+		if bool(entry.get("loadable", false)):
+			active_entry = entry
+			break
+	if active_entry != null:
+		var active_record = active_entry["record"]
+		var thumb := Image.load_from_file(str(active_entry.get("thumbnail_path", "")))
+		var extras := [["Барсик", 350, 4], ["Мурка", 700, 3], ["Рыжик", 250, 5], ["Тучка", 50, 4]]
+		for i in extras.size():
+			var timestamp := int(active_record.saved_at_ms) - (i + 1) * 60000
+			var extra = _app.save_store.make_new_record(
+				str(extras[i][0]), str(active_record.palette_id), int(active_record.level),
+				int(extras[i][1]), int(extras[i][2]), timestamp
+			)
+			extra.thumbnail_fingerprint = str(active_record.thumbnail_fingerprint)
+			_app.save_store.write_record(extra, thumb, true)
+	_app.open_save_select()
+	await _wait_until(func() -> bool: return _app.get_screen_kind() == "saves", 3.0)
+	await _wait(0.4)
+	await _capture("18_save_select.png")
+	if _app.get_current_screen() != null and _app.get_screen_kind() == "saves":
+		_app.get_current_screen().get_back_button().pressed.emit()
+	await _wait_until(func() -> bool: return _app.get_screen_kind() == "menu", 3.0)
+	_app.request_new_solo_game()
+	await process_frame
+	await process_frame
+	await _wait(0.2)
+	await _capture("19_solo_name_dialog.png")
+	var solo_dialog = _app.get_player_name_dialog()
+	if solo_dialog != null:
+		solo_dialog.get_cancel_button().pressed.emit()
+	await process_frame
 
 	# --- LAN: name dialog, named lobby, network HUD and result ---------------
 	# The solo run has served its purpose; App's network preparation tears the

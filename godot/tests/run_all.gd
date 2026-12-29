@@ -96,7 +96,7 @@ func _test_vertical_slice() -> void:
 	_check(menu_texts.has("Новая игра") and menu_texts.has("Настройки") and menu_texts.has("Выход"),
 		"main menu has Новая игра / Настройки / Выход")
 
-	_app.start_new_game()
+	_app.start_new_solo_game("Соня")
 	var running := await _wait_until(func() -> bool:
 		return _app.get_last_status() == "running" and _app.get_active_world() != null, 15.0, "level 1 running")
 	if not running:
@@ -316,7 +316,7 @@ func _test_vertical_slice() -> void:
 			_check(int(view_over["lives"]) == 0, "lives reach 0")
 			_check(str(view_over["reason"]) == "no_lives", "game over reason is no_lives")
 			var result_screen = _app.get_current_screen()
-			_check(result_screen.get_heading_text() == "Кошечка Соня устала и ушла спать", "game over heading")
+			_check(result_screen.get_heading_text() == "Соня устала и ушла спать", "game over heading")
 			_check(result_screen.get_reason_text() == "Закончились жизни", "game over reason text")
 			_check(str(result_screen.get_score_text()).begins_with("Ваш результат: "), "result screen shows the score")
 			_check(_app.get_active_world() == null and not _app.has_paused_run(), "terminal state frees worlds and PausedRun")
@@ -355,7 +355,7 @@ func _teleport_to(world: Node, target: Node) -> void:
 
 func _test_victory_chain() -> void:
 	print("-- victory chain: levels 1..23 through the real App")
-	_app.start_new_game()
+	_app.start_new_solo_game("Соня")
 	var started := await _wait_until(func() -> bool:
 		return _app.get_last_status() == "running" and _app.get_active_world() != null, 15.0, "new game for victory chain")
 	if not started:
@@ -398,7 +398,7 @@ func _test_victory_chain() -> void:
 
 func _test_sidecar_crash_and_recovery() -> void:
 	print("-- sidecar crash: error overlay, safe state, recovery on a fresh process")
-	_app.start_new_game()
+	_app.start_new_solo_game("Соня")
 	var running := await _wait_until(func() -> bool:
 		return _app.get_last_status() == "running" and _app.get_active_world() != null, 15.0, "game running before crash")
 	if not running:
@@ -423,7 +423,7 @@ func _test_sidecar_crash_and_recovery() -> void:
 		_check(_app.get_screen_kind() == "menu", "error overlay can return to the menu")
 		var menu_texts: Array = _app.get_current_screen().get_button_texts()
 		_check(not menu_texts.has("Продолжить"), "crashed run cannot be continued")
-		_app.start_new_game()
+		_app.start_new_solo_game("Соня")
 		var recovered := await _wait_until(func() -> bool:
 			return _app.get_last_status() == "running" and _app.get_active_world() != null, 15.0, "new game after crash")
 		if recovered:

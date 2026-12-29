@@ -16,12 +16,12 @@ import (
 func TestHelloAndPing(t *testing.T) {
 	svc := newTestService(lifecycleManifest())
 
-	hello := do(t, svc, `{"v":2,"id":1,"method":"hello","params":{}}`)
+	hello := do(t, svc, `{"v":3,"id":1,"method":"hello","params":{}}`)
 	if !hello.OK || hello.ID != 1 {
 		t.Fatalf("hello failed: %+v", hello)
 	}
 	assertJSONEqual(t, hello.Result, `{
-		"protocol": 2,
+		"protocol": 3,
 		"server_version": "0.2.0",
 		"methods": ["hello", "ping", "session.create", "session.command", "session.snapshot", "session.close", "coop.create", "coop.command", "coop.snapshot"],
 		"content_format": 1,
@@ -29,7 +29,7 @@ func TestHelloAndPing(t *testing.T) {
 		"app_build_id": ""
 	}`)
 
-	ping := do(t, svc, `{"v":2,"id":2,"method":"ping","params":{}}`)
+	ping := do(t, svc, `{"v":3,"id":2,"method":"ping","params":{}}`)
 	if !ping.OK || ping.ID != 2 {
 		t.Fatalf("ping failed: %+v", ping)
 	}
@@ -37,10 +37,10 @@ func TestHelloAndPing(t *testing.T) {
 
 	// params may be absent or null for methods that need none.
 	for i, line := range []string{
-		`{"v":2,"id":10,"method":"hello"}`,
-		`{"v":2,"id":11,"method":"hello","params":null}`,
-		`{"v":2,"id":12,"method":"ping"}`,
-		`{"v":2,"id":13,"method":"ping","params":null}`,
+		`{"v":3,"id":10,"method":"hello"}`,
+		`{"v":3,"id":11,"method":"hello","params":null}`,
+		`{"v":3,"id":12,"method":"ping"}`,
+		`{"v":3,"id":13,"method":"ping","params":null}`,
 	} {
 		if r := do(t, svc, line); !r.OK || r.ID != int64(10+i) {
 			t.Fatalf("%s -> id=%d ok=%v error=%+v", line, r.ID, r.OK, r.Error)
@@ -62,7 +62,7 @@ func TestHelloAndPing(t *testing.T) {
 		AppBuildID         string   `json:"app_build_id"`
 	}
 	decodeResult(t, r, &h)
-	if h.ServerVersion != "9.9.9" || h.Protocol != 2 || h.ContentFormat != 1 || !reflect.DeepEqual(h.Methods, protocol.Methods) {
+	if h.ServerVersion != "9.9.9" || h.Protocol != 3 || h.ContentFormat != 1 || !reflect.DeepEqual(h.Methods, protocol.Methods) {
 		t.Fatalf("custom hello = %+v", h)
 	}
 	if h.ContentFingerprint != "fp-abc" || h.AppBuildID != "0.2.0+p2+abc" {
@@ -79,34 +79,35 @@ func TestEnvelopeErrors(t *testing.T) {
 	}{
 		{"empty line", ``, 0, protocol.CodeBadRequest},
 		{"whitespace line", " \t ", 0, protocol.CodeBadRequest},
-		{"truncated JSON", `{"v":2,"id":5,"method":"hello"`, 0, protocol.CodeBadRequest},
-		{"top-level array", `[{"v":2,"id":5,"method":"hello"}]`, 0, protocol.CodeBadRequest},
+		{"truncated JSON", `{"v":3,"id":5,"method":"hello"`, 0, protocol.CodeBadRequest},
+		{"top-level array", `[{"v":3,"id":5,"method":"hello"}]`, 0, protocol.CodeBadRequest},
 		{"top-level null", `null`, 0, protocol.CodeBadRequest},
 		{"top-level string", `"hello"`, 0, protocol.CodeBadRequest},
 		{"top-level number", `42`, 0, protocol.CodeBadRequest},
 		{"top-level bool", `true`, 0, protocol.CodeBadRequest},
-		{"trailing garbage", `{"v":2,"id":5,"method":"hello"} extra`, 0, protocol.CodeBadRequest},
+		{"trailing garbage", `{"v":3,"id":5,"method":"hello"} extra`, 0, protocol.CodeBadRequest},
 		{"missing version", `{"id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
 		{"version 1", `{"v":1,"id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
+		{"version 2", `{"v":2,"id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
 		{"version 0", `{"v":0,"id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
 		{"version string", `{"v":"1","id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
 		{"version float", `{"v":1.5,"id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
 		{"version null", `{"v":null,"id":5,"method":"hello"}`, 5, protocol.CodeVersionUnsupported},
-		{"missing id", `{"v":2,"method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"zero id", `{"v":2,"id":0,"method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"negative id echoed", `{"v":2,"id":-7,"method":"hello"}`, -7, protocol.CodeBadRequest},
-		{"string id", `{"v":2,"id":"5","method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"float id", `{"v":2,"id":5.5,"method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"null id", `{"v":2,"id":null,"method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"huge id", `{"v":2,"id":99999999999999999999999999,"method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"bool id", `{"v":2,"id":true,"method":"hello"}`, 0, protocol.CodeBadRequest},
-		{"missing method", `{"v":2,"id":5}`, 5, protocol.CodeBadRequest},
-		{"method wrong type", `{"v":2,"id":5,"method":7}`, 5, protocol.CodeBadRequest},
-		{"method null", `{"v":2,"id":5,"method":null}`, 5, protocol.CodeBadRequest},
-		{"method empty", `{"v":2,"id":5,"method":""}`, 5, protocol.CodeBadRequest},
-		{"unknown method", `{"v":2,"id":5,"method":"does.not.exist"}`, 5, protocol.CodeUnknownMethod},
+		{"missing id", `{"v":3,"method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"zero id", `{"v":3,"id":0,"method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"negative id echoed", `{"v":3,"id":-7,"method":"hello"}`, -7, protocol.CodeBadRequest},
+		{"string id", `{"v":3,"id":"5","method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"float id", `{"v":3,"id":5.5,"method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"null id", `{"v":3,"id":null,"method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"huge id", `{"v":3,"id":99999999999999999999999999,"method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"bool id", `{"v":3,"id":true,"method":"hello"}`, 0, protocol.CodeBadRequest},
+		{"missing method", `{"v":3,"id":5}`, 5, protocol.CodeBadRequest},
+		{"method wrong type", `{"v":3,"id":5,"method":7}`, 5, protocol.CodeBadRequest},
+		{"method null", `{"v":3,"id":5,"method":null}`, 5, protocol.CodeBadRequest},
+		{"method empty", `{"v":3,"id":5,"method":""}`, 5, protocol.CodeBadRequest},
+		{"unknown method", `{"v":3,"id":5,"method":"does.not.exist"}`, 5, protocol.CodeUnknownMethod},
 		{"bad version wins over unknown method", `{"v":1,"id":5,"method":"does.not.exist"}`, 5, protocol.CodeVersionUnsupported},
-		{"bad id wins over unknown method", `{"v":2,"id":0,"method":"does.not.exist"}`, 0, protocol.CodeBadRequest},
+		{"bad id wins over unknown method", `{"v":3,"id":0,"method":"does.not.exist"}`, 0, protocol.CodeBadRequest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -148,6 +149,20 @@ func TestMethodParamsValidation(t *testing.T) {
 		{"create timer_enabled number", wire(1, "session.create", `{"timer_enabled":1}`), protocol.CodeInvalidParams},
 		{"create timer_enabled null", wire(1, "session.create", `{"timer_enabled":null}`), protocol.CodeInvalidParams},
 		{"create timer_enabled object", wire(1, "session.create", `{"timer_enabled":{}}`), protocol.CodeInvalidParams},
+		{"create checkpoint array", wire(1, "session.create", `{"checkpoint":[]}`), protocol.CodeInvalidParams},
+		{"create checkpoint null", wire(1, "session.create", `{"checkpoint":null}`), protocol.CodeInvalidParams},
+		{"create checkpoint empty", wire(1, "session.create", `{"checkpoint":{}}`), protocol.CodeInvalidParams},
+		{"create checkpoint missing lives", wire(1, "session.create", `{"checkpoint":{"level":1,"score":0}}`), protocol.CodeInvalidParams},
+		{"create checkpoint level string", wire(1, "session.create", `{"checkpoint":{"level":"1","score":0,"lives":5}}`), protocol.CodeInvalidParams},
+		{"create checkpoint level float", wire(1, "session.create", `{"checkpoint":{"level":1.5,"score":0,"lives":5}}`), protocol.CodeInvalidParams},
+		{"create checkpoint level zero", wire(1, "session.create", `{"checkpoint":{"level":0,"score":0,"lives":5}}`), protocol.CodeInvalidParams},
+		{"create checkpoint level missing", wire(1, "session.create", `{"checkpoint":{"level":9,"score":0,"lives":5}}`), protocol.CodeInvalidParams},
+		{"create checkpoint score string", wire(1, "session.create", `{"checkpoint":{"level":1,"score":"0","lives":5}}`), protocol.CodeInvalidParams},
+		{"create checkpoint score negative", wire(1, "session.create", `{"checkpoint":{"level":1,"score":-1,"lives":5}}`), protocol.CodeInvalidParams},
+		{"create checkpoint score float", wire(1, "session.create", `{"checkpoint":{"level":1,"score":1.5,"lives":5}}`), protocol.CodeInvalidParams},
+		{"create checkpoint lives string", wire(1, "session.create", `{"checkpoint":{"level":1,"score":0,"lives":"5"}}`), protocol.CodeInvalidParams},
+		{"create checkpoint lives zero", wire(1, "session.create", `{"checkpoint":{"level":1,"score":0,"lives":0}}`), protocol.CodeInvalidParams},
+		{"create checkpoint lives above max", wire(1, "session.create", `{"checkpoint":{"level":1,"score":0,"lives":8}}`), protocol.CodeInvalidParams},
 		{"snapshot params array", wire(1, "session.snapshot", `[]`), protocol.CodeInvalidParams},
 		{"close params number", wire(1, "session.close", `7`), protocol.CodeInvalidParams},
 	}
@@ -252,6 +267,49 @@ func TestCreateSessionAndReplacement(t *testing.T) {
 	}
 }
 
+func TestCreateSessionFromCheckpoint(t *testing.T) {
+	svc := newTestService(lifecycleManifest())
+	created := do(t, svc, wire(1, "session.create", `{"timer_enabled":true,"checkpoint":{"level":2,"score":1250,"lives":4}}`))
+	if !created.OK {
+		t.Fatalf("session.create with checkpoint failed: %+v", created.Error)
+	}
+	assertJSONEqual(t, created.Result, `{
+		"session_id": "run-1",
+		"view": {
+			"session_id": "run-1", "revision": 0, "status": "waiting_level", "reason": "",
+			"level": 2, "next_level": 3, "score": 1250, "lives": 4, "max_lives": 7,
+			"coins": {"collected": 0, "total": 4}, "fruits": {"collected": 0, "total": 2},
+			"timer": {"enabled": true, "remaining_ms": 120000, "display": "02:00"},
+			"wall_unlocked": false
+		},
+		"events": []
+	}`)
+
+	if ready := do(t, svc, commandWire(2, "run-1", 1, `{"type":"level.ready"}`)); !ready.OK {
+		t.Fatalf("level.ready after checkpoint create failed: %+v", ready.Error)
+	}
+	next := do(t, svc, commandWire(3, "run-1", 2, `{"type":"exit.reached"}`))
+	if !next.OK {
+		t.Fatalf("exit.reached after checkpoint create failed: %+v", next.Error)
+	}
+	var result struct {
+		View struct {
+			Status string `json:"status"`
+			Level  int    `json:"level"`
+			Score  int    `json:"score"`
+			Lives  int    `json:"lives"`
+			Coins  struct {
+				Collected int `json:"collected"`
+			} `json:"coins"`
+		} `json:"view"`
+	}
+	decodeResult(t, next, &result)
+	if result.View.Status != "waiting_level" || result.View.Level != 3 ||
+		result.View.Score != 1250 || result.View.Lives != 4 || result.View.Coins.Collected != 0 {
+		t.Fatalf("view after restored level exit = %+v", result.View)
+	}
+}
+
 func TestCreateSessionConfigErrorIsInternal(t *testing.T) {
 	// A server without a manifest cannot create sessions; that is an
 	// internal configuration problem, not an invalid request parameter.
@@ -273,6 +331,10 @@ func TestCreateSessionConfigErrorIsInternal(t *testing.T) {
 	again := do(t, svc, wire(4, "session.create", ``))
 	if again.OK || again.Error.Code != protocol.CodeInternal {
 		t.Fatalf("second failed create = ok=%v error=%+v", again.OK, again.Error)
+	}
+	withCheckpoint := do(t, svc, wire(5, "session.create", `{"checkpoint":{"level":1,"score":0,"lives":5}}`))
+	if withCheckpoint.OK || withCheckpoint.Error.Code != protocol.CodeInternal {
+		t.Fatalf("checkpoint create without manifest = ok=%v error=%+v, want internal", withCheckpoint.OK, withCheckpoint.Error)
 	}
 }
 

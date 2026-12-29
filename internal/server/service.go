@@ -245,8 +245,61 @@ func (s *Service) handleCreate(id int64, params json.RawMessage) []byte {
 		}
 		timerEnabled = v
 	}
+	checkpointLevel, checkpointScore, checkpointLives := 0, 0, 0
+	hasCheckpoint := false
+	if raw, present := p["checkpoint"]; present {
+		obj, ok := paramsObject(raw)
+		if !ok {
+			return failure(id, protocol.CodeInvalidParams, "checkpoint must be an object")
+		}
+		levelRaw, levelPresent := obj["level"]
+		scoreRaw, scorePresent := obj["score"]
+		livesRaw, livesPresent := obj["lives"]
+		if !levelPresent || !scorePresent || !livesPresent {
+			return failure(id, protocol.CodeInvalidParams, "checkpoint requires level, score and lives")
+		}
+		level, ok := decodeInt(levelRaw)
+		if !ok || int64(int(level)) != level {
+			return failure(id, protocol.CodeInvalidParams, "checkpoint.level must be an integer")
+		}
+		score, ok := decodeInt(scoreRaw)
+		if !ok || int64(int(score)) != score {
+			return failure(id, protocol.CodeInvalidParams, "checkpoint.score must be an integer")
+		}
+		lives, ok := decodeInt(livesRaw)
+		if !ok || int64(int(lives)) != lives {
+			return failure(id, protocol.CodeInvalidParams, "checkpoint.lives must be an integer")
+		}
+		if level <= 0 {
+			return failure(id, protocol.CodeInvalidParams, "checkpoint.level must be positive")
+		}
+		if score < 0 {
+			return failure(id, protocol.CodeInvalidParams, "checkpoint.score must be non-negative")
+		}
+		if lives < 1 || (s.opts.Rules.MaxLives > 0 && lives > int64(s.opts.Rules.MaxLives)) {
+			return failure(id, protocol.CodeInvalidParams, "checkpoint.lives is outside 1..max_lives")
+		}
+		if s.opts.Manifest != nil {
+			if _, ok := s.opts.Manifest.Level(int(level)); !ok {
+				return failure(id, protocol.CodeInvalidParams, "checkpoint.level is not present in the manifest")
+			}
+		}
+		checkpointLevel = int(level)
+		checkpointScore = int(score)
+		checkpointLives = int(lives)
+		hasCheckpoint = true
+	}
 	number := s.next + 1
-	session, err := game.NewSession(fmt.Sprintf("run-%d", number), s.opts.Manifest, s.opts.Rules, timerEnabled)
+	var session *game.Session
+	var err error
+	if hasCheckpoint {
+		session, err = game.NewSessionAt(
+			fmt.Sprintf("run-%d", number), s.opts.Manifest, s.opts.Rules, timerEnabled,
+			checkpointLevel, checkpointScore, checkpointLives,
+		)
+	} else {
+		session, err = game.NewSession(fmt.Sprintf("run-%d", number), s.opts.Manifest, s.opts.Rules, timerEnabled)
+	}
 	if err != nil {
 		// The request parameters are fine; the server configuration (manifest
 		// or rules) is unusable, which is an internal error.

@@ -225,6 +225,18 @@ static func _paint(canvas: CanvasItem, kind: String, col: Color) -> void:
 			canvas.draw_circle(Vector2(25.0, 19.0), 5.5, col)
 			canvas.draw_circle(Vector2(18.5, 14.0), 2.0, col)
 			canvas.draw_circle(Vector2(22.0, 16.5), 2.0, col)
+		"folder":
+			canvas.draw_colored_polygon(PackedVector2Array([
+				Vector2(3.5, 8.0), Vector2(12.0, 8.0), Vector2(15.5, 11.5),
+				Vector2(28.5, 11.5), Vector2(28.5, 26.5), Vector2(3.5, 26.5),
+			]), col)
+			canvas.draw_line(Vector2(3.5, 13.5), Vector2(28.5, 13.5), col, 2.5)
+		"trash":
+			canvas.draw_line(Vector2(5.0, 9.0), Vector2(27.0, 9.0), col, 3.2)
+			canvas.draw_rect(Rect2(12.0, 4.5, 8.0, 4.5), col, false, 2.8)
+			canvas.draw_rect(Rect2(8.0, 11.5, 16.0, 16.5), col, false, 3.0)
+			canvas.draw_line(Vector2(13.0, 15.5), Vector2(13.0, 24.0), col, 2.8)
+			canvas.draw_line(Vector2(19.0, 15.5), Vector2(19.0, 24.0), col, 2.8)
 		"dots":
 			canvas.draw_circle(Vector2(6.0, 16.0), 3.2, col)
 			canvas.draw_circle(Vector2(16.0, 16.0), 3.2, col)

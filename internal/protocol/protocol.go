@@ -2,10 +2,11 @@
 // sidecar and its client. It only holds constants and envelope/error types; it
 // must not import internal/server.
 //
-// Version 2 adds the cooperative (LAN) rules methods coop.create,
-// coop.command and coop.snapshot and the compatibility fields of hello. Solo
-// methods keep their names and semantics; the sidecar is shipped together with
-// its Godot client, so version 1 is not supported alongside 2.
+// Version 2 added the cooperative (LAN) rules methods coop.create,
+// coop.command and coop.snapshot and the compatibility fields of hello.
+// Version 3 adds the optional session.create checkpoint used to load solo
+// saves at the start of a level. Solo methods keep their names; the sidecar
+// is shipped together with its Godot client, so other versions are rejected.
 package protocol
 
 import (

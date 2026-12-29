@@ -47,10 +47,17 @@ echo "== Godot import"
   exit 1
 }
 
-for SCRIPT in res://tests/run_ui_kit_checks.gd res://tests/run_core_checks.gd res://tests/run_world_checks.gd res://tests/run_net_checks.gd res://tests/run_rules_checks.gd res://tests/run_multiplayer_checks.gd res://tests/run_lan_e2e_checks.gd res://tests/run_lan_23levels_checks.gd res://tests/run_all.gd; do
+# Every suite that starts a solo App writes through SONYA_SAVE_DIR. Keep those
+# files out of the developer's real user://saves and separate between suites.
+SAVE_TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/sonya-saves-test.XXXXXX")"
+trap 'rm -rf "$SAVE_TEST_ROOT"' EXIT
+
+for SCRIPT in res://tests/run_ui_kit_checks.gd res://tests/run_saves_checks.gd res://tests/run_core_checks.gd res://tests/run_world_checks.gd res://tests/run_net_checks.gd res://tests/run_rules_checks.gd res://tests/run_multiplayer_checks.gd res://tests/run_lan_e2e_checks.gd res://tests/run_lan_23levels_checks.gd res://tests/run_all.gd; do
   if [ -f "godot/${SCRIPT#res://}" ]; then
     echo "== Godot headless: $SCRIPT"
-    "$GODOT_BIN" --headless --path godot --script "$SCRIPT"
+    SUITE_SAVE_DIR="$SAVE_TEST_ROOT/${SCRIPT##*/}"
+    mkdir -p "$SUITE_SAVE_DIR"
+    SONYA_SAVE_DIR="$SUITE_SAVE_DIR" "$GODOT_BIN" --headless --path godot --script "$SCRIPT"
   fi
 done
 

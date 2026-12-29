@@ -10,4 +10,4 @@ const AppVersion = "0.2.0"
 // ProtocolVersion is the Go sidecar JSON Lines protocol version. The LAN
 // protocol carries its own version (see godot/net/net_protocol.gd) and is
 // checked independently.
-const ProtocolVersion = 2
+const ProtocolVersion = 3

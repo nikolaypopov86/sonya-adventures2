@@ -94,6 +94,96 @@ func TestNewSessionValidation(t *testing.T) {
 	}
 }
 
+func TestNewSessionAtCheckpoint(t *testing.T) {
+	manifest := &testManifest{levels: threeLevels()}
+	s, err := NewSessionAt("restored-1", manifest, testRules(), true, 2, 1250, 4)
+	if err != nil {
+		t.Fatalf("NewSessionAt() error = %v", err)
+	}
+	want := View{
+		SessionID: "restored-1",
+		Revision:  0,
+		Status:    StatusWaitingLevel,
+		Level:     2,
+		NextLevel: 3,
+		Score:     1250,
+		Lives:     4,
+		MaxLives:  7,
+		Coins:     CounterView{Collected: 0, Total: 4},
+		Fruits:    CounterView{Collected: 0, Total: 1},
+		Timer:     TimerView{Enabled: true, RemainingMS: 120000, Display: "02:00"},
+	}
+	if got := s.View(); got != want {
+		t.Fatalf("checkpoint initial View = %+v, want %+v", got, want)
+	}
+	// The restored level is a fresh attempt: the timer does not run yet.
+	s.Tick(1.0)
+	if got := s.View(); got != want {
+		t.Fatalf("Tick before level.ready changed restored view: %+v", got)
+	}
+
+	ready := readySession(t, s)
+	if ready.View.Status != StatusRunning || ready.View.Level != 2 ||
+		ready.View.Score != 1250 || ready.View.Lives != 4 || ready.View.WallUnlocked {
+		t.Fatalf("restored level.ready view = %+v", ready.View)
+	}
+	if ready.View.Timer != (TimerView{Enabled: true, RemainingMS: 120000, Display: "02:00"}) {
+		t.Fatalf("restored timer after level.ready = %+v", ready.View.Timer)
+	}
+
+	next, err := s.ExitReached()
+	if err != nil {
+		t.Fatalf("ExitReached() error = %v", err)
+	}
+	if next.View.Status != StatusWaitingLevel || next.View.Level != 3 || next.View.NextLevel != 0 ||
+		next.View.Score != 1250 || next.View.Lives != 4 {
+		t.Fatalf("view after restored level exit = %+v", next.View)
+	}
+	if next.View.Coins != (CounterView{Collected: 0, Total: 1}) ||
+		next.View.Fruits != (CounterView{Collected: 0, Total: 0}) ||
+		next.View.Timer != (TimerView{Enabled: true, RemainingMS: 90000, Display: "01:30"}) {
+		t.Fatalf("next level counters/timer were not reset: %+v", next.View)
+	}
+}
+
+func TestNewSessionAtValidation(t *testing.T) {
+	manifest := &testManifest{levels: threeLevels()}
+	cases := []struct {
+		name  string
+		level int
+		score int
+		lives int
+	}{
+		{"level zero", 0, 0, 5},
+		{"level negative", -1, 0, 5},
+		{"missing level", 4, 0, 5},
+		{"negative score", 1, -1, 5},
+		{"zero lives", 1, 0, 0},
+		{"negative lives", 1, 0, -1},
+		{"lives above max", 1, 0, 8},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := NewSessionAt("id", manifest, testRules(), false, tc.level, tc.score, tc.lives)
+			if !errors.Is(err, ErrInvalidParams) {
+				t.Fatalf("NewSessionAt() error = %v, want ErrInvalidParams", err)
+			}
+			if s != nil {
+				t.Fatalf("NewSessionAt() returned a session on error")
+			}
+		})
+	}
+	for _, lives := range []int{1, 7} {
+		if _, err := NewSessionAt("id", manifest, testRules(), false, 1, 0, lives); err != nil {
+			t.Fatalf("NewSessionAt() with lives=%d error = %v", lives, err)
+		}
+	}
+	// Configuration errors remain errors, not restored state.
+	if _, err := NewSessionAt("id", nil, testRules(), false, 1, 0, 5); !errors.Is(err, ErrInvalidParams) {
+		t.Fatalf("NewSessionAt() with nil manifest error = %v", err)
+	}
+}
+
 func TestLevelReadyStartsRunningAndTimer(t *testing.T) {
 	s := newSessionForTest(t, &testManifest{levels: threeLevels()}, true)
 	res := readySession(t, s)

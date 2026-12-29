@@ -44,8 +44,8 @@ bash tools/test.sh
 
 Порядок: `gofmt -l` → `go vet ./...` → `go test -race ./...` →
 `go run ./cmd/sonya-convert -check` → `tools/build-server.sh` → `godot --headless --import`
-→ `run_ui_kit_checks.gd`, `run_core_checks.gd`, `run_world_checks.gd`, `run_net_checks.gd`,
-`run_rules_checks.gd`, `run_multiplayer_checks.gd`, `run_lan_e2e_checks.gd`,
+→ `run_ui_kit_checks.gd`, `run_saves_checks.gd`, `run_core_checks.gd`, `run_world_checks.gd`,
+`run_net_checks.gd`, `run_rules_checks.gd`, `run_multiplayer_checks.gd`, `run_lan_e2e_checks.gd`,
 `run_lan_23levels_checks.gd`, `run_all.gd` (фактический список — в цикле
 `tools/test.sh`; новые наборы подхватываются, если файл есть).
 
@@ -56,6 +56,7 @@ go test -race -count=1 ./...
 go run ./cmd/sonya-convert -check
 godot --headless --path godot --script res://tests/run_ui_kit_checks.gd
 godot --headless --path godot --script res://tests/run_core_checks.gd
+godot --headless --path godot --script res://tests/run_saves_checks.gd
 godot --headless --path godot --script res://tests/run_world_checks.gd
 godot --headless --path godot --script res://tests/run_net_checks.gd
 godot --headless --path godot --script res://tests/run_rules_checks.gd
@@ -63,13 +64,13 @@ godot --headless --path godot --script res://tests/run_multiplayer_checks.gd
 godot --headless --path godot --script res://tests/run_lan_e2e_checks.gd
 godot --headless --path godot --script res://tests/run_lan_23levels_checks.gd
 godot --headless --path godot --script res://tests/run_all.gd
-# скриншоты (нужен дисплей; 17 эталонов 1440×960, «до» — в docs/screenshots/baseline/):
+# скриншоты (нужен дисплей; 19 эталонов 1440×960, «до» — в docs/screenshots/baseline/):
 godot --windowed --resolution 1440x960 --path godot --script res://tests/capture_screens.gd
 ```
 
-Ориентиры на момент последней проверки: UI kit 70/0, core 251/0, world 1217 assertions/0,
-net 317/0, rules 1082/0, multiplayer (сессия+мир+UI+бюджеты) 1105/0, LAN e2e 96/0,
-LAN 23 уровня 225/0, integration 74/0;
+Ориентиры на момент последней проверки: UI kit 72/0, saves 185/0, core 251/0,
+world 1217 assertions/0, net 317/0, rules 1082/0, multiplayer (сессия+мир+UI+бюджеты)
+1105/0, LAN e2e 96/0, LAN 23 уровня 225/0, integration 74/0;
 Go-тесты — `ok` по всем пакетам (`internal/game` включает кооператив и 23 уровня).
 Точные числа растут вместе с тестами — смотрите итоговую строку каждого набора. В логах
 допустимы ERROR от намеренных `push_error` негативных тестов (`ContentCatalog: cannot
@@ -84,7 +85,7 @@ load level 999`, `GameWorld: ... build failed`), одно сообщение д�
 `../ui.md`): токены, контраст, компоненты и галерея описаны в
 [ui-stickerbook.md](ui-stickerbook.md). `run_ui_kit_checks.gd` проверяет палитру и
 WCAG-пары, шрифты, сгенерированные текстуры, стикер-компоненты, шесть палитр кошки,
-вписывание итогов для четырёх игроков и размеры всех 17 PNG. При изменении интерфейса
+вписывание итогов для четырёх игроков и размеры всех 19 PNG. При изменении интерфейса
 сначала переснимите эталоны `capture_screens.gd`, затем запускайте UI kit и полный
 `tools/test.sh`. На HiDPI-машине скрипт съёмки сам приводит кадр к 1440×960; прежние
 скриншоты сохранены в `docs/screenshots/baseline/` для сравнения «до/после».
@@ -139,7 +140,7 @@ SONYA_VERSION=0.3.0 ./build.sh
    res://checks/pack_check.gd` с `SONYA_SERVER_PATH=<пакет>/sonya-server`. Проверяет
    наличие всех JSON/текстур/шрифтов/звуков/кадров в PCK и реальную игру (меню → новая
    игра → сбор монеты через упакованный sidecar → пауза; также проверяются все 6 палитр
-   кошки × 48 кадров в PCK и совпадение `content_fingerprint`/`app_build_id` из `hello` v2
+   кошки × 48 кадров в PCK и совпадение `content_fingerprint`/`app_build_id` из `hello` v3
    с `content/build_info.json`). Ожидаемо: `PACK CHECK SUMMARY: 23 passed, 0 failed` и
    `PACK CHECK OK`.
 6. Пакет переносится в `build/sonya-adventures-<version>-<os>-<arch>/`, создаётся
@@ -194,8 +195,8 @@ Export Templates, или `~/Library/Application Support/Godot/export_templates/4
 Sidecar можно запустить без Godot:
 
 ```bash
-{ echo '{"v":2,"id":1,"method":"hello","params":{}}'
-  echo '{"v":2,"id":2,"method":"session.create","params":{"timer_enabled":false}}'
+{ echo '{"v":3,"id":1,"method":"hello","params":{}}'
+  echo '{"v":3,"id":2,"method":"session.create","params":{"timer_enabled":false}}'
 } | ./godot/bin/sonya-server
 ```
 
@@ -203,11 +204,11 @@ Sidecar можно запустить без Godot:
 
 ```bash
 {
-  echo '{"v":2,"id":1,"method":"coop.create","params":{"timer_enabled":false,"player_ids":[1,2]}}'
-  echo '{"v":2,"id":2,"method":"coop.command","params":{"session_id":"coop-1","seq":1,"command":{"type":"level.ready"}}}'
-  echo '{"v":2,"id":3,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":2,"coins":1,"fruits":1,"hearts":0}}}'
-  echo '{"v":2,"id":4,"method":"coop.snapshot","params":{"session_id":"coop-1"}}'
-  echo '{"v":2,"id":5,"method":"session.close","params":{"session_id":"coop-1"}}'
+  echo '{"v":3,"id":1,"method":"coop.create","params":{"timer_enabled":false,"player_ids":[1,2]}}'
+  echo '{"v":3,"id":2,"method":"coop.command","params":{"session_id":"coop-1","seq":1,"command":{"type":"level.ready"}}}'
+  echo '{"v":3,"id":3,"method":"coop.command","params":{"session_id":"coop-1","seq":2,"command":{"type":"pickups","player":2,"coins":1,"fruits":1,"hearts":0}}}'
+  echo '{"v":3,"id":4,"method":"coop.snapshot","params":{"session_id":"coop-1"}}'
+  echo '{"v":3,"id":5,"method":"session.close","params":{"session_id":"coop-1"}}'
 } | ./godot/bin/sonya-server
 ```
 

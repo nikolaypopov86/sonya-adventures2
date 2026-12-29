@@ -1,6 +1,6 @@
 extends SceneTree
 ## End-to-end LAN integration: two App instances in one headless process, real
-## ENet sockets on localhost, real Go sidecars (coop.* protocol v2), real
+## ENet sockets on localhost, real Go sidecars (coop.* protocol v3), real
 ## NetworkWorld host simulation and guest replica, real screens.
 ##
 ## Flow: host creates lobby -> guest joins manually -> guest ready -> host
@@ -351,7 +351,7 @@ func _run() -> void:
 			_check_eq(_host_app.get_screen_kind(), "menu", "e2e: abandoning the fresh lobby returns to the menu")
 			_check(_host_app.network_flow == null, "e2e: the fresh lobby is cleaned up on leaving")
 		# Solo mode still starts after the network game (sidecar restart path).
-		_host_app.start_new_game()
+		_host_app.start_new_solo_game("Соня")
 		ok = await _wait_until(func() -> bool:
 			return _host_app.get_active_world() != null and _host_app.get_last_status() == "running", 10.0)
 		_check(ok, "e2e: solo game starts after a network match (Go sidecar restart)")
