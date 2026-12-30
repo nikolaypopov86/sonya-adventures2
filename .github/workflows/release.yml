@@ -179,12 +179,10 @@ jobs:
 
   macos:
     if: ${{ github.event_name == 'push' || inputs.targets == 'all' || contains(inputs.targets, 'macos') }}
-    # macos-15 is the arm64 pool (long queues / unavailable on some accounts).
-    # macos-15-intel is a separate x64 standard runner; the x64 editor and the
-    # templates still export the universal arm64+x86_64 app. Override with the
-    # repository variable MACOS_RUNNER (e.g. macos-15, macos-26 or a
-    # self-hosted label) if needed.
-    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15-intel' }}
+    # macos-26 is the current arm64 standard runner image (macos-latest).
+    # Override with the repository variable MACOS_RUNNER (e.g. macos-15-intel,
+    # macos-15 or a self-hosted label) if needed.
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
     steps:
       - uses: actions/checkout@v4
 

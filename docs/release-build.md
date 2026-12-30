@@ -497,8 +497,8 @@ Get-FileHash .\sonya-adventures-*.msi -Algorithm SHA256
    `PYTHON=python`, `WIX_BIN=wix`, `GODOT_BIN`; подпись — при наличии
    `WINDOWS_CERT_*`. Это основной путь для MSI в CI (нативный WiX не зависит от
    Wine). Загружает `windows` artifact.
-3. **`macos`** (`macos-15-intel` по умолчанию; переопределяется переменной
-   репозитория `MACOS_RUNNER` — например `macos-15`, `macos-26` или метка
+3. **`macos`** (`macos-26` по умолчанию; переопределяется переменной
+   репозитория `MACOS_RUNNER` — например `macos-15-intel`, `macos-15` или метка
    self-hosted раннера): ставит Go 1.27.5 и Python 3.12 (`setup-go`/`setup-python`
    — для `tools/test.sh` и релизных скриптов), скачивает Godot 4.8 для macOS
    выбранной по `uname -m` архитектуры (`Godot_v4.8-stable_macos.x86_64.zip` или
@@ -576,12 +576,11 @@ Get-FileHash .\sonya-adventures-*.msi -Algorithm SHA256
   `SONYA_SERVER_PATH`, приложение теперь сообщает «sonya-server binary not found:
   <путь>».
 * **GitHub Actions: job `macos` не получает раннер («Waiting for a hosted runner»).**
-  `macos-14` отключён GitHub, а `macos-15`/`macos-26` — arm64-пул, который бывает
-  перегружен или недоступен. Workflow по умолчанию использует x64-раннер
-  `macos-15-intel` (отдельный пул; редактор Godot x86_64 экспортирует universal
-  `.app`), а метку можно переопределить переменной репозитория `MACOS_RUNNER`
-  (Settings → Secrets and variables → Actions → Variables): например `macos-15`,
-  `macos-26` или метка self-hosted раннера. Отмените зависший job и перезапустите
+  `macos-14` отключён GitHub. Workflow по умолчанию использует `macos-26` (arm64);
+  если arm64-пул перегружен, переопределите метку переменной репозитория
+  `MACOS_RUNNER` (Settings → Secrets and variables → Actions → Variables):
+  например `macos-15-intel` (x64-раннер, отдельный пул; редактор Godot x86_64
+  экспортирует universal `.app`), `macos-15` или метка self-hosted раннера. Отмените зависший job и перезапустите
   workflow после изменения переменной/коммита; для тега пересоздайте тег на новом
   коммите (workflow берётся из коммита тега).
 * **AppImage не запускается.** Нет FUSE — `./sonya-adventures-<v>-linux-x86_64.AppImage
