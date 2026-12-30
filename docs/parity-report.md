@@ -1,6 +1,6 @@
 # Parity report — миграция «Приключений кошки Сони» на Go + Godot
 
-Проверяемая версия: **0.8.0**. Дата прогона: 2026-12-30. Среда проверки: macOS (Apple M4, arm64), Godot 4.8.stable
+Проверяемая версия: **0.9.0**. Дата прогона: 2026-12-30. Среда проверки: macOS (Apple M4, arm64), Godot 4.8.stable
 (`6b1d9928d`), Go 1.27.5, Compatibility renderer / Metal. Исходник для сравнения:
 `../sonya-adventures@cea9def` (не изменялся).
 
@@ -11,14 +11,17 @@
 | Правила партии, таймер, состояния, переходы | ✅ | Go unit-тесты (включая матрицу «состояние × команда»), `-race`, e2e через реальный sidecar |
 | Контент: 23 карты, счётчики, свойства, слои | ✅ | Golden-тесты конвертера, `sonya-convert -check`, Godot world-checks по всем картам |
 | Полный игровой цикл в Godot с Go sidecar | ✅ | `run_all.gd` (74 проверки), `run_core_checks.gd` (259), `run_world_checks.gd` (1217) |
-| UI: меню, настройки, HUD, миникарта, результат, сохранения | ✅ (вариант B «Стикербук Сони», визуально проверено скриншотами) | `docs/screenshots/*.png` (23 эталона 1440×960), `run_ui_kit_checks.gd` (76), core/world/multiplayer checks; описание — [ui-stickerbook.md](ui-stickerbook.md) |
+| UI: меню, настройки, HUD, миникарта, результат, сохранения | ✅ (вариант B «Стикербук Сони», визуально проверено скриншотами) | `docs/screenshots/*.png` (24 эталона 1440×960), `run_ui_kit_checks.gd` (77), core/world/multiplayer checks; описание — [ui-stickerbook.md](ui-stickerbook.md) |
 | Сохранения одиночной игры | ✅ | `run_saves_checks.gd` (185): запись/чтение, версионные миниатюры и метаданные, имя и палитра, автосохранение входа в уровень и выхода, загрузка после свежего запуска, завершение и удаление; Go-тесты checkpoint и протокола v3 |
 | Хранение настроек приложения | ✅ | `run_settings_checks.gd` (125): `SettingsStore` и `settings.json` рядом с `saves/`, `SONYA_SETTINGS_PATH`/`SONYA_SAVE_DIR`, атомарная запись и резерв, валидация, загрузка до аудио, debounce, выход, сброс с подтверждением и защита сброса в LAN |
+| Папка данных, bootstrap, мастер и перенос | ✅ | `run_data_dir_checks.gd` (293): пути `bootstrap.json` Windows/macOS/Linux и `SONYA_BOOTSTRAP_PATH`, приоритет env → bootstrap → мастер, атомарная запись/резерв/битый JSON, запрет корня/дома/системных каталогов, маркер `.sonya-data.json`, свободное место, миграция через staging с SHA-256 и откатом, мастер первого запуска/recovery, строка «Папка данных» в «Настройках», блокировки в партии/LAN/env и сетевом контексте; скриншоты `06_preferences.png`, `24_data_dir_setup.png` |
+| Иконки из `paw.png` | ✅ | `gen_icons.py --check` и `check_icons.py`: 32×32 пиксельно равен исходнику, `.ico` (7 размеров), `.icns` (11 чанков), hicolor 16…512, ссылки в `project.godot`/`export_presets.cfg`, детерминизм |
+| Релизный конвейер и удалители | ✅ (реальные установщики — см. ниже) | `go test ./tools/uninstaller/...`, кросс-сборка `uninstaller.exe`, `macos.sh`/`windows-msi.sh`/`linux.sh` со stub-инструментами и Wine+WiX, `smoke.sh` (Wine) — OK; `tools/release.sh --manifest-only` на полном наборе фрагментов, `--require-signing` — корректно; `.github/workflows/release.yml` |
 | «Продолжить» (PausedRun) без потери состояния мира | ✅ | e2e: та же инстанция `GameWorld`, позиция/жизни/очки/предметы/стена/таймер сохраняются |
 | Отказ sidecar: пауза мира, ошибка, восстановление | ✅ | core checks (таймаут, очередь, kill), e2e (kill → overlay → новая игра на новом PID) |
 | Паритет физических метрик с Pymunk ±5–10% | ⚠️ не измерен на живом Python-эталоне | Контроллер выведен из констант исходника и проверен unit-сценой; см. §5 |
 | Ручная приёмка (ощущения, геймпад, реальное прохождение) | ⚠️ не проведена | Вне автоматизации; чек-лист в §7 |
-| Экспорт Linux/Windows/macOS и «чистая» машина | ⚠️ не проверен | Нет export templates 4.8 в окружении; пресеты и скрипт приложены |
+| Экспорт Linux/Windows/macOS, установщики и «чистая» машина | ⚠️ реальные установщики не проверены | Нет Docker и export templates 4.8 в окружении; пресеты, Docker-образ, WiX-исходники, `tools/release.sh` и smoke-скрипты приложены; stub-прогоны `macos.sh`/`windows-msi.sh` (Wine+WiX)/`linux.sh` — OK, ручная приёмка в `docs/release-build.md` §14 |
 | 30-минутный soak, профилирование p50/p95/p99 | ⚠️ не проводились | Автотесты не выявили утечек/зависаний; см. §7 |
 
 ## 2. Команды и результаты последнего прогона
@@ -31,8 +34,11 @@ go test -race -count=1 ./...                    OK  (~45 s)
 go run ./cmd/sonya-convert -check               check OK (23 levels, 182 layer PNGs, 23 minimaps, 321 assets: 81 исходный + 240 PNG палитр)
 bash tools/build-server.sh                      godot/bin/sonya-server (darwin/arm64), linux/amd64, windows/amd64
 godot --headless --path godot --import          OK
-run_ui_kit_checks.gd                            76 passed, 0 failed
+python3 tools/release/gen_icons.py --check      OK (11 icon files match paw.png)
+python3 tools/release/check_icons.py            OK: icons verified
+run_ui_kit_checks.gd                            77 passed, 0 failed
 run_saves_checks.gd                             185 passed, 0 failed
+run_data_dir_checks.gd                          293 passed, 0 failed
 run_settings_checks.gd                          125 passed, 0 failed
 run_core_checks.gd                              259 passed, 0 failed
 run_world_checks.gd                             1217 assertions, 0 failures, ~11.5 s
@@ -42,8 +48,12 @@ run_multiplayer_checks.gd                       1181 passed, 0 failed
 run_lan_e2e_checks.gd                           181 passed, 0 failed
 run_lan_23levels_checks.gd                      226 passed, 0 failed
 run_all.gd                                      74 passed, 0 failed
-capture_screens.gd (windowed 1440x960)          23 screenshots (1440×960)
+capture_screens.gd (windowed 1440x960)          24 screenshots (1440×960)
+./build.sh --clean                              PACK CHECK SUMMARY: 24 passed, 0 failed; BUILD OK
 ```
+
+Полный `tools/test.sh` завершается строкой `ALL CHECKS PASSED`; `go test ./...`
+включает `tools/uninstaller/internal/data`.
 
 Покрытие Go: `internal/game` 94.8%, `internal/server` 94.9%. Единственные ERROR-строки в
 логах Godot — намеренные `push_error` в негативных тестах и одно безвредное сообщение

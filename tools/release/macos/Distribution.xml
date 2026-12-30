@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Distribution template for the macOS product archive (.pkg).
+  Placeholders substituted by tools/release/macos.sh before productbuild:
+    @VERSION@         release version (0.8.0)
+    @PKG_ID@          component package identifier (must match the pkg-ref)
+    @MIN_OS@          minimum macOS version (LSMinimumSystemVersion)
+    @REQUIRED_SPACE@  human-readable required disk space, e.g. "123 МБ"
+
+  The component package installs Applications/... at the root of the chosen
+  domain: /Applications for "all users" and ~/Applications for "only me".
+  enable_currentUserHome makes the Installer offer the per-user destination.
+  An arbitrary installation folder is not possible with Installer; the .dmg
+  covers that case.
+-->
+<installer-gui-script minSpecVersion="2">
+    <title>Приключения кошки Сони</title>
+    <organization>com.sonya</organization>
+    <domains enable_anywhere="true" enable_currentUserHome="true" enable_localSystem="true"/>
+    <options customize="never" require-scripts="false"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="@MIN_OS@"/>
+        </allowed-os-versions>
+    </volume-check>
+    <choices-outline>
+        <line choice="default">
+            <line choice="@PKG_ID@"/>
+        </line>
+    </choices-outline>
+    <choice id="default" title="Приключения кошки Сони @VERSION@" description="Игра «Приключения кошки Сони» @VERSION@ и программа удаления. Установка для всех пользователей — в /Applications, только для текущего пользователя — в ~/Applications. Произвольную папку выберите перетаскиванием приложения из образа .dmg. Требуется на диске: около @REQUIRED_SPACE@."/>
+    <choice id="@PKG_ID@" visible="false">
+        <pkg-ref id="@PKG_ID@"/>
+    </choice>
+    <pkg-ref id="@PKG_ID@">sonya-adventures-component.pkg</pkg-ref>
+</installer-gui-script>

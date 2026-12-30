@@ -1,5 +1,153 @@
 # Changelog
 
+## 0.9.0 — 2026-12-30 — установщики, папка данных, удалители и релизный конвейер
+
+Версия поднята до 0.9.0. Игра устанавливается настоящими установщиками
+(Windows `.msi`, macOS `.pkg`/`.dmg`, Linux AppImage/`.deb`), при первом запуске
+выбирает одну папку данных, переносит её из «Настроек», а удалители по умолчанию
+сохраняют сохранения и настройки. Формат сохранений, `settings.json`, LAN-протокол и
+правила игры не менялись.
+
+### Версия
+
+* **Версия приложения поднята до 0.9.0** через новый `tools/release/version_tool.py`
+  (`tools/release.sh --bump`): `internal/buildinfo`, `godot/project.godot`,
+  `godot/export_presets.cfg` (включая `0.9.0.0` для ресурсов Windows),
+  `godot/content/build_info.json` и встроенная копия `internal/content/embedded/
+  build_info.json` (`app_build_id` = `0.9.0+protocol.3+…`, `content_fingerprint` не
+  изменился), а также значения по умолчанию в `build.sh`, `tools/build-server.sh`,
+  `tools/package.sh` и версионные фикстуры Go-тестов. Оркестратор релиза сверяет все
+  маркеры и падает при расхождении.
+
+### Добавлено
+
+* **Папка данных и bootstrap (`godot/app/data_dir_store.gd`, `DataDirStore`).**
+  Отдельный `bootstrap.json` с `schema_version: 1` хранит только абсолютный путь
+  к папке данных (`saves/`, `settings.json`, маркер `.sonya-data.json`). Пути:
+  Windows `%APPDATA%\SonyaAdventures\bootstrap.json`, macOS
+  `~/Library/Application Support/SonyaAdventures/bootstrap.json`, Linux
+  `${XDG_CONFIG_HOME:-~/.config}/sonya-adventures/bootstrap.json`; для тестов —
+  `SONYA_BOOTSTRAP_PATH` (меняет только файл bootstrap). Атомарная запись
+  `.tmp`/`.bak` с проверкой JSON, чтение резерва при битом primary, валидация
+  абсолютного пути и запрет корня/домашнего/системного каталога, проверка прав и
+  свободного места (`MIN_DATA_FREE_BYTES = 64 МиБ`), подсчёт существующих сохранений.
+  `SONYA_SAVE_DIR`/`SONYA_SETTINGS_PATH` остаются приоритетным dev/test override и
+  мастер не показывают.
+* **Мастер первого запуска (`godot/screens/data_dir_setup.gd`).** В стиле
+  «Стикербука»: заголовок «Где хранить сохранения и настройки?», поле пути с
+  предзаполненным прежним `user://`, кнопка «Обзор…» (нативный `FileDialog`, в
+  headless — редактируемое поле), статус/число найденных сохранений/свободное место,
+  inline-предупреждения и ошибки, «Продолжить» (недоступна при нехватке места или
+  ошибке прав) и «Выход». Отдельный экран восстановления, если bootstrap указывает на
+  пропавшую/недоступную папку: старый путь, причина, выбор другой папки, данные не
+  удаляются. Повторно мастер не показывается; до «Продолжить» сохраняются и настройки
+  не пишутся.
+* **Смена папки в «Настройках».** Строка «Папка данных» с текущим путём и кнопкой
+  «Изменить…» (вне сетевого контекста). Перенос `settings.json` и `saves/` в пустую
+  папку через `.sonya-staging-*` с проверкой количества файлов, размеров и SHA-256,
+  маркер и только затем атомарное обновление bootstrap; при ошибке — откат созданного
+  и старые stores/папка остаются активными. Папка с данными не сливается: диалог
+  предлагает «Использовать эти данные» (текущие остаются на месте) или «Отмена».
+  После успеха stores переинициализируются, настройки перечитываются и применяются;
+  старая папка не удаляется, показывается уведомление с её путём. Во время активной/
+  приостановленной партии и LAN-матча кнопка disabled с пояснением «Выйдите в главное
+  меню…»; при env override — с пояснением про переменные; в сетевом контексте строка
+  скрыта. Сброс настроек bootstrap не удаляет.
+* **Запуск `App`.** `_ready()` разбит на разрешение пути (`resolve_startup`) → при
+  необходимости мастер/экран восстановления (без `SaveStore`/`SettingsStore`, аудио и
+  sidecar) → `_init_persistence()` → `_finish_startup()` (настройки, аудио, sidecar,
+  применение экрана, главное меню). Добавлены `submit_data_dir()`, `get_data_dir()`,
+  `can_change_data_dir()`, `prepare_data_dir_change()`, `apply_data_dir_change()`.
+* **Иконки строго из `paw.png`.** Новый детерминированный генератор
+  `tools/release/gen_icons.py` (Python 3, только stdlib, nearest-neighbor):
+  `godot/paw.png` (побайтовая копия), `godot/icons/icon.ico` (16/24/32/48/64/128/256),
+  `godot/icons/icon.icns` (16…1024 с @2x), `godot/icons/hicolor/<size>/apps/
+  sonya-adventures.png` (16…512). `project.godot` получил `config/icon="res://paw.png"`;
+  пресеты: `embed_pck=true` у всех, Windows — `.ico`, `modify_resources=true`,
+  метаданные и версии, macOS — `universal` и `.icns`. Проверки `gen_icons.py --check` и
+  `check_icons.py` ловят расхождения с исходником и подключены к `tools/test.sh` и
+  релизу; другой рисунок иконки не добавлялся.
+* **Удалители.** Windows: Go-хелпер `tools/uninstaller/` (общая логика
+  `internal/data` с тестами, `main_windows.go` + не-Windows заглушка, флаги
+  `--test-mode --keep-data|--delete-data --bootstrap PATH`), нативный диалог
+  «Оставить данные» (по умолчанию)/«Удалить данные»/«Отмена», копирование себя во
+  временный каталог, `msiexec /x <ProductCode>`, удаление данных только по явному
+  выбору и после проверки маркера/пути. Linux: `tools/uninstaller/linux-uninstall.sh`
+  (POSIX sh, ставится в `.deb` как `sonya-adventures-uninstall` и кладётся рядом с
+  AppImage; zenity/kdialog или терминал; неинтерактивно данные сохраняет). macOS:
+  `Uninstall Sonya Adventures.app` из `tools/uninstaller/macos/` (osascript-диалог,
+  тестовый режим без диалогов).
+* **Релизный конвейер.** `tools/release.sh` (цели, подпись, `--require-signing`,
+  `--bump`, `--clean`, `--manifest-only`, `--skip-manifest`, `--skip-tests`,
+  `--skip-docker`), `tools/release/common.sh` (`record_artifact`, `sha256_file`,
+  версия и т.д.), `tools/release/manifest.py` (`release-manifest.json` + `SHA256SUMS`,
+  проверка полноты платформ, лишних/пустых файлов, `signed`/`notarized`,
+  `--require-signing`), `tools/release/version_tool.py`.
+* **Linux.** `tools/release/linux.sh`: AppImage (AppDir: `usr/bin/sonya-adventures` +
+  `usr/bin/sonya-server`, `AppRun`, `.desktop`, hicolor 16…512, AppStream) и `.deb`
+  (`/opt/sonya-adventures`, `/usr/bin`-ссылки, удалитель, `Installed-Size`,
+  `postinst`/`postrm`, зависимости), smoke-проверки `tools/release/linux/smoke.sh`
+  (извлечение, `pack_check.gd`, `dpkg-deb -x`, `ldd`), опциональная GPG-подпись.
+* **Windows.** `tools/release/windows-msi.sh` + WiX 5.0.2 исходники
+  `tools/release/wix/`: per-user MSI по умолчанию в
+  `%LOCALAPPDATA%\Programs\Sonya Adventures` (без UAC) и `MSI_SCOPE=perMachine`,
+  русский UI без EULA с выбором папки и проверкой/показом требуемого места, ярлык меню
+  «Пуск», опциональный ярлык рабочего стола, ARP, постоянный `UpgradeCode` и новый
+  `ProductCode` на версию (общий с `uninstall.exe`), подпись Authenticode при наличии
+  секретов, smoke-скрипт для Windows-раннера/Wine.
+* **macOS.** `tools/release/macos.sh`: universal `.app` (lipo-sidecar
+  `darwin/arm64`+`darwin/amd64`), `Info.plist`/`icon.icns`, `.pkg` (`pkgbuild` +
+  `productbuild`, `Distribution.xml` с русскими строками, установка для всех/текущего
+  пользователя, preinstall-проверка свободного места), `.dmg` (перетаскивание,
+  `Applications`, удалитель, README, проверка монтирования), `.app.zip` (`ditto`),
+  codesign/notarytool/staple при наличии секретов, ad-hoc подпись без них,
+  `tools/release/macos/smoke.sh`.
+* **Docker и CI.** `tools/release/docker/Dockerfile` на Debian 12 с
+  зафиксированными версиями и SHA-256 (Go 1.27.5, Godot 4.8 + export templates,
+  appimagetool 1.9.1/linuxdeploy, WiX 5.0.2 под Wine, rcedit 2.0.0) и офлайн-сборкой;
+  `.github/workflows/release.yml` (job'ы `linux-windows` в Docker, `macos` нативно,
+  `publish` со сборкой манифеста и GitHub Release по тегу `v*`; ручной запуск).
+* **Документация.** Новый `docs/release-build.md` (артефакты, команды, Docker/CI,
+  версии инструментов, секреты/подпись, манифест, smoke, чистые VM, troubleshooting);
+  README (раздел «Сборка и установка», папка данных, удаление, иконки, ограничения),
+  `docs/runbook.md` (релиз, bootstrap, удаление, проверки),
+  `docs/implementation-contract.md` (раздел 9: `DataDirStore`, `App`, мастер,
+  `PreferencesScreen`, удалители, конвейер), `docs/ui-stickerbook.md` и
+  `docs/lan-multiplayer.md` (мастер, строка «Папка данных», блокировки),
+  `.gitignore` (`dist/`, ключи, логи), этот CHANGELOG.
+
+### Изменено
+
+* **Исправлена самопроверка `./build.sh`.** `godot/checks/pack_check.gd` теперь сам
+  изолирует данные приложения во временном каталоге через
+  `SONYA_SAVE_DIR`/`SONYA_SETTINGS_PATH`/`SONYA_BOOTSTRAP_PATH` (и убирает его после
+  прогона), поэтому упакованное приложение стартует сразу в главном меню, не
+  упирается в мастер первой папки данных и не трогает реальные сохранения; вызов
+  `build.sh` дополнительно передаёт те же переменные. Если `ProcessSupervisor` не
+  поднялся, проверка сообщает об этом понятным FAIL вместо ошибки `Nil`.
+* `tools/test.sh`: добавлены проверки иконок и набор `run_data_dir_checks.gd`.
+* `godot/tests/capture_screens.gd`: изолирует съёмку от реальных данных разработчика
+  через временные `SONYA_SAVE_DIR`/`SONYA_SETTINGS_PATH` и снимает экран мастера
+  (`24_data_dir_setup.png`); обновлены эталоны `06_preferences.png` (строка «Папка
+  данных») и остальные 23 снимка.
+
+### Проверки
+
+* `go vet ./...`, `go test ./...` (включая `tools/uninstaller/...`),
+  `go run ./cmd/sonya-convert -check`, `python3 tools/release/gen_icons.py --check`,
+  `python3 tools/release/check_icons.py` — OK.
+* `tools/test.sh` целиком — `ALL CHECKS PASSED` (включая `run_saves_checks.gd`).
+* Godot headless: `run_data_dir_checks.gd` — 293/0; `run_settings_checks.gd` — 125/0;
+  `run_ui_kit_checks.gd` — 77/0; `run_core_checks.gd` — 259/0; `run_net_checks.gd` —
+  403/0; `run_rules_checks.gd` — 1082/0; `run_multiplayer_checks.gd` — 1181/0;
+  `run_lan_e2e_checks.gd` — 181/0; `run_lan_23levels_checks.gd` — 226/0;
+  `run_all.gd` — 74/0; `run_world_checks.gd` — exit 0.
+* Скриншоты пересняты (24 эталона 1440×960, включая мастер и обновлённые «Настройки»).
+* **Не проверено в этом окружении:** реальная сборка установщиков (нет Docker и export
+  templates 4.8), запуск MSI/`.pkg`/`.dmg`/AppImage/`.deb` на чистых машинах, подпись
+  и нотаризация с настоящими сертификатами, GPG. Для этого нужны `tools/release.sh
+  --targets all --draft` и ручной чек-лист §14 `docs/release-build.md` на VM.
+
 ## 0.8.0 — 2026-12-30 — сохранение настроек рядом с сохранениями
 
 Текущая версия поднята до 0.8.0. Настройки приложения теперь сохраняются между

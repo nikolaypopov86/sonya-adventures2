@@ -5,7 +5,7 @@
 package buildinfo
 
 // AppVersion is the user-visible game version of this release.
-const AppVersion = "0.8.0"
+const AppVersion = "0.9.0"
 
 // ProtocolVersion is the Go sidecar JSON Lines protocol version. The LAN
 // protocol carries its own version (see godot/net/net_protocol.gd) and is

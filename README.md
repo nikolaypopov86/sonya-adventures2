@@ -1,6 +1,6 @@
 # Приключения кошки Сони 2 — Go + Godot
 
-**Текущая версия: 0.8.0** — история изменений в [CHANGELOG.md](CHANGELOG.md).
+**Текущая версия: 0.9.0** — история изменений в [CHANGELOG.md](CHANGELOG.md).
 
 Миграция «Приключений кошки Сони» с Python/Arcade на **Go 1.27** (правила партии и
 контентный конвейер) и **Godot 4.8** (клиент, мир, физика, UI). Исходный проект
@@ -11,6 +11,7 @@
 
 | Версия | Дата | Решение |
 |---|---|---|
+| 0.9.0 | 2026-12-30 | Настоящие установщики (MSI, PKG/DMG, AppImage/DEB), папка данных с мастером первого запуска и переносом из «Настроек», удалители, подпись/нотаризация, иконки из `paw.png`, релизный конвейер и CI |
 | 0.8.0 | 2026-12-30 | Сохранение настроек в `settings.json` рядом с сохранениями, сброс настроек, путь через `SONYA_SETTINGS_PATH`/`SONYA_SAVE_DIR` |
 | 0.7.0 | 2026-12-30 | Шифрованный LAN (`LAN_PROTOCOL = 2`, DTLS и сверка фруктов) и настройки во время LAN-матча без выхода из игры |
 | 0.6.0 | 2026-12-29 | Актуализация экрана настроек (убрана устаревшая подпись, добавлена наклейка-записка) и версионирование документации |
@@ -85,6 +86,21 @@
   `SONYA_SAVE_DIR` переносит сохранения вместе с соседним `settings.json`.
   В «Настройках» есть кнопка «Сбросить настройки» с подтверждением; в активном сетевом
   матче сброс недоступен, чтобы не менять подключение, палитру и таймер матча.
+* **Папка данных и первый запуск (с 0.9.0).** Один каталог хранит сразу `saves/`,
+  `settings.json` и маркер `.sonya-data.json`. Путь к нему лежит в отдельном
+  `bootstrap.json` (Windows: `%APPDATA%\SonyaAdventures\bootstrap.json`, macOS:
+  `~/Library/Application Support/SonyaAdventures/bootstrap.json`, Linux:
+  `${XDG_CONFIG_HOME:-~/.config}/sonya-adventures/bootstrap.json`), поэтому переживает
+  переустановку и обновление. При первом запуске (или если bootstrap повреждён/указывает
+  на пропавшую папку) до главного меню открывается мастер «Где хранить сохранения и
+  настройки?»: путь по умолчанию — прежний каталог `user://`, есть выбор папки, проверка
+  прав и свободного места (минимум 64 МиБ), подсчёт уже существующих сохранений и
+  предупреждение, что старые данные остаются на месте. В «Настройках» появилась строка
+  «Папка данных» с кнопкой «Изменить…»: данные переносятся через staging с проверкой
+  размеров и SHA-256 и только затем атомарно обновляется bootstrap; при ошибке старая
+  папка остаётся активной. Во время партии и LAN-матча смена недоступна. Dev-переменные
+  `SONYA_SAVE_DIR`/`SONYA_SETTINGS_PATH` по-прежнему имеют приоритет и отключают мастер;
+  `SONYA_BOOTSTRAP_PATH` задаёт только файл bootstrap. Сброс настроек bootstrap не удаляет.
 * **Прозрачность интерфейса** — бегунок «Прозрачность интерфейса» в «Настройках» того
   же вида, что громкость: 0/10 — плотные плашки (альфа 1.0), 10/10 — максимально
   прозрачные (альфа 0.2), по умолчанию 1/10 (альфа 0.92). Меняется только фон верхних
@@ -219,6 +235,15 @@ docs/                           protocol.md, content-format.md, lan-multiplayer.
 build.sh                        сборка + упаковка всего в build/ (без export templates)
 tools/                          build-server.sh, sync-content.sh, test.sh, package.sh
 build/                          результат ./build.sh: переносимый пакет + .tar.gz
+tools/release.sh                единая точка входа релиза: версия, тесты, установщики,
+                                SHA256SUMS и release-manifest.json
+tools/release/                  common.sh, linux.sh, windows-msi.sh, macos.sh,
+                                Dockerfile, WiX-исходники, генератор иконок из paw.png
+tools/uninstaller/              Go-удалятель Windows, скрипты Linux/macOS
+.github/workflows/release.yml   CI: Linux/Windows в Docker, macOS нативно, публикация
+docs/release-build.md           конвейер релиза, подпись, smoke-тесты, приёмка на VM
+paw.png, godot/icons/           единственный исходник иконки и сгенерированные
+                                .ico/.icns/hicolor PNG (check_icons.py ловит расхождения)
 ```
 
 ## Контентный конвейер
@@ -253,14 +278,16 @@ bash tools/test.sh
 `sonya-convert -check`, сборку sidecar, `godot --headless --import` и headless-наборы
 `run_ui_kit_checks.gd`, `run_saves_checks.gd`, `run_core_checks.gd`, `run_world_checks.gd`, `run_net_checks.gd`,
 `run_rules_checks.gd`, `run_multiplayer_checks.gd`, `run_lan_e2e_checks.gd`,
-`run_lan_23levels_checks.gd`, `run_all.gd`:
+`run_lan_23levels_checks.gd`, `run_all.gd`, а также генерацию/проверку иконок
+(`gen_icons.py --check`, `check_icons.py`) и новый набор `run_data_dir_checks.gd`:
 
 | Набор | Команда | Что проверяет |
 |---|---|---|
 | Go unit/race | `go test -race ./...` | соло-правила, `CoopSession` (все правила, кворум/отложенный кворум, гонки с тикером, 23 уровня на реальном манифесте, рандомизированные инварианты), `coop.*` через `HandleLine` (seq-кэш/replay, валидация, конкурентность), конвертер/палитры/`build_info`/`--check` |
-| Godot UI kit | `godot --headless --path godot --script res://tests/run_ui_kit_checks.gd` | токены «Стикербука Сони», контраст ролевых пар, шрифты, сгенерированные текстуры слайдера/переключателя, кнопка с глифом и двойным фокусным кольцом, бейдж, шесть палитр и стикеров кошки, вписывание итогов для 4 игроков, размеры 23 эталонных скриншотов 1440×960 |
+| Godot UI kit | `godot --headless --path godot --script res://tests/run_ui_kit_checks.gd` | токены «Стикербука Сони», контраст ролевых пар, шрифты, сгенерированные текстуры слайдера/переключателя, кнопка с глифом и двойным фокусным кольцом, бейдж, шесть палитр и стикеров кошки, вписывание итогов для 4 игроков, размеры 24 эталонных скриншотов 1440×960 |
 | Godot saves | `godot --headless --path godot --script res://tests/run_saves_checks.gd` | `SaveRecord`/`SaveStore` (версионные картинки, атомарные метаданные, восстановление из резерва, сбой записи, битые записи), форматирование локального времени, имя и цвет новой партии, автосохранение входа в уровень, переход уровня, сброс без начисления наград, загрузка после свежего запуска, повтор завершённой записи и её удаление, удаление текущей приостановленной партии, экран сохранений, очки/сердечки на карточках и компоновка шести карточек 3×2 без прокрутки |
 | Godot settings | `godot --headless --path godot --script res://tests/run_settings_checks.gd` | `SettingsStore` (круглый путь девяти ключей, `schema_version`, только разрешённые поля, атомарная запись `.tmp`/`.bak`, резерв при битом основном файле, проверка типов/диапазонов, ошибка записи), путь `user://settings.json` рядом с `saves/`, приоритет `SONYA_SETTINGS_PATH` и следование `SONYA_SAVE_DIR`, загрузка до аудио, debounce, запись при выходе, отказ сброса в LAN, сброс и модальное подтверждение в UI |
+| Godot data dir | `godot --headless --path godot --script res://tests/run_data_dir_checks.gd` | `DataDirStore`: пути `bootstrap.json` для Windows/macOS/Linux, `SONYA_BOOTSTRAP_PATH`, приоритет env → bootstrap → мастер, атомарная запись/резерв/битый JSON/schema, валидация абсолютного пути и запрет корня/дома/системных каталогов, маркер `.sonya-data.json`, подсчёт сохранений, свободное место, миграция через staging с проверкой SHA-256 и откатом, `App` в режимах env/bootstrap/мастер/recovery, экран мастера, строка «Папка данных» в «Настройках», блокировка в партии/LAN/сетевом контексте |
 | Godot core | `godot --headless --path godot --script res://tests/run_core_checks.gd` | InputSetup/InputRouter (включая блокировку ввода под модальным сетевым оверлеем), ContentCatalog, AudioService, SessionClient v3 с реальным sidecar (очередь, таймауты, отказ), App-сценарии: меню, PausedRun, result, ошибки, восстановление, настройки/цвет/прозрачность HUD, живое применение к приостановленному миру |
 | Godot world | `godot --headless --path godot --script res://tests/run_world_checks.gd` | загрузка всех 23 карт, коллизии/слои, предметы, HUD/миникарта (включая прозрачность интерфейса и рамки миникарты), контроллер игрока, палитры, платформы, dynamic items, unlock/respawn/detach |
 | Godot net | `godot --headless --path godot --script res://tests/run_net_checks.gd` | LAN-протокол (`LAN_PROTOCOL=2`, encode/decode/схема снимка/совместимость, `player_name`), политика имени, Loopback с потерями/джиттером/дублями, эфемерная идентичность и сверка шести фруктов, проверка сертификата и обязательной последовательности, identity-пакеты, UDP-сервер/клиент, DTLS-транспорт на localhost, отказ при неверном сертификате, некорректных данных, без `sequence`/security и без fallback, LAN discovery |
@@ -296,11 +323,85 @@ bash tools/test.sh
 в [docs/runbook.md](docs/runbook.md). Таблица переноса `.env`/`Settings` —
 в [docs/migration-matrix.md](docs/migration-matrix.md).
 
-## Сборка и упаковка
+## Сборка и установка
+
+### Релизные установщики (одной командой)
+
+**Готовые артефакты** для конечных пользователей (Go, Godot и Python в системе
+пользователя не нужны) пишутся в `dist/<версия>/` (каталог не коммитится):
+
+| Платформа | Установщик | Дополнительно |
+|---|---|---|
+| Windows x86_64 | `sonya-adventures-<v>-windows-x86_64.msi` | Выбор папки установки, ярлык в меню «Пуск», запись в «Установка и удаление программ», `uninstall.exe` внутри каталога |
+| macOS universal (arm64 + x86_64) | `sonya-adventures-<v>-macos-universal.pkg` | `...dmg` (перетаскивание `.app` в любую папку, ярлык Applications, `Uninstall Sonya Adventures.app`), `...app.zip` для тестировщиков |
+| Linux x86_64 | `sonya-adventures-<v>-linux-x86_64.AppImage` | `sonya-adventures-<v>-linux-amd64.deb`, исполняемый `sonya-adventures-uninstall.sh` рядом с AppImage |
+| Все | `SHA256SUMS`, `release-manifest.json` | Версия, commit, `app_build_id`, размеры, SHA-256, статус `signed`/`notarized`, минимальные версии ОС, SHA-256 `paw.png` и список иконок |
+
+**Команда** (нужны Go 1.27.5, Godot 4.8 с export templates 4.8, Python 3, а для
+Linux/Windows-артефактов на macOS — Docker; на macOS ещё Xcode CLI tools):
+
+```bash
+tools/release.sh --targets all             # macOS: .pkg/.dmg/.zip нативно + Linux/Windows в Docker
+tools/release.sh --targets macos --sign    # только macOS; подпись/нотаризация при наличии секретов
+tools/release.sh --targets linux,windows   # Linux-раннер/контейнер: AppImage, .deb, MSI
+tools/release.sh --targets all --output dist/0.9.0 --clean
+tools/release.sh --bump                    # синхронизировать версию из AppVersion и выйти
+tools/release.sh --manifest-only           # пересобрать release-manifest.json и SHA256SUMS
+tools/release.sh --require-signing         # падать, если артефакт не подписан
+```
+
+Оркестратор сверяет версию `internal/buildinfo.AppVersion` с `project.godot`,
+`export_presets.cfg` и `build_info.json` (при расхождении падает; `--bump` обновляет
+маркеры), запускает `tools/test.sh` и проверку иконок, затем платформенные скрипты:
+`tools/release/linux.sh`, `tools/release/windows-msi.sh`, `tools/release/macos.sh`.
+Linux/Windows собираются в зафиксированном Docker-образе
+(`tools/release/docker/Dockerfile`: Debian 12, Go 1.27.5, Godot 4.8 + шаблоны,
+appimagetool/linuxdeploy, WiX 5.0.2/rcedit под Wine); macOS — только нативно на
+macOS-раннере (`codesign`, `pkgbuild`, `productbuild`, `hdiutil`, `notarytool`, `lipo`).
+Без секретов собираются неподписанные артефакты с явным предупреждением и
+`"signed": false` в манифесте; при наличии секретов включаются Authenticode для
+Windows, Developer ID + notarization/staple для macOS и опциональная GPG-подпись для
+Linux. Ключи не печатаются в логах. CI — `.github/workflows/release.yml` (ручной
+запуск и тег `v<версия>`). Подробности, секреты, smoke-тесты и troubleshooting —
+[docs/release-build.md](docs/release-build.md).
+
+**Где хранятся данные.** По умолчанию — прежний каталог `user://` игры, а путь к
+выбранной папке данных хранится отдельно в `bootstrap.json` (Windows
+`%APPDATA%\SonyaAdventures\bootstrap.json`, macOS
+`~/Library/Application Support/SonyaAdventures/bootstrap.json`, Linux
+`${XDG_CONFIG_HOME:-~/.config}/sonya-adventures/bootstrap.json`). При первом запуске
+мастер предлагает выбрать папку (проверяет права и свободное место, находит уже
+существующие сохранения); в «Настройках» → «Папка данных» → «Изменить…» папку можно
+сменить с безопасным переносом. `SONYA_BOOTSTRAP_PATH`, `SONYA_SAVE_DIR` и
+`SONYA_SETTINGS_PATH` — только для разработки/тестов.
+
+**Удаление.** Windows: `uninstall.exe` в каталоге установки или «Установка и удаление
+программ»; macOS: `Uninstall Sonya Adventures.app` в `/Applications` (из `.pkg`) или в
+`.dmg`; Linux: `sonya-adventures-uninstall.sh` рядом с AppImage или
+`sonya-adventures-uninstall` из `.deb`, либо `apt remove sonya-adventures`. По
+умолчанию удаляется только программа; сохранения, `settings.json` и `bootstrap.json`
+остаются. Удалить данные можно только явным выбором в удалителе — после проверки
+маркера `.sonya-data.json` и запрета корня/домашнего/системного каталога.
+
+**Ограничения платформ.** `.deb` ставит игру в `/opt/sonya-adventures` (FHS),
+стандартный macOS Installer — в `/Applications` или `~/Applications`; произвольное
+расположение дают AppImage и `.dmg`. Неподписанные MSI/`.app` блокируются
+SmartScreen/Gatekeeper — для распространения нужны сертификаты; инструкция не
+предлагает отключать защиту ОС.
+
+**Иконка.** Единственный исходник — `paw.png` в корне репозитория; `tools/release/gen_icons.py`
+(Python 3, только stdlib) детерминированно строит из него `godot/paw.png`,
+`godot/icons/icon.ico` (16…256), `godot/icons/icon.icns` (16…1024 с @2x) и
+`godot/icons/hicolor/<size>/apps/sonya-adventures.png` (16…512), масштабируя
+nearest-neighbor. Другой рисунок иконки не используется. Проверка соответствия —
+`python3 tools/release/gen_icons.py --check` и `python3 tools/release/check_icons.py`
+(входят в `tools/test.sh` и релизный скрипт).
+
+### Переносимый пакет для разработки (`./build.sh`)
 
 ```bash
 # Полная сборка и упаковка для текущей ОС в build/ (нужен только Godot 4.8 и Go 1.27)
-./build.sh                     # -> build/sonya-adventures-0.8.0-<os>-<arch>/ + .tar.gz
+./build.sh                     # -> build/sonya-adventures-0.9.0-<os>-<arch>/ + .tar.gz
 ./build.sh --clean             # то же, но с очисткой build/ перед сборкой
 ./build.sh --no-verify         # без headless-самопроверки пакета
 ./build.sh --no-archive        # без .tar.gz
@@ -315,14 +416,18 @@ bash tools/build-server.sh darwin arm64          # godot/bin/darwin-arm64/sonya-
 godot --headless --path godot --export-release "Linux" ../build/linux/sonya-adventures.x86_64
 ```
 
-`./build.sh` — основной способ получить готовый к запуску пакет **без export templates**.
+`./build.sh` — dev/portable инструмент: получает готовый к запуску пакет **без export
+templates**, но это не пользовательский установщик.
 Он делает: регенерацию контента из `content-src` и `-check`; сборку Go-sidecar
 (`CGO_ENABLED=0`, хост); `godot --import`; упаковку всех ресурсов (сцены, скрипты, PNG
 слоёв/миникарт, tilesets, шрифты, звуки, JSON-манифест/уровни/`gameplay.json`) в один
 `game.pck` через `--export-pack`; копирование портативного runtime Godot (на macOS —
 `Godot.app`, на Linux/Windows — исполняемый файл); лаунчеры; headless-самопроверку
 упакованного пакета (`checks/pack_check.gd`: наличие всех ассетов, включая 6 палитр кошки × 48 кадров, и `content/build_info.json` в PCK + реальная игра
-с упакованным sidecar); установку в `build/` и `.tar.gz`-архив.
+с упакованным sidecar); самопроверка изолирует данные приложения во временном
+каталоге через `SONYA_SAVE_DIR`/`SONYA_SETTINGS_PATH`/`SONYA_BOOTSTRAP_PATH`, поэтому
+не трогает сохранения игрока и стартует сразу в главном меню без мастера папки данных;
+установку в `build/` и `.tar.gz`-архив.
 
 Состав пакета `build/sonya-adventures-<version>-<os>-<arch>/`:
 
@@ -341,13 +446,16 @@ Go/Python/Godot в системе не нужны; интернет не исп�
 печатается в консоль; при ошибке скрипт показывает хвост соответствующего лога.
 
 `export_presets.cfg` включает `content/*.json` и `content/levels/*.json` через
-`include_filter`; PNG/TTF/аудио попадают в PCK как импортированные ресурсы.
-Для «нативного» экспорта без вложенного runtime установите export templates 4.8 и
-используйте `tools/package.sh <linux|windows|macos>` (сборка sidecar, `--export-release`,
-копирование sidecar рядом с бинарником; для macOS — в `Contents/MacOS` .app).
+`include_filter`; PNG/TTF/аудио попадают в PCK как импортированные ресурсы. В
+релизных пресетах `binary_format/embed_pck=true`, Windows-пресет встраивает `.ico` из
+`paw.png` и метаданные, macOS — universal (arm64+x86_64) с `.icns`. Для старого
+«нативного» экспорта без установщиков по-прежнему доступен
+`tools/package.sh <linux|windows|macos>` (сборка sidecar, `--export-release`,
+копирование sidecar рядом с бинарником; для macOS — в `Contents/MacOS` .app); он не
+заменяет `tools/release.sh`.
 
 **Проверено в этом окружении:** macOS arm64: `./build.sh` (14 с) → пакет 135 МБ + архив
-80 МБ, самопроверка пакета 23/0, запуск `run.sh`/`run.command` (headless и оконный),
+80 МБ, самопроверка пакета 24/0, запуск `run.sh`/`run.command` (headless и оконный),
 все автотесты. **Не проверено:** упаковка/запуск на Linux и Windows и «чистая» машина —
 в окружении нет этих ОС и export templates; скрипт поддерживает их по `uname`, но
 прогон нужен на целевых платформах (см. parity-report).

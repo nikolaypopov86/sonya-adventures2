@@ -1,0 +1,80 @@
+#!/bin/bash
+# Installer postinstall script: verifies that the installed game and the
+# uninstaller are intact. Runs as the installing user (current-user-home
+# domain) or as root (local system domain); only reads files.
+#
+# Installer arguments: $1 package path, $2 destination, $3 target volume,
+# $4 root directory of the system being installed to.
+set -u
+
+DEST="${2:-/}"
+VERSION="@VERSION@"
+GAME_BUNDLE_ID="com.sonya.adventures2"
+
+# When installing for the current user the Installer maps Applications/ to
+# ~/Applications under the user's home, which is the destination ($2).
+APP="$DEST/Applications/Sonya Adventures.app"
+UNINSTALLER="$DEST/Applications/Uninstall Sonya Adventures.app"
+
+# Also look at the standard place in case the destination argument does not
+# include the Applications component (for example on some Installer versions).
+if [ ! -d "$APP" ] && [ -d "/Applications/Sonya Adventures.app" ] && [ "$DEST" = "/" ]; then
+  APP="/Applications/Sonya Adventures.app"
+  UNINSTALLER="/Applications/Uninstall Sonya Adventures.app"
+fi
+if [ ! -d "$APP" ] && [ -n "${HOME:-}" ] && [ -d "$HOME/Applications/Sonya Adventures.app" ]; then
+  APP="$HOME/Applications/Sonya Adventures.app"
+  UNINSTALLER="$HOME/Applications/Uninstall Sonya Adventures.app"
+fi
+
+if [ ! -d "$APP" ]; then
+  # The payload itself was written by the Installer; do not fail an otherwise
+  # successful installation because the expected path could not be found.
+  echo "postinstall: warning: Sonya Adventures.app not found at $DEST/Applications; integrity check skipped" >&2
+  exit 0
+fi
+
+FAILED=0
+
+if [ ! -x "$APP/Contents/MacOS/sonya-server" ]; then
+  echo "postinstall: ERROR: sidecar is missing or not executable: $APP/Contents/MacOS/sonya-server" >&2
+  FAILED=1
+fi
+if [ ! -f "$APP/Contents/Resources/icon.icns" ]; then
+  echo "postinstall: ERROR: icon.icns is missing: $APP/Contents/Resources/icon.icns" >&2
+  FAILED=1
+fi
+if [ ! -x "$UNINSTALLER/Contents/MacOS/uninstall" ]; then
+  echo "postinstall: ERROR: uninstaller is missing or not executable: $UNINSTALLER" >&2
+  FAILED=1
+fi
+
+if [ -x /usr/libexec/PlistBuddy ]; then
+  ACTUAL_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist" 2>/dev/null || true)"
+  ACTUAL_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist" 2>/dev/null || true)"
+  if [ "$ACTUAL_ID" != "$GAME_BUNDLE_ID" ]; then
+    echo "postinstall: ERROR: unexpected CFBundleIdentifier '$ACTUAL_ID' (expected $GAME_BUNDLE_ID)" >&2
+    FAILED=1
+  fi
+  if [ "$ACTUAL_VERSION" != "$VERSION" ]; then
+    echo "postinstall: ERROR: installed version '$ACTUAL_VERSION' does not match package version '$VERSION'" >&2
+    FAILED=1
+  fi
+fi
+
+if command -v codesign >/dev/null 2>&1; then
+  if ! codesign --verify --deep --strict "$APP" >/dev/null 2>&1; then
+    echo "postinstall: ERROR: code signature verification failed for $APP" >&2
+    FAILED=1
+  fi
+  if ! codesign --verify --deep --strict "$UNINSTALLER" >/dev/null 2>&1; then
+    echo "postinstall: ERROR: code signature verification failed for $UNINSTALLER" >&2
+    FAILED=1
+  fi
+fi
+
+if [ "$FAILED" != "0" ]; then
+  exit 1
+fi
+echo "postinstall: Sonya Adventures $VERSION installed at $APP"
+exit 0

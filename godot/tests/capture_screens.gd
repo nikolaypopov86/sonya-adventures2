@@ -67,6 +67,32 @@ func _run() -> void:
 	await process_frame
 
 	var packed: PackedScene = load(MAIN_SCENE)
+
+	# --- first-run data folder wizard (no env override, missing bootstrap) ---
+	var old_save := OS.get_environment("SONYA_SAVE_DIR")
+	var old_settings := OS.get_environment("SONYA_SETTINGS_PATH")
+	var old_bootstrap := OS.get_environment("SONYA_BOOTSTRAP_PATH")
+	var tmp_boot := OS.get_temp_dir().path_join("sonya-capture-bootstrap-%d.json" % Time.get_ticks_usec())
+	OS.set_environment("SONYA_SAVE_DIR", "")
+	OS.set_environment("SONYA_SETTINGS_PATH", "")
+	OS.set_environment("SONYA_BOOTSTRAP_PATH", tmp_boot)
+	var wizard_app = packed.instantiate()
+	root.add_child(wizard_app)
+	await _wait(0.4)
+	await _capture("24_data_dir_setup.png")
+	wizard_app.queue_free()
+	await _wait(0.1)
+	OS.set_environment("SONYA_BOOTSTRAP_PATH", old_bootstrap)
+	# Isolate the rest of the capture run from the developer's real saves/settings.
+	if old_save == "" and old_settings == "":
+		var tmp_dir := OS.get_temp_dir().path_join("sonya-capture-%d" % Time.get_ticks_usec())
+		DirAccess.make_dir_recursive_absolute(tmp_dir.path_join("saves"))
+		OS.set_environment("SONYA_SAVE_DIR", tmp_dir.path_join("saves"))
+		OS.set_environment("SONYA_SETTINGS_PATH", tmp_dir.path_join("settings.json"))
+	else:
+		OS.set_environment("SONYA_SAVE_DIR", old_save)
+		OS.set_environment("SONYA_SETTINGS_PATH", old_settings)
+
 	_app = packed.instantiate()
 	root.add_child(_app)
 	await _wait(0.5)

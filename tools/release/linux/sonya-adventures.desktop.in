@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Приключения кошки Сони
+Name[en]=Sonya Adventures
+Name[ru]=Приключения кошки Сони
+GenericName=Arcade platformer
+GenericName[en]=Arcade platformer
+GenericName[ru]=Аркадный платформер
+Comment=Arcade platformer about a cat named Sonya
+Comment[en]=Arcade platformer about a cat named Sonya
+Comment[ru]=Аркадный платформер о кошке Соне
+Exec=sonya-adventures
+Icon=sonya-adventures
+Terminal=false
+Categories=Game;ArcadeGame;
+Keywords=game;arcade;platformer;cat;
+Keywords[en]=game;arcade;platformer;cat;
+Keywords[ru]=игра;аркада;платформер;кошка;
+StartupNotify=true

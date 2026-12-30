@@ -8,6 +8,11 @@ extends SceneTree
 ##   SONYA_SERVER_PATH=<pkg>/sonya-server \
 ##     <runtime> --headless --main-pack <pkg>/game.pck --script res://checks/pack_check.gd
 ##
+## The check isolates the app's user data in a temporary folder through
+## SONYA_SAVE_DIR / SONYA_SETTINGS_PATH / SONYA_BOOTSTRAP_PATH so it never
+## touches real saves and never stops at the first-run data-folder wizard
+## (env overrides skip the wizard and start straight in the main menu).
+##
 ## It verifies that every dependency (content JSON, baked layers, minimaps,
 ## tilesets, fonts, sounds, cat/coin frames) is really present in the pack and
 ## that a new game runs end-to-end against the packaged Go sidecar.
@@ -18,6 +23,7 @@ const WATCHDOG_SECONDS := 120.0
 var _passed := 0
 var _failed := 0
 var _fail_messages: Array = []
+var _verify_root := ""
 
 
 func _initialize() -> void:
@@ -25,8 +31,51 @@ func _initialize() -> void:
 
 
 func _on_watchdog() -> void:
+	_cleanup_user_data()
 	print("FAIL: pack check timed out after %.0f s" % WATCHDOG_SECONDS)
 	quit(1)
+
+
+## Keeps the packaged self-check away from the player's data folder and from
+## the first-run wizard: env overrides are the documented dev/test path.
+func _isolate_user_data() -> void:
+	_verify_root = OS.get_temp_dir().path_join(
+		"sonya-pack-check-%d-%d" % [Time.get_ticks_usec(), randi()]
+	)
+	DirAccess.make_dir_recursive_absolute(_verify_root.path_join("saves"))
+	OS.set_environment("SONYA_SAVE_DIR", _verify_root.path_join("saves"))
+	OS.set_environment("SONYA_SETTINGS_PATH", _verify_root.path_join("settings.json"))
+	OS.set_environment("SONYA_BOOTSTRAP_PATH", _verify_root.path_join("bootstrap.json"))
+
+
+func _cleanup_user_data() -> void:
+	if _verify_root != "":
+		_remove_dir(_verify_root)
+		_verify_root = ""
+
+
+func _remove_dir(dir_abs: String) -> void:
+	if not DirAccess.dir_exists_absolute(dir_abs):
+		return
+	var da := DirAccess.open(dir_abs)
+	if da == null:
+		return
+	da.include_hidden = true
+	da.list_dir_begin()
+	var names: Array = []
+	var name := da.get_next()
+	while name != "":
+		if name != "." and name != "..":
+			names.append(name)
+		name = da.get_next()
+	da.list_dir_end()
+	for entry in names:
+		var child := dir_abs.path_join(str(entry))
+		if DirAccess.dir_exists_absolute(child):
+			_remove_dir(child)
+		else:
+			DirAccess.remove_absolute(child)
+	DirAccess.remove_absolute(dir_abs)
 
 
 func _check(condition: bool, message: String) -> bool:
@@ -94,6 +143,7 @@ func _sprite_paths(entries) -> Array:
 
 
 func _run() -> void:
+	_isolate_user_data()
 	var watchdog := create_timer(WATCHDOG_SECONDS, true, false, true)
 	watchdog.timeout.connect(_on_watchdog)
 	await process_frame
@@ -255,12 +305,18 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	_check(app.get_screen_kind() == "menu", "packaged app starts on the main menu")
-	var server_path := str(app.supervisor.find_server_path())
+	var server_path := ""
+	var app_ready := app.supervisor != null and app.session_client != null
+	_check(app_ready, "packaged app initialized ProcessSupervisor and SessionClient")
+	if app.supervisor != null:
+		server_path = str(app.supervisor.find_server_path())
 	_check(server_path != "" and FileAccess.file_exists(server_path), "packaged sidecar found: %s" % server_path)
 
-	app.start_new_solo_game("Соня")
-	var running := await _wait_until(func() -> bool:
-		return app.get_last_status() == "running" and app.get_active_world() != null, 20.0, "new game running from pack")
+	var running := false
+	if app_ready:
+		app.start_new_solo_game("Соня")
+		running = await _wait_until(func() -> bool:
+			return app.get_last_status() == "running" and app.get_active_world() != null, 20.0, "new game running from pack")
 	if running:
 		var world: Node = app.get_active_world()
 		var hud: Dictionary = world.get_hud_snapshot()
@@ -309,9 +365,11 @@ func _run() -> void:
 	else:
 		for msg in _fail_messages:
 			print("  - " + str(msg))
+	_cleanup_user_data()
 	quit(1 if _failed > 0 else 0)
 
 
 func _finish(code: int) -> void:
+	_cleanup_user_data()
 	print("PACK CHECK FAILED: %d passed, %d failed" % [_passed, _failed])
 	quit(code)

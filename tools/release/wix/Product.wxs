@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sonya Adventures — Windows Installer package (WiX Toolset v5.0.2, x64).
+
+  Build (see tools/release/windows-msi.sh; the Windows WiX CLI must run under
+  Wine on Linux, see tools/release/wix/README.md):
+
+    wix build -arch x64 -ext WixToolset.UI.wixext/5.0.2 ^
+      -culture ru-RU -loc tools/release/wix/ui_ru.wxl ^
+      -d Version=0.8.0.0 ^
+      -d ProductCode={PRODUCT-CODE-FOR-THIS-VERSION} ^
+      -d StageDir=C:\path\to\stage ^
+      -d PerMachine=0 -d DesktopShortcut=0 -d IncludeReadme=0 ^
+      -o out.msi tools/release/wix/Product.wxs
+
+  Identity:
+    UpgradeCode {62DFC676-F1E8-4EB5-B4C9-C979AD5B1D0D} — permanent, never change.
+    ProductCode — new for every version, generated as
+      UUIDv5(namespace = UpgradeCode, name = "sonya-adventures2-<VERSION>"),
+      upper-case, in braces. The same value is passed to WiX and compiled into
+      uninstall.exe with -X main.productCode=... so that the helper removes
+      exactly this MSI. MajorUpgrade removes older versions; user data lives
+      outside INSTALLDIR and is never touched by the MSI.
+
+  Variables (all set by windows-msi.sh):
+    Version          required, four-part numeric version (0.8.0.0)
+    ProductCode      required, {GUID} for this build
+    StageDir         required, absolute path with the staged payload:
+                     sonya-adventures.exe, sonya-server.exe, uninstall.exe, icon.ico,
+                     and optionally README.txt
+    PerMachine       0 (default) = per-user install in
+                     %LOCALAPPDATA%\Programs\Sonya Adventures, no UAC
+                     1 = per-machine install in Program Files (ProgramFiles64Folder)
+    DesktopShortcut  0 (default) = no desktop shortcut
+                     1 = add the optional desktop shortcut (separate component)
+    IncludeReadme    0 (default) = do not install README.txt
+                     1 = stage README.txt and install it
+
+  The UI (ui.wxs) is a custom, EULA-free flow built from the WiX UI extension's
+  own dialogs: Welcome -> install folder + "Место на диске" (DiskCostDlg) ->
+  VerifyReady (confirmation). The stock WixUI_InstallDir sequence is NOT used
+  because it shows a license agreement screen.
+
+  No RemoveFolder or condition in this file may remove the user's data
+  directory: saves/, settings.json, the .sonya-data.json marker and the
+  bootstrap live outside INSTALLDIR and are deleted only by uninstall.exe
+  after the user explicitly chooses "удалить сохранения и настройки".
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <?ifndef Version ?><?error "Version must be passed with -d Version=<four-part numeric version>" ?><?endif ?>
+  <?ifndef ProductCode ?><?error "ProductCode must be passed with -d ProductCode={GUID}" ?><?endif ?>
+  <?ifndef StageDir ?><?error "StageDir must be passed with -d StageDir=<absolute path>" ?><?endif ?>
+  <?ifndef PerMachine ?><?define PerMachine=0 ?><?endif ?>
+  <?ifndef DesktopShortcut ?><?define DesktopShortcut=0 ?><?endif ?>
+  <?ifndef IncludeReadme ?><?define IncludeReadme=0 ?><?endif ?>
+
+  <?if $(var.PerMachine) = 1 ?>
+    <?define MsiScope="perMachine" ?>
+    <?define InstallRoot="ProgramFiles64Folder" ?>
+    <?define RegistryRoot="HKLM" ?>
+  <?else ?>
+    <?define MsiScope="perUser" ?>
+    <?define InstallRoot="LocalAppDataFolder" ?>
+    <?define RegistryRoot="HKCU" ?>
+  <?endif ?>
+
+  <Package Name="Sonya Adventures"
+           Manufacturer="Sonya Adventures"
+           Version="$(var.Version)"
+           ProductCode="$(var.ProductCode)"
+           UpgradeCode="{62DFC676-F1E8-4EB5-B4C9-C979AD5B1D0D}"
+           Language="1049"
+           Codepage="1251"
+           Scope="$(var.MsiScope)"
+           Compressed="yes"
+           InstallerVersion="500">
+
+    <!-- New ProductCode each version (uuid5 of the version) + stable UpgradeCode.
+         AllowSameVersionUpgrades lets a rebuilt MSI with the same version
+         replace an installed one (one ProductCode per version, so the rebuild
+         has the same ProductCode). -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="!(loc.DowngradeErrorMessage)" />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Install directory.
+         perUser:    %LOCALAPPDATA%\Programs\Sonya Adventures
+         perMachine: %ProgramFiles%\Sonya Adventures
+         INSTALLDIR is configurable in the UI (WIXUI_INSTALLDIR). -->
+    <StandardDirectory Id="$(var.InstallRoot)">
+<?if $(var.PerMachine) = 1 ?>
+      <Directory Id="INSTALLDIR" Name="Sonya Adventures" />
+<?else ?>
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLDIR" Name="Sonya Adventures" />
+      </Directory>
+<?endif ?>
+    </StandardDirectory>
+
+    <!-- Start Menu folder: "Sonya Adventures". ProgramMenuFolder resolves to
+         the common folder for a per-machine (ALLUSERS=1) package. -->
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ProgramMenuDir" Name="Sonya Adventures" />
+    </StandardDirectory>
+
+    <!-- The single icon source is icon.ico generated from paw.png. It is used
+         for shortcuts, the ARP entry and as a payload file. -->
+    <Icon Id="AppIcon" SourceFile="$(var.StageDir)/icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <!-- ARPNOMODIFY is set by ui.wxs together with the dialog set.
+         ARPPRODUCTICON is the icon shown in Add/Remove Programs. In addition,
+         DisplayIcon (the ARP registry value) is set at install time to the
+         installed game exe with a type-51 SetProperty custom action, because a
+         Property value may not contain [INSTALLDIR] directly (WIX1077). -->
+    <SetProperty Id="DisplayIcon" Value="[INSTALLDIR]sonya-adventures.exe" After="CostFinalize" />
+
+    <!-- Custom Russian, EULA-free UI based on the WixUI_InstallDir dialogs.
+         InstallDirectory="INSTALLDIR" sets WIXUI_INSTALLDIR=INSTALLDIR. -->
+    <ui:WixUI Id="SonyaUI" InstallDirectory="INSTALLDIR" />
+
+    <Feature Id="MainFeature"
+             Title="Sonya Adventures"
+             Description="!(loc.FeatureDescription)"
+             Level="1"
+             ConfigurableDirectory="INSTALLDIR">
+      <ComponentGroupRef Id="AppComponents" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="AppComponents">
+
+      <!-- Game executable + both Start Menu shortcuts + Start Menu folder
+           cleanup. The exe is the key path so the component identity is tied
+           to the installed program file. -->
+      <Component Id="GameExecutable" Directory="INSTALLDIR"
+                 Guid="{01F1BC8F-40ED-4F33-8BC5-371D3FB5CDDB}" Bitness="always64">
+        <File Id="GameExeFile" Name="sonya-adventures.exe"
+              Source="$(var.StageDir)/sonya-adventures.exe" KeyPath="yes" />
+        <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuDir"
+                  Name="Sonya Adventures"
+                  Description="!(loc.StartMenuGameDescription)"
+                  Target="[INSTALLDIR]sonya-adventures.exe"
+                  WorkingDirectory="INSTALLDIR" Icon="AppIcon" Advertise="no" />
+        <Shortcut Id="StartMenuUninstallShortcut" Directory="ProgramMenuDir"
+                  Name="!(loc.StartMenuUninstall)"
+                  Description="!(loc.StartMenuUninstallDescription)"
+                  Target="[INSTALLDIR]uninstall.exe"
+                  WorkingDirectory="INSTALLDIR" Icon="AppIcon" Advertise="no" />
+        <RemoveFolder Id="RemoveProgramMenuDir" Directory="ProgramMenuDir" On="uninstall" />
+      </Component>
+
+      <Component Id="SidecarExecutable" Directory="INSTALLDIR"
+                 Guid="{A3C60BE0-004B-4A87-9535-FC00FD79DB72}" Bitness="always64">
+        <File Id="SidecarExeFile" Name="sonya-server.exe"
+              Source="$(var.StageDir)/sonya-server.exe" KeyPath="yes" />
+      </Component>
+
+      <!-- The uninstall helper. It is a normal installed file (not an MSI
+           "uninstall shortcut"): ARP removes the product, the helper removes
+           the product via msiexec /x and optionally the user data. -->
+      <Component Id="UninstallerExecutable" Directory="INSTALLDIR"
+                 Guid="{D1E616A2-860D-4FA8-9DA5-27089421F90F}" Bitness="always64">
+        <File Id="UninstallerExeFile" Name="uninstall.exe"
+              Source="$(var.StageDir)/uninstall.exe" KeyPath="yes" />
+      </Component>
+
+      <Component Id="IconFile" Directory="INSTALLDIR"
+                 Guid="{60DE6402-D777-4315-940B-B5EBAE355961}" Bitness="always64">
+        <File Id="IconIcoFile" Name="icon.ico"
+              Source="$(var.StageDir)/icon.ico" KeyPath="yes" />
+      </Component>
+
+<?if $(var.IncludeReadme) = 1 ?>
+      <Component Id="ReadmeFile" Directory="INSTALLDIR"
+                 Guid="{6AF146F7-0A26-45F8-82C9-7E6A805BF6D9}" Bitness="always64">
+        <File Id="ReadmeTxtFile" Name="README.txt"
+              Source="$(var.StageDir)/README.txt" KeyPath="yes" />
+      </Component>
+<?endif ?>
+
+<?if $(var.DesktopShortcut) = 1 ?>
+      <!-- Optional desktop shortcut (build with -d DesktopShortcut=1). The
+           registry value is the component key path; HKCU for per-user and
+           HKLM for per-machine packages. -->
+      <Component Id="DesktopShortcut" Directory="INSTALLDIR"
+                 Guid="{660F03A2-B1D0-4612-9CFD-E5B70C40E3C6}" Bitness="always64">
+        <Shortcut Id="DesktopShortcut" Directory="DesktopFolder"
+                  Name="Sonya Adventures"
+                  Description="!(loc.DesktopShortcutDescription)"
+                  Target="[INSTALLDIR]sonya-adventures.exe"
+                  WorkingDirectory="INSTALLDIR" Icon="AppIcon" Advertise="no" />
+        <RegistryValue Root="$(var.RegistryRoot)" Key="Software\SonyaAdventures\Installer"
+                       Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+<?endif ?>
+
+    </ComponentGroup>
+  </Fragment>
+</Wix>
