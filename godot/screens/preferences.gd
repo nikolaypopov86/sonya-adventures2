@@ -43,6 +43,28 @@ var _network_create_button: Button = null
 var _network_join_button: Button = null
 var _network_hint: Label = null
 var _network_port_field: LineEdit = null
+var _network_context := false
+var _match_running := false
+var _timer_hint_label: Label = null
+var _locked_hint_label: Label = null
+var _reset_button: Button = null
+var _reset_dialog: Control = null
+var _reset_text: Label = null
+var _reset_cancel_button: Button = null
+var _reset_confirm_button: Button = null
+var _reset_dialog_open := false
+
+
+## Configured by App before the screen enters the tree. In network context
+## connection controls, the palette and the timer are locked with an
+## explanation; everything is applied to the running match locally.
+func configure_context(network_context: bool, match_running: bool = false) -> void:
+	_network_context = network_context
+	_match_running = match_running
+
+
+func is_network_context() -> bool:
+	return _network_context
 
 
 func _ready() -> void:
@@ -68,8 +90,11 @@ func _build() -> void:
 	UiKit.add_outline(_title_label, 9, UiKit.CARD)
 	UiKit.add_shadow(_title_label, Vector2(4, 5))
 	add_child(_title_label)
+	var subtitle_text := "Звук, экран и твоя Соня — всё под рукой"
+	if _network_context:
+		subtitle_text = "Сетевая игра: доступны звук, экран и HUD"
 	var subtitle := UiKit.make_label(
-		"Звук, экран и твоя Соня — всё под рукой", 21, UiKit.INK, "semi", HORIZONTAL_ALIGNMENT_LEFT
+		subtitle_text, 21, UiKit.INK, "semi", HORIZONTAL_ALIGNMENT_LEFT
 	)
 	subtitle.name = "Subtitle"
 	subtitle.position = Vector2(158, 112)
@@ -83,11 +108,17 @@ func _build() -> void:
 	var prefs: Dictionary = app.preferences if app != null else {}
 	_build_sound_card(prefs)
 	_build_cat_network_card(prefs)
+	if _network_context:
+		_apply_network_locking()
+	else:
+		_build_reset_dialog()
 
-	_focusables = [
-		_sound_slider, _music_slider, _hud_transparency_slider,
-		_timer_toggle, _fullscreen_toggle, _vsync_toggle, _back_button,
-	]
+	_focusables = [_sound_slider, _music_slider, _hud_transparency_slider]
+	if not _network_context:
+		_focusables.append(_timer_toggle)
+	_focusables.append(_fullscreen_toggle)
+	_focusables.append(_vsync_toggle)
+	_focusables.append(_back_button)
 	_wire_focus()
 	_refresh_palette_ui()
 
@@ -96,16 +127,36 @@ func _build() -> void:
 	_sound_slider.value_changed.connect(func(value: float) -> void: app.set_sound_volume(value))
 	_music_slider.value_changed.connect(func(value: float) -> void: app.set_music_volume(value))
 	_hud_transparency_slider.value_changed.connect(func(value: float) -> void: app.set_hud_transparency(value))
-	_timer_toggle.toggled.connect(func(pressed: bool) -> void: app.set_timer_enabled(pressed))
+	_timer_toggle.toggled.connect(func(pressed: bool) -> void:
+		if not _network_context:
+			app.set_timer_enabled(pressed))
 	_fullscreen_toggle.toggled.connect(func(pressed: bool) -> void: app.apply_fullscreen(pressed))
 	_vsync_toggle.toggled.connect(func(pressed: bool) -> void: app.apply_vsync(pressed))
-	_back_button.pressed.connect(func() -> void: app.open_main_menu())
+	_back_button.pressed.connect(func() -> void: app.close_preferences())
 	_network_create_button.pressed.connect(_on_create_game_pressed)
 	_network_join_button.pressed.connect(_on_join_game_pressed)
 	_network_port_field.text_changed.connect(_on_network_port_changed)
 
 	if not _focusables.is_empty():
 		call_deferred("_safe_grab_focus", _focusables[0])
+
+
+func _apply_network_locking() -> void:
+	if _timer_toggle != null:
+		_timer_toggle.disabled = true
+		_timer_toggle.focus_mode = Control.FOCUS_NONE
+	for id in _palette_order:
+		var palette_button: Button = _palette_buttons.get(id, null)
+		if palette_button != null:
+			palette_button.disabled = true
+			palette_button.focus_mode = Control.FOCUS_NONE
+	for button in [_network_create_button, _network_join_button]:
+		if button != null:
+			button.disabled = true
+			button.focus_mode = Control.FOCUS_NONE
+	if _network_port_field != null:
+		_network_port_field.editable = false
+		_network_port_field.focus_mode = Control.FOCUS_NONE
 
 
 func _build_section_header(
@@ -138,7 +189,7 @@ func _build_sound_card(prefs: Dictionary) -> void:
 
 	var column := VBoxContainer.new()
 	column.name = "PreferencesColumn"
-	column.add_theme_constant_override("separation", 10)
+	column.add_theme_constant_override("separation", 8 if _network_context else 10)
 	card.add_child(column)
 	column.add_child(_build_section_header("sound", UiKit.SUN, UiKit.INK, "Звук и экран", "Настрой громкость и удобство игры"))
 	column.add_child(UiKit.make_divider())
@@ -166,6 +217,15 @@ func _build_sound_card(prefs: Dictionary) -> void:
 	var timer_group := _build_toggle_group("Игра с таймером", bool(prefs.get("timer_enabled", false)), "timer", UiKit.MINT)
 	column.add_child(timer_group["group"])
 	_timer_toggle = timer_group["toggle"]
+	if _network_context:
+		_timer_hint_label = UiKit.make_label(
+			"Таймер выбирает хозяин в лобби до старта — в игре не изменить.",
+			16, UiKit.INK_SOFT, "regular", HORIZONTAL_ALIGNMENT_LEFT
+		)
+		_timer_hint_label.name = "TimerHint"
+		_timer_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_timer_hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		column.add_child(_timer_hint_label)
 
 	var fullscreen_group := _build_toggle_group("Полный экран", bool(prefs.get("fullscreen", true)), "screen", UiKit.SUN)
 	column.add_child(fullscreen_group["group"])
@@ -216,12 +276,26 @@ func _build_cat_network_card(prefs: Dictionary) -> void:
 
 	var column := VBoxContainer.new()
 	column.name = "PreferencesRightColumn"
-	column.add_theme_constant_override("separation", 8)
+	column.add_theme_constant_override("separation", 6 if _network_context else 8)
 	card.add_child(column)
+	var section_subtitle := "Выбери окрас и позови друзей"
+	if _network_context:
+		section_subtitle = "Окрас и подключение недоступны в сетевой игре"
 	column.add_child(_build_section_header(
-		"palette", UiKit.VIOLET, UiKit.WHITE, "Соня и сеть", "Выбери окрас и позови друзей"
+		"palette", UiKit.VIOLET, UiKit.WHITE, "Соня и сеть", section_subtitle
 	))
 	column.add_child(UiKit.make_divider())
+	if _network_context:
+		var locked_text := "Окрас и подключение недоступны в сетевой игре."
+		if _match_running:
+			locked_text = "Матч продолжается — управление кошкой приостановлено, пока открыты настройки. Окрас и подключение недоступны."
+		_locked_hint_label = UiKit.make_label(
+			locked_text, 16, UiKit.INK_SOFT, "semi", HORIZONTAL_ALIGNMENT_LEFT
+		)
+		_locked_hint_label.name = "LockedHint"
+		_locked_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_locked_hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		column.add_child(_locked_hint_label)
 
 	var palette_header := HBoxContainer.new()
 	palette_header.alignment = BoxContainer.ALIGNMENT_BEGIN
@@ -231,7 +305,10 @@ func _build_cat_network_card(prefs: Dictionary) -> void:
 	_palette_label.name = "PaletteLabel"
 	_palette_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	palette_header.add_child(_palette_label)
-	palette_header.add_child(UiKit.make_badge("6 окрасок", "light", "palette", 15))
+	palette_header.add_child(UiKit.make_badge(
+		"недоступно в сети" if _network_context else "6 окрасок",
+		"sun" if _network_context else "light", "palette", 15
+	))
 
 	var palette_row := HBoxContainer.new()
 	palette_row.name = "PaletteRow"
@@ -320,7 +397,9 @@ func _build_cat_network_card(prefs: Dictionary) -> void:
 	hint_icon.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	hint_row.add_child(hint_icon)
 	_network_hint = UiKit.make_label(
-		"Локальная сеть (LAN): 2–4 игрока, порт 45454. Все игроки — одной сборки.",
+		"Порт, «Создать игру» и «Подключиться» недоступны в сетевой игре."
+			if _network_context
+			else "Локальная сеть (LAN): 2–4 игрока, порт 45454. Все игроки — одной сборки.",
 		16, UiKit.INK_SOFT, "regular", HORIZONTAL_ALIGNMENT_LEFT
 	)
 	_network_hint.name = "NetworkHint"
@@ -344,33 +423,196 @@ func _build_cat_network_card(prefs: Dictionary) -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(spacer)
 
-	var note_wrap := CenterContainer.new()
-	note_wrap.name = "PlayfulNoteWrap"
-	note_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_child(note_wrap)
-	var note := UiKit.make_card(22, UiKit.CARD_ALT, UiKit.INK, 3, 18.0, 11.0, Vector2(4.0, 4.0))
-	note.name = "PlayfulNote"
-	note.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	note.rotation = deg_to_rad(-1.2)
-	note.resized.connect(func() -> void: note.pivot_offset = note.size * 0.5)
-	note_wrap.add_child(note)
-	var note_row := HBoxContainer.new()
-	note_row.name = "PlayfulNoteRow"
-	note_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	note_row.add_theme_constant_override("separation", 10)
-	note_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	note.add_child(note_row)
-	var note_icon := UiKit.make_icon_tile("paw", UiKit.SUN, UiKit.INK, 38.0, 12)
-	note_icon.name = "PlayfulNoteIcon"
-	note_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	note_row.add_child(note_icon)
-	var note_label := UiKit.make_label(
-		"Мур-мур! Цвет — по настроению,\nдрузья — по зову!",
-		20, UiKit.INK, "semi", HORIZONTAL_ALIGNMENT_LEFT
+	if _network_context:
+		# In network mode reset is hidden (locked connection/palette/timer);
+		# the decorative note stays, as in the network reference screenshot.
+		var note_wrap := CenterContainer.new()
+		note_wrap.name = "PlayfulNoteWrap"
+		note_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		column.add_child(note_wrap)
+		var note := UiKit.make_card(22, UiKit.CARD_ALT, UiKit.INK, 3, 18.0, 11.0, Vector2(4.0, 4.0))
+		note.name = "PlayfulNote"
+		note.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		note.rotation = deg_to_rad(-1.2)
+		note.resized.connect(func() -> void: note.pivot_offset = note.size * 0.5)
+		note_wrap.add_child(note)
+		var note_row := HBoxContainer.new()
+		note_row.name = "PlayfulNoteRow"
+		note_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		note_row.add_theme_constant_override("separation", 10)
+		note_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		note.add_child(note_row)
+		var note_icon := UiKit.make_icon_tile("paw", UiKit.SUN, UiKit.INK, 38.0, 12)
+		note_icon.name = "PlayfulNoteIcon"
+		note_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		note_row.add_child(note_icon)
+		var note_label := UiKit.make_label(
+			"Мур-мур! Цвет — по настроению,\nдрузья — по зову!",
+			20, UiKit.INK, "semi", HORIZONTAL_ALIGNMENT_LEFT
+		)
+		note_label.name = "PlayfulNoteLabel"
+		note_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		note_row.add_child(note_label)
+	else:
+		_build_reset_row(column)
+
+
+func _build_reset_row(column: VBoxContainer) -> void:
+	var row := HBoxContainer.new()
+	row.name = "ResetRow"
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
+	column.add_child(row)
+	_reset_button = UiKit.make_button("Сбросить настройки", _gameplay, Vector2(260, 52), "secondary", "reset", 18)
+	_reset_button.name = "ResetButton"
+	_reset_button.pressed.connect(_on_reset_pressed)
+	row.add_child(_reset_button)
+	var saved_pill := UiKit.make_pill(
+		"Сохраняются автоматически", "check", UiKit.MINT_PALE, UiKit.INK, 15, 14, 12.0, 7.0, false
 	)
-	note_label.name = "PlayfulNoteLabel"
-	note_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	note_row.add_child(note_label)
+	saved_pill.name = "SettingsSavedPill"
+	row.add_child(saved_pill)
+
+
+func _build_reset_dialog() -> void:
+	_reset_dialog = Control.new()
+	_reset_dialog.name = "ResetDialog"
+	_reset_dialog.visible = false
+	_reset_dialog.mouse_filter = Control.MOUSE_FILTER_STOP
+	_reset_dialog.z_index = 20
+	add_child(_reset_dialog)
+	_reset_dialog.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var scrim := UiKit.make_scrim()
+	scrim.name = "Dimmer"
+	scrim.mouse_filter = Control.MOUSE_FILTER_STOP
+	scrim.gui_input.connect(_on_reset_scrim_input)
+	_reset_dialog.add_child(scrim)
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var center := CenterContainer.new()
+	center.name = "Center"
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_reset_dialog.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var panel := UiKit.make_card(32, UiKit.CARD, UiKit.INK, 5, 36.0, 28.0, Vector2(9.0, 9.0))
+	panel.name = "ResetPanel"
+	panel.custom_minimum_size = Vector2(820, 0.0)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	center.add_child(panel)
+	var column := VBoxContainer.new()
+	column.name = "ResetContent"
+	column.add_theme_constant_override("separation", 14)
+	panel.add_child(column)
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 14)
+	column.add_child(header)
+	header.add_child(UiKit.make_icon_tile("reset", UiKit.CORAL, UiKit.WHITE, 54.0, 18))
+	var title := UiKit.make_label("Сбросить настройки?", 36, UiKit.INK, "bold", HORIZONTAL_ALIGNMENT_LEFT)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	_reset_text = UiKit.make_label(
+		"Громкость, таймер, полноэкранный режим, прозрачность интерфейса, цвет кошки, сетевой порт и сетевое имя вернутся к значениям по умолчанию.\nСохранения партий останутся на месте.",
+		20, UiKit.INK, "regular", HORIZONTAL_ALIGNMENT_LEFT
+	)
+	_reset_text.name = "ResetText"
+	_reset_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(_reset_text)
+	column.add_child(UiKit.make_divider(2.0, UiKit.muted(UiKit.INK, 0.12)))
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_END
+	buttons.add_theme_constant_override("separation", 14)
+	column.add_child(buttons)
+	_reset_cancel_button = UiKit.make_button("Отмена", _gameplay, Vector2(220, 58), "secondary", "close", 22)
+	_reset_cancel_button.name = "CancelResetButton"
+	_reset_cancel_button.pressed.connect(_on_reset_cancel_pressed)
+	buttons.add_child(_reset_cancel_button)
+	_reset_confirm_button = UiKit.make_button("Сбросить", _gameplay, Vector2(230, 58), "danger", "reset", 22)
+	_reset_confirm_button.name = "ConfirmResetButton"
+	_reset_confirm_button.pressed.connect(_on_reset_confirm_pressed)
+	buttons.add_child(_reset_confirm_button)
+	_wire_reset_dialog_focus()
+
+
+func _wire_reset_dialog_focus() -> void:
+	for button in [_reset_cancel_button, _reset_confirm_button]:
+		if button == null:
+			continue
+		var other: Button = _reset_confirm_button if button == _reset_cancel_button else _reset_cancel_button
+		if other == null:
+			continue
+		button.focus_next = button.get_path_to(other)
+		button.focus_previous = button.get_path_to(other)
+		for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
+			button.set_focus_neighbor(side, button.get_path_to(other))
+
+
+func _on_reset_pressed() -> void:
+	if _network_context or _reset_dialog_open or _reset_dialog == null:
+		return
+	_reset_dialog.visible = true
+	_reset_dialog_open = true
+	call_deferred("_focus_reset_cancel")
+
+
+func _focus_reset_cancel() -> void:
+	if _reset_dialog_open and _reset_cancel_button != null and is_instance_valid(_reset_cancel_button):
+		_reset_cancel_button.grab_focus()
+
+
+func _on_reset_scrim_input(event: InputEvent) -> void:
+	if not _reset_dialog_open or not (event is InputEventMouseButton):
+		return
+	var mouse := event as InputEventMouseButton
+	if mouse.pressed and mouse.button_index == MOUSE_BUTTON_LEFT:
+		_close_reset_dialog(true)
+
+
+func _on_reset_cancel_pressed() -> void:
+	if not _reset_dialog_open:
+		return
+	_close_reset_dialog(true)
+
+
+func _on_reset_confirm_pressed() -> void:
+	if not _reset_dialog_open or app == null:
+		return
+	if not app.has_method("reset_preferences"):
+		return
+	if not bool(app.reset_preferences()):
+		return
+	_close_reset_dialog(true)
+	_apply_preferences_to_controls()
+
+
+func _close_reset_dialog(restore_focus: bool) -> void:
+	if not _reset_dialog_open:
+		return
+	_reset_dialog_open = false
+	if _reset_dialog != null:
+		_reset_dialog.visible = false
+	if restore_focus and _reset_button != null and is_instance_valid(_reset_button) \
+			and _reset_button.is_inside_tree() and _reset_button.is_visible_in_tree():
+		_reset_button.grab_focus()
+
+
+func _apply_preferences_to_controls() -> void:
+	if app == null:
+		return
+	var prefs: Dictionary = app.preferences
+	_sound_slider.value = clampf(float(prefs.get("sound_volume", 1.0)), 0.0, 1.0)
+	_music_slider.value = clampf(float(prefs.get("music_volume", 1.0)), 0.0, 1.0)
+	_hud_transparency_slider.value = clampf(float(prefs.get("hud_transparency", 0.1)), 0.0, 1.0)
+	_fullscreen_toggle.button_pressed = bool(prefs.get("fullscreen", true))
+	_vsync_toggle.button_pressed = bool(prefs.get("vsync", true))
+	if not _network_context:
+		_timer_toggle.button_pressed = bool(prefs.get("timer_enabled", false))
+	_selected_palette = _initial_palette(prefs)
+	_refresh_palette_ui()
+	var port := int(prefs.get("network_port", 45454))
+	if _network_port_field != null and _network_port_field.text != str(port):
+		_network_port_field.text = str(port)
 
 
 func _load_palette_entries(gameplay: Dictionary) -> Array:
@@ -427,6 +669,8 @@ func _palette_title(id: String) -> String:
 
 
 func _select_palette(id: String) -> void:
+	if _network_context:
+		return
 	if not _palette_buttons.has(id):
 		return
 	if app != null and app.has_method("set_cat_palette"):
@@ -524,11 +768,14 @@ func _wire_focus() -> void:
 		node.set_focus_neighbor(SIDE_TOP, node.get_path_to(prev_node))
 		node.set_focus_neighbor(SIDE_BOTTOM, node.get_path_to(next_node))
 	var right_chain: Array = []
-	for id in _palette_order:
-		right_chain.append(_palette_buttons[id])
-	right_chain.append(_network_create_button)
-	right_chain.append(_network_join_button)
-	right_chain.append(_network_port_field)
+	if not _network_context:
+		for id in _palette_order:
+			right_chain.append(_palette_buttons[id])
+		right_chain.append(_network_create_button)
+		right_chain.append(_network_join_button)
+		right_chain.append(_network_port_field)
+		if _reset_button != null:
+			right_chain.append(_reset_button)
 	var rcount := right_chain.size()
 	if rcount > 0:
 		for i in rcount:
@@ -543,6 +790,8 @@ func _wire_focus() -> void:
 
 
 func _on_network_port_changed(text: String) -> void:
+	if _network_context:
+		return
 	var trimmed := text.strip_edges()
 	if not trimmed.is_valid_int():
 		return
@@ -550,15 +799,22 @@ func _on_network_port_changed(text: String) -> void:
 	if port < 1 or port > 65535:
 		return
 	if app != null:
-		app.preferences["network_port"] = port
+		if app.has_method("set_network_port"):
+			app.set_network_port(port)
+		else:
+			app.preferences["network_port"] = port
 
 
 func _on_create_game_pressed() -> void:
+	if _network_context:
+		return
 	if app != null and app.has_method("request_network_create"):
 		app.request_network_create()
 
 
 func _on_join_game_pressed() -> void:
+	if _network_context:
+		return
 	if app != null and app.has_method("request_network_join"):
 		app.request_network_join()
 
@@ -566,8 +822,11 @@ func _on_join_game_pressed() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
+		if _reset_dialog_open:
+			_close_reset_dialog(true)
+			return
 		if app != null:
-			app.open_main_menu()
+			app.close_preferences()
 
 
 func get_sound_slider() -> HSlider:
@@ -643,6 +902,38 @@ func get_network_join_button() -> Button:
 
 func get_network_port_field() -> LineEdit:
 	return _network_port_field
+
+
+func get_timer_hint_label() -> Label:
+	return _timer_hint_label
+
+
+func get_locked_hint_label() -> Label:
+	return _locked_hint_label
+
+
+func get_reset_button() -> Button:
+	return _reset_button
+
+
+func is_reset_dialog_open() -> bool:
+	return _reset_dialog_open
+
+
+func get_reset_dialog() -> Control:
+	return _reset_dialog
+
+
+func get_reset_text() -> String:
+	return _reset_text.text if _reset_text != null else ""
+
+
+func get_reset_cancel_button() -> Button:
+	return _reset_cancel_button
+
+
+func get_reset_confirm_button() -> Button:
+	return _reset_confirm_button
 
 
 func _safe_grab_focus(control: Control) -> void:

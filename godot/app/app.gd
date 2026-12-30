@@ -29,9 +29,11 @@ const SaveStoreScript := preload("res://saves/save_store.gd")
 const SaveRecordScript := preload("res://saves/save_record.gd")
 const SoloRunScript := preload("res://saves/solo_run.gd")
 const StartFrameRendererScript := preload("res://saves/start_frame_renderer.gd")
+const SettingsStoreScript := preload("res://app/settings_store.gd")
 
 const UI_LAYER := 20
 const SNAPSHOT_INTERVAL := 0.1
+const SETTINGS_SAVE_DELAY := 0.4
 const DEFAULT_HUD_TRANSPARENCY := 0.1
 const MIN_HUD_PANEL_OPACITY := 0.2
 
@@ -44,6 +46,7 @@ var preferences: Dictionary = {}
 var supervisor = null         # ProcessSupervisor
 var network_flow = null       # NetworkFlow (LAN host/guest), created on demand
 var save_store = null         # SaveStore
+var settings_store = null     # SettingsStore
 var frame_renderer = null     # StartFrameRenderer (replaceable in tests)
 
 var active_world: Node:
@@ -73,6 +76,7 @@ var _snapshot_accum: float = 0.0
 var _shutdown_done: bool = false
 var _last_error_message: String = ""
 var _network_game_active: bool = false
+var _preferences_origin: String = "menu"
 var _network_confirm_dialog: ConfirmationDialog = null
 var _network_confirm_action: Callable = Callable()
 var _player_name_dialog = null
@@ -84,6 +88,10 @@ var _pending_terminal_records: Dictionary = {}
 var _last_save_error := ""
 var _quit_in_progress := false
 var _content_fingerprint_cache := ""
+var _settings_timer: Timer = null
+var _settings_dirty := false
+var _loading_preferences := false
+var _last_settings_error := ""
 
 
 func _ready() -> void:
@@ -91,9 +99,19 @@ func _ready() -> void:
 	catalog = ContentCatalogScript.new()
 	_manifest = catalog.load_manifest()
 	_gameplay = catalog.load_gameplay()
-	preferences = _default_preferences()
+	var defaults := _default_preferences()
 	var save_dir := OS.get_environment("SONYA_SAVE_DIR")
-	save_store = SaveStoreScript.new(save_dir if save_dir != "" else "user://saves")
+	var save_root := save_dir if save_dir != "" else "user://saves"
+	save_store = SaveStoreScript.new(save_root)
+	settings_store = SettingsStoreScript.new(_resolve_settings_path(save_root))
+	_settings_timer = Timer.new()
+	_settings_timer.name = "SettingsSaveTimer"
+	_settings_timer.one_shot = true
+	_settings_timer.wait_time = SETTINGS_SAVE_DELAY
+	_settings_timer.timeout.connect(_on_settings_save_timeout)
+	add_child(_settings_timer)
+	_loading_preferences = true
+	preferences = _load_preferences(defaults)
 	frame_renderer = StartFrameRendererScript.new()
 	frame_renderer.name = "StartFrameRenderer"
 	add_child(frame_renderer)
@@ -120,6 +138,7 @@ func _ready() -> void:
 
 	apply_fullscreen(bool(preferences.get("fullscreen", true)))
 	apply_vsync(bool(preferences.get("vsync", true)))
+	_loading_preferences = false
 	# Closing the window must save first instead of letting SceneTree quit
 	# immediately. quit_game() and _exit_tree() are idempotent with this path.
 	get_tree().auto_accept_quit = false
@@ -134,6 +153,8 @@ func _notification(what: int) -> void:
 func _exit_tree() -> void:
 	if audio != null and is_instance_valid(audio):
 		audio.stop_music()
+	if settings_store != null:
+		flush_preferences()
 	_flush_active_solo_run("exit_tree")
 	_shutdown_transport()
 
@@ -308,6 +329,7 @@ func _quit_after_save() -> void:
 	if _quit_in_progress:
 		return
 	_quit_in_progress = true
+	flush_preferences()
 	_flush_active_solo_run("quit")
 	_solo_run = null
 	audio.stop_music()
@@ -347,9 +369,42 @@ func continue_game() -> void:
 
 
 func open_preferences() -> void:
-	if _active_world != null:
+	if _active_world != null or _network_game_active:
 		return
 	_show_preferences_screen()
+
+
+## Opens Settings from the network pause/leave window without ending the LAN
+## match. Only phases with a stable overlay are accepted: the host may open
+## them from the shared pause, the guest also from the local leave dialog
+## while the match keeps running.
+func open_network_preferences() -> bool:
+	if not _network_game_active or network_flow == null or not is_instance_valid(network_flow):
+		return false
+	if _current_screen_kind != "network_pause":
+		return false
+	var phase: String = network_flow.get_phase()
+	var is_host: bool = str(network_flow.get_mode()) == "host"
+	if is_host:
+		if phase != "PAUSED":
+			return false
+	elif not (phase in ["PAUSED", "RUNNING"]):
+		return false
+	_preferences_origin = "network"
+	_show_preferences_screen(true, phase == "RUNNING")
+	_sync_network_input_gate()
+	return true
+
+
+## Single back/cancel route for PreferencesScreen: menu origin keeps the old
+## behaviour, network origin returns to the network overlay by current phase.
+func close_preferences() -> void:
+	if _current_screen_kind != "preferences":
+		return
+	if _preferences_origin == "network":
+		_return_from_network_preferences()
+	else:
+		open_main_menu()
 
 
 func open_main_menu() -> void:
@@ -500,12 +555,142 @@ func _level_exists(level_number: int) -> bool:
 	return false
 
 
+func _resolve_settings_path(save_root: String) -> String:
+	var override := OS.get_environment("SONYA_SETTINGS_PATH")
+	if override != "":
+		return override
+	var root := save_root
+	while root.length() > 1 and (root.ends_with("/") or root.ends_with("\\")):
+		root = root.substr(0, root.length() - 1)
+	var parent := root.get_base_dir()
+	if parent == "":
+		return "settings.json"
+	return parent.path_join("settings.json")
+
+
+func _load_preferences(defaults: Dictionary) -> Dictionary:
+	var loaded: Dictionary = settings_store.load_raw(defaults)
+	for warning in loaded.get("warnings", []):
+		push_warning("Sonya settings: " + str(warning))
+	var error := str(loaded.get("error", ""))
+	if error != "":
+		push_warning("Sonya settings: " + error)
+	var out: Dictionary = defaults.duplicate(true)
+	var data: Dictionary = loaded.get("data", {})
+	for key in SettingsStoreScript.PERSISTED_KEYS:
+		if data.has(key):
+			out[key] = data[key]
+	if not _is_valid_palette(str(out.get("cat_palette", "orange"))):
+		out["cat_palette"] = str(defaults.get("cat_palette", "orange"))
+	var raw_name := str(out.get("player_name", ""))
+	if raw_name == "":
+		out["player_name"] = ""
+	else:
+		var checked: Dictionary = PlayerName.validate(raw_name)
+		if bool(checked.get("ok", false)):
+			out["player_name"] = str(checked.get("name", ""))
+		else:
+			out["player_name"] = str(defaults.get("player_name", ""))
+	return out
+
+
+func get_settings_path() -> String:
+	return settings_store.path if settings_store != null else ""
+
+
+func get_settings_save_error() -> String:
+	return _last_settings_error
+
+
+func _on_settings_save_timeout() -> void:
+	if not _settings_dirty:
+		return
+	flush_preferences()
+
+
+func _mark_preferences_dirty() -> void:
+	if _loading_preferences:
+		return
+	_settings_dirty = true
+	if _settings_timer != null:
+		_settings_timer.start()
+
+
+## Synchronously writes the current settings. Called by debounce, reset, and
+## all normal application-exit paths before the sidecar/transport stops.
+func flush_preferences() -> bool:
+	if _settings_timer != null:
+		_settings_timer.stop()
+	if settings_store == null:
+		_settings_dirty = true
+		_last_settings_error = "settings store is not available"
+		return false
+	var result: Dictionary = settings_store.save(preferences)
+	if bool(result.get("ok", false)):
+		_settings_dirty = false
+		_last_settings_error = ""
+		return true
+	_settings_dirty = true
+	_last_settings_error = str(result.get("error", "unknown error"))
+	push_warning("Sonya settings: cannot save settings: " + _last_settings_error)
+	return false
+
+
+func set_network_port(port: int) -> bool:
+	if port < 1 or port > 65535:
+		return false
+	if int(preferences.get("network_port", 45454)) == port:
+		return true
+	preferences["network_port"] = port
+	_mark_preferences_dirty()
+	return true
+
+
+func set_player_name(name: String) -> bool:
+	var result: Dictionary = PlayerName.validate(name)
+	if not bool(result.get("ok", false)):
+		return false
+	var normalized := str(result.get("name", ""))
+	if str(preferences.get("player_name", "")) == normalized:
+		return true
+	preferences["player_name"] = normalized
+	_mark_preferences_dirty()
+	return true
+
+
+## Resets all persisted settings, applies them through the normal setters and
+## writes the file immediately. Locked down inside an active LAN match so it
+## can never change connection/palette/timer of the running session.
+func reset_preferences() -> bool:
+	if _network_game_active:
+		return false
+	var defaults := _default_preferences()
+	preferences = defaults.duplicate(true)
+	_loading_preferences = true
+	apply_fullscreen(bool(preferences.get("fullscreen", true)))
+	apply_vsync(bool(preferences.get("vsync", true)))
+	set_sound_volume(float(preferences.get("sound_volume", 1.0)))
+	set_music_volume(float(preferences.get("music_volume", 1.0)))
+	set_hud_transparency(float(preferences.get("hud_transparency", DEFAULT_HUD_TRANSPARENCY)))
+	set_timer_enabled(bool(preferences.get("timer_enabled", false)))
+	set_cat_palette(str(preferences.get("cat_palette", "orange")))
+	_loading_preferences = false
+	_settings_dirty = true
+	flush_preferences()
+	return true
+
+
 func quit_game() -> void:
 	_quit_after_save()
 
 
 func set_timer_enabled(enabled: bool) -> void:
+	if _network_game_active:
+		return
+	var changed := bool(preferences.get("timer_enabled", false)) != enabled
 	preferences["timer_enabled"] = enabled
+	if changed:
+		_mark_preferences_dirty()
 	if session_client == null or not session_client.has_session():
 		return
 	if not (_last_status in ["waiting_level", "running", "paused"]):
@@ -522,16 +707,22 @@ func set_timer_enabled(enabled: bool) -> void:
 
 func set_sound_volume(v: float) -> void:
 	var value := clampf(v, 0.0, 1.0)
+	var changed := absf(float(preferences.get("sound_volume", 1.0)) - value) > 0.000001
 	preferences["sound_volume"] = value
 	if audio != null:
 		audio.set_sound_volume(value)
+	if changed:
+		_mark_preferences_dirty()
 
 
 func set_music_volume(v: float) -> void:
 	var value := clampf(v, 0.0, 1.0)
+	var changed := absf(float(preferences.get("music_volume", 1.0)) - value) > 0.000001
 	preferences["music_volume"] = value
 	if audio != null:
 		audio.set_music_volume(value)
+	if changed:
+		_mark_preferences_dirty()
 
 
 ## HUD panel transparency is a real preference (0 = opaque, 1 = max
@@ -546,8 +737,12 @@ func hud_panel_opacity() -> float:
 
 
 func set_hud_transparency(v: float) -> void:
-	preferences["hud_transparency"] = clampf(v, 0.0, 1.0)
+	var value := clampf(v, 0.0, 1.0)
+	var changed := absf(float(preferences.get("hud_transparency", DEFAULT_HUD_TRANSPARENCY)) - value) > 0.000001
+	preferences["hud_transparency"] = value
 	_apply_hud_opacity()
+	if changed:
+		_mark_preferences_dirty()
 
 
 func _apply_hud_opacity() -> void:
@@ -571,7 +766,10 @@ func set_cat_palette(id: String) -> void:
 	var wanted := id
 	if not _is_valid_palette(wanted):
 		wanted = "orange"
+	var changed := str(preferences.get("cat_palette", "")) != wanted
 	preferences["cat_palette"] = wanted
+	if changed:
+		_mark_preferences_dirty()
 
 
 func _is_valid_palette(id: String) -> bool:
@@ -588,7 +786,10 @@ func _is_valid_palette(id: String) -> bool:
 
 
 func apply_fullscreen(enabled: bool) -> void:
+	var changed := bool(preferences.get("fullscreen", true)) != enabled
 	preferences["fullscreen"] = enabled
+	if changed:
+		_mark_preferences_dirty()
 	if DisplayServer.get_name() == "headless":
 		return
 	if enabled:
@@ -599,7 +800,10 @@ func apply_fullscreen(enabled: bool) -> void:
 
 
 func apply_vsync(enabled: bool) -> void:
+	var changed := bool(preferences.get("vsync", true)) != enabled
 	preferences["vsync"] = enabled
+	if changed:
+		_mark_preferences_dirty()
 	if DisplayServer.get_name() == "headless":
 		return
 	if enabled:
@@ -987,6 +1191,17 @@ func _build_ui_layer() -> void:
 	_screen_host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
+func _sync_network_input_gate() -> void:
+	if input_router == null or not input_router.has_method("set_blocked"):
+		return
+	var blocked: bool = _network_game_active and (
+		_current_screen_kind == "network_pause"
+		or (_current_screen_kind == "preferences" and _preferences_origin == "network")
+	)
+	if input_router.is_blocked() != blocked:
+		input_router.set_blocked(blocked)
+
+
 func _replace_ui_screen(screen: Control, kind: String) -> void:
 	_close_player_name_dialog(false)
 	if _current_screen != null and is_instance_valid(_current_screen):
@@ -995,10 +1210,13 @@ func _replace_ui_screen(screen: Control, kind: String) -> void:
 		_current_screen.queue_free()
 	_current_screen = screen
 	_current_screen_kind = kind
+	if kind != "preferences":
+		_preferences_origin = "menu"
 	_overlay_active = kind == "error"
 	_error_overlay = screen if kind == "error" else null
 	_screen_host.add_child(screen)
 	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_sync_network_input_gate()
 
 
 func _clear_ui_screen() -> void:
@@ -1011,6 +1229,8 @@ func _clear_ui_screen() -> void:
 	_current_screen_kind = ""
 	_error_overlay = null
 	_overlay_active = false
+	_preferences_origin = "menu"
+	_sync_network_input_gate()
 
 
 func _show_main_menu(focus_text: String = "") -> void:
@@ -1025,12 +1245,41 @@ func _show_main_menu(focus_text: String = "") -> void:
 		menu.focus_button(focus_text)
 
 
-func _show_preferences_screen() -> void:
-	audio.stop_music()
+func _show_preferences_screen(network_context: bool = false, match_running: bool = false) -> void:
+	if not network_context:
+		audio.stop_music()
 	input_router.reset()
 	var screen = PreferencesScreen.new()
 	screen.app = self
+	screen.configure_context(network_context, match_running)
+	_preferences_origin = "network" if network_context else "menu"
 	_replace_ui_screen(screen, "preferences")
+
+
+## Returns from network Settings by the *current* flow phase, never by a
+## remembered overlay snapshot. This never sends pause/resume/leave commands.
+func _return_from_network_preferences() -> void:
+	if network_flow == null or not is_instance_valid(network_flow) or not _network_game_active:
+		_show_main_menu()
+		return
+	var phase: String = network_flow.get_phase()
+	var is_host: bool = str(network_flow.get_mode()) == "host"
+	match phase:
+		"PAUSED":
+			_show_network_pause(true)
+		"RUNNING":
+			if is_host:
+				_clear_ui_screen()
+			else:
+				_show_network_pause(false)
+		"STARTING", "LOADING_NEXT":
+			_clear_ui_screen()
+		"LOBBY":
+			_show_lobby_screen()
+		"FINISHING", "CLOSED":
+			_show_main_menu()
+		_:
+			_clear_ui_screen()
 
 
 func _show_save_select_screen() -> void:
@@ -1301,7 +1550,7 @@ func _on_player_name_submitted(name: String) -> void:
 	if start_solo:
 		start_new_solo_game(normalized)
 		return
-	preferences["player_name"] = normalized
+	set_player_name(normalized)
 	if mode == "create" or mode == "join":
 		_open_network_mode(mode, normalized)
 	elif callback.is_valid():
@@ -1339,7 +1588,7 @@ func _open_network_mode(mode: String, player_name: String = "") -> void:
 		_prompt_network_mode_name(mode)
 		return
 	var normalized_name := str(name_result.get("name", ""))
-	preferences["player_name"] = normalized_name
+	set_player_name(normalized_name)
 	_prepare_for_network_mode()
 	_clear_ui_screen()
 	_ensure_network_flow()
@@ -1418,6 +1667,7 @@ func _cleanup_network_flow() -> void:
 		network_flow = null
 	_network_game_active = false
 	_dispose_game_screen()
+	_sync_network_input_gate()
 
 
 func _show_lobby_screen() -> void:
@@ -1449,6 +1699,7 @@ func _on_network_lobby_changed(state: Dictionary) -> void:
 	# loading world and the pause/leave overlay, then show the lobby again.
 	if network_flow.get_phase() == "LOBBY":
 		_network_game_active = false
+		_sync_network_input_gate()
 		if _game_screen != null and is_instance_valid(_game_screen):
 			_game_screen.detach_world()
 		_dispose_game_screen()
@@ -1473,20 +1724,29 @@ func _on_network_world_ready(world, _level: int) -> void:
 	if world == null or not is_instance_valid(world):
 		return
 	_network_game_active = true
-	_clear_ui_screen()
+	# A guest may be in Settings while the others finish the level: keep the
+	# overlay, mount the new world underneath and keep gameplay input blocked.
+	var keep_overlay: bool = _current_screen_kind == "preferences" \
+		and _preferences_origin == "network"
+	if not keep_overlay:
+		_clear_ui_screen()
 	_ensure_game_screen()
 	_game_screen.attach_world(world)
 	audio.play_music()
+	_sync_network_input_gate()
 
 
 func _on_network_match_running() -> void:
 	_network_game_active = true
 	if _current_screen_kind == "lobby" or _current_screen_kind == "network_join":
 		_clear_ui_screen()
+	_sync_network_input_gate()
 
 
 func _on_network_paused() -> void:
 	if not _network_game_active or network_flow == null:
+		return
+	if _current_screen_kind == "preferences" and _preferences_origin == "network":
 		return
 	_show_network_pause(true)
 
@@ -1500,9 +1760,11 @@ func _show_network_pause(guest_paused: bool = true) -> void:
 	if network_flow == null:
 		return
 	var is_host: bool = str(network_flow.get_mode()) == "host"
+	var phase: String = network_flow.get_phase()
+	var can_open_settings: bool = phase == "PAUSED" or (phase == "RUNNING" and not is_host)
 	var screen = NetworkPauseScreen.new()
 	screen.app = self
-	screen.configure(network_flow, is_host, guest_paused)
+	screen.configure(network_flow, is_host, guest_paused, can_open_settings)
 	_replace_ui_screen(screen, "network_pause")
 
 
@@ -1535,6 +1797,7 @@ func network_pause_leave() -> void:
 
 func _on_network_result(kind: String, reason: String, players: Array) -> void:
 	_network_game_active = false
+	_sync_network_input_gate()
 	audio.stop_music()
 	input_router.reset()
 	var heading := ""
@@ -1602,12 +1865,18 @@ func _on_network_flow_closed(_reason: String) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _network_game_active or network_flow == null:
 		return
+	if _current_screen_kind == "preferences":
+		# PreferencesScreen handles Esc/Back itself and returns via
+		# App.close_preferences(); do not turn it into a network pause/leave.
+		return
 	if event.is_action_pressed("back") or event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		_on_network_back_requested()
 
 
 func _on_network_back_requested() -> void:
+	if _current_screen_kind == "preferences":
+		return
 	var phase: String = network_flow.get_phase() if network_flow != null else "CLOSED"
 	var is_host: bool = network_flow != null and str(network_flow.get_mode()) == "host"
 	if is_host:

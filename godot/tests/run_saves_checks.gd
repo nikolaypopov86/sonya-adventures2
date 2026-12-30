@@ -356,6 +356,12 @@ func _files_in(path: String) -> Array:
 
 
 func _new_app(save_dir: String, clock: TestClock) -> Array:
+	var settings_path := OS.get_environment("SONYA_SETTINGS_PATH")
+	if settings_path != "":
+		for suffix in ["", ".bak", ".tmp"]:
+			var candidate: String = settings_path + str(suffix)
+			if FileAccess.file_exists(candidate):
+				DirAccess.remove_absolute(candidate)
 	var scene: PackedScene = load("res://main.tscn")
 	var app = scene.instantiate()
 	root.add_child(app)

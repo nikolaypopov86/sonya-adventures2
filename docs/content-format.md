@@ -1,6 +1,6 @@
 # Контентный формат v1 (Tiled → Godot / Go)
 
-**Актуально для версии приложения 0.6.0.**
+**Актуально для версии приложения 0.8.0.**
 
 Статус: **зафиксирован** (Phase 1). Один и тот же формат читают Go (`internal/content`)
 и Godot (`godot/app/content_catalog.gd`, `godot/world/level_loader.gd`).
@@ -71,7 +71,7 @@
   "schema": 1,
   "content_version": "1",
   "content_fingerprint": "<64 hex sha256>",
-  "app_build_id": "0.6.0+protocol.3+cea9def"
+  "app_build_id": "0.8.0+protocol.3+cea9def"
 }
 ```
 
@@ -85,7 +85,7 @@
   fingerprint.
 * `app_build_id` = `<AppVersion>+protocol.<ProtocolVersion>+<commit>` из
   `internal/buildinfo` и `source.commit` (для текущего контента —
-  `0.6.0+protocol.3+cea9def`). Хеш платформенного бинарника не входит, поэтому
+  `0.8.0+protocol.3+cea9def`). Хеш платформенного бинарника не входит, поэтому
   Windows/Linux/macOS одной поставки совпадают.
 * Копия пишется в `internal/content/embedded/build_info.json` (go:embed;
   `content.EmbeddedBuildInfo()`), её же отдаёт `hello` v3 sidecar. `sonya-convert -check`

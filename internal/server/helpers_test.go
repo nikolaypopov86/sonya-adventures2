@@ -81,7 +81,7 @@ func linearManifest(count int) *memManifest {
 }
 
 func testOptions(manifest game.Manifest) Options {
-	return Options{Manifest: manifest, Rules: testRules(), Version: "0.6.0"}
+	return Options{Manifest: manifest, Rules: testRules(), Version: "0.8.0"}
 }
 
 func newTestService(manifest game.Manifest) *Service {

@@ -1,6 +1,6 @@
 # Runbook: запуск, сборка, проверки и диагностика
 
-**Актуально для версии приложения 0.6.0.**
+**Актуально для версии приложения 0.8.0.**
 
 ## 1. Окружение
 
@@ -32,8 +32,18 @@ godot --path godot
 * «Прозрачность интерфейса» в «Настройках» (0/10…10/10) меняет только альфу фона
   верхних плашек HUD, панели команды LAN и рамки миникарты:
   `1 − 0.8 × значение` (1.0…0.2; 1/10 → 0.92). Текст, иконки, акценты и рамки
-  не зависят от настройки; значение живёт до выхода игры и сразу применяется
+  не зависят от настройки; значение сохраняется в файле настроек и сразу применяется
   к приостановленной партии.
+* Настройки приложения лежат в `user://settings.json` рядом с папкой `user://saves/`
+  (на macOS — `~/Library/Application Support/Godot/app_userdata/Приключения кошки Сони/settings.json`).
+  Файл читается при запуске до первого кадра и `AudioService`,
+  пишется через 400 мс после изменения и обязательно при штатном выходе; замена
+  атомарная (`.tmp`/`.bak` в той же папке). `SONYA_SAVE_DIR=/path/saves` переносит
+  настройки в соседний `/path/settings.json`, а `SONYA_SETTINGS_PATH=/path/settings.json`
+  задаёт точный файл и имеет приоритет. Сбросить настройки можно кнопкой
+  «Сбросить настройки» с подтверждением в «Настройках» (в активном LAN-матче кнопка
+  скрыта) или удалением `settings.json` при закрытой игре; сохранения партий при этом
+  не затрагиваются.
 * Логи sidecar пишутся в stderr (stdout занят протоколом). В окне терминала Godot и
   sidecar выводятся вместе; при запуске двойным кликом диагностика — в экране ошибки
   Godot.
@@ -46,7 +56,7 @@ bash tools/test.sh
 
 Порядок: `gofmt -l` → `go vet ./...` → `go test -race ./...` →
 `go run ./cmd/sonya-convert -check` → `tools/build-server.sh` → `godot --headless --import`
-→ `run_ui_kit_checks.gd`, `run_saves_checks.gd`, `run_core_checks.gd`, `run_world_checks.gd`,
+→ `run_ui_kit_checks.gd`, `run_saves_checks.gd`, `run_settings_checks.gd`, `run_core_checks.gd`, `run_world_checks.gd`,
 `run_net_checks.gd`, `run_rules_checks.gd`, `run_multiplayer_checks.gd`, `run_lan_e2e_checks.gd`,
 `run_lan_23levels_checks.gd`, `run_all.gd` (фактический список — в цикле
 `tools/test.sh`; новые наборы подхватываются, если файл есть).
@@ -59,6 +69,7 @@ go run ./cmd/sonya-convert -check
 godot --headless --path godot --script res://tests/run_ui_kit_checks.gd
 godot --headless --path godot --script res://tests/run_core_checks.gd
 godot --headless --path godot --script res://tests/run_saves_checks.gd
+godot --headless --path godot --script res://tests/run_settings_checks.gd
 godot --headless --path godot --script res://tests/run_world_checks.gd
 godot --headless --path godot --script res://tests/run_net_checks.gd
 godot --headless --path godot --script res://tests/run_rules_checks.gd
@@ -66,13 +77,17 @@ godot --headless --path godot --script res://tests/run_multiplayer_checks.gd
 godot --headless --path godot --script res://tests/run_lan_e2e_checks.gd
 godot --headless --path godot --script res://tests/run_lan_23levels_checks.gd
 godot --headless --path godot --script res://tests/run_all.gd
-# скриншоты (нужен дисплей; 21 эталон 1440×960, «до» — в docs/screenshots/baseline/):
+# скриншоты (нужен дисплей; 23 эталона 1440×960, «до» — в docs/screenshots/baseline/):
 godot --windowed --resolution 1440x960 --path godot --script res://tests/capture_screens.gd
 ```
 
-Ориентиры на момент последней проверки: UI kit 74/0, saves 185/0, core 251/0,
-world 1217 assertions/0, net 317/0, rules 1082/0, multiplayer (сессия+мир+UI+бюджеты)
-1105/0, LAN e2e 96/0, LAN 23 уровня 225/0, integration 74/0;
+При прямом запуске наборов, создающих `App`, задавайте отдельные временные пути
+`SONYA_SAVE_DIR` и `SONYA_SETTINGS_PATH` (как это делает `tools/test.sh`), чтобы не
+затронуть реальные `user://saves` и `user://settings.json` разработчика.
+
+Ориентиры на момент последней проверки: UI kit 76/0, saves 185/0, settings 125/0,
+core 259/0, world 1217 assertions/0, net 403/0, rules 1082/0, multiplayer
+(сессия+мир+UI+бюджеты) 1181/0, LAN e2e 181/0, LAN 23 уровня 226/0, integration 74/0;
 Go-тесты — `ok` по всем пакетам (`internal/game` включает кооператив и 23 уровня).
 Точные числа растут вместе с тестами — смотрите итоговую строку каждого набора. В логах
 допустимы ERROR от намеренных `push_error` негативных тестов (`ContentCatalog: cannot
@@ -87,7 +102,7 @@ load level 999`, `GameWorld: ... build failed`), одно сообщение д�
 `../ui.md`): токены, контраст, компоненты и галерея описаны в
 [ui-stickerbook.md](ui-stickerbook.md). `run_ui_kit_checks.gd` проверяет палитру и
 WCAG-пары, шрифты, сгенерированные текстуры, стикер-компоненты, шесть палитр кошки,
-вписывание итогов для четырёх игроков и размеры всех 21 PNG. При изменении интерфейса
+вписывание итогов для четырёх игроков и размеры всех 23 PNG. При изменении интерфейса
 сначала переснимите эталоны `capture_screens.gd`, затем запускайте UI kit и полный
 `tools/test.sh`. На HiDPI-машине скрипт съёмки сам приводит кадр к 1440×960; прежние
 скриншоты сохранены в `docs/screenshots/baseline/` для сравнения «до/после».
@@ -152,8 +167,8 @@ SONYA_VERSION=0.3.0 ./build.sh
 Запуск пакета:
 
 ```bash
-build/sonya-adventures-0.6.0-macos-arm64/run.command   # macOS, двойной клик
-build/sonya-adventures-0.6.0-macos-arm64/run.sh        # любой Unix / Git Bash
+build/sonya-adventures-0.8.0-macos-arm64/run.command   # macOS, двойной клик
+build/sonya-adventures-0.8.0-macos-arm64/run.sh        # любой Unix / Git Bash
 build\sonya-adventures-...-windows-x86_64\run.bat      # Windows
 ```
 
@@ -162,7 +177,7 @@ build\sonya-adventures-...-windows-x86_64\run.bat      # Windows
 переносить целиком (в том числе в путь с пробелами). Проверка пакета вручную:
 
 ```bash
-cd build/sonya-adventures-0.6.0-macos-arm64
+cd build/sonya-adventures-0.8.0-macos-arm64
 ./run.sh --headless --script res://checks/pack_check.gd   # PACK CHECK OK
 ./run.sh --windowed --resolution 1440x960                 # обычный запуск
 ```
@@ -241,8 +256,9 @@ Sidecar можно запустить без Godot:
   `127.0.0.1` с DTLS + identity-сервер/клиент и UDP discovery на localhost),
   `run_multiplayer_checks.gd` (Loopback с
   потерями/джиттером/задержкой, мир, экраны и замеры бюджета), `run_lan_e2e_checks.gd`
-  (два App, реальный DTLS/ENet и Go sidecar на localhost: сверка фруктов → лобби → партия → пауза → следующий
-  уровень → отмена → итоги) и `run_lan_23levels_checks.gd` (test-only ускоритель всех 23
+  (два App, реальный DTLS/ENet и Go sidecar на localhost: сверка фруктов → лобби → партия →
+  пауза → настройки поверх паузы и идущего матча → следующий уровень → отмена → итоги) и
+  `run_lan_23levels_checks.gd` (test-only ускоритель всех 23
   уровней через реальный сетевой цикл + Go). Реальная матрица 2–4 ПК, Wi‑Fi/hotspot,
   firewall, задержка ввода на проводной LAN и 15-минутный soak — ручной release-гейт M7;
   автотесты его не заменяют. Замеры бюджета на headless-машине разработчика (ориентиры,
@@ -253,6 +269,13 @@ Sidecar можно запустить без Godot:
   одиночный `session_client` App; при создании/закрытии лобби и матча процесс и сокеты
   должны освобождаться (проверяйте, что не остаётся слушающего UDP-порта или второго
   sidecar).
+* Настройки во время LAN-матча (ручная проверка на двух машинах): хост — Esc → «Пауза» →
+  «Настройки», гостя при этом оставляет на паузе; гость — Esc → «Настройки» в идущем
+  матче, кошка стоит, остальные играют. Убедитесь, что «Игра с таймером», палитра, порт,
+  «Создать игру»/«Подключиться» неактивны и снабжены пояснениями, громкость/HUD/экран
+  применяются сразу и только локально, «Назад»/Esc возвращают в сетевое окно, а не в
+  меню; проверьте паузу/возобновление хозяином, переход уровня и конец матча при
+  открытых настройках.
 * Согласованность сборки: у хоста и гостей должны совпадать `protocol` LAN (2),
   `app_build_id` и `content_fingerprint` из `content/build_info.json` (встроенная копия
   sidecar — `internal/content/embedded/build_info.json`). После изменения палитр/контента
