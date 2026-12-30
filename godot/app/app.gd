@@ -100,9 +100,14 @@ var _data_dir_mode := ""       # env | bootstrap | wizard | recovery
 var _startup_finished := false
 var _startup_resolution: Dictionary = {}
 var data_dir_notice := ""      # shown once in Preferences after a folder change
+var _pack_check_root := ""     # temp data folder for the `--pack-check` self-check
 
 
 func _ready() -> void:
+	if _pack_check_requested():
+		# Packaged self-check mode: use a throwaway data folder before the
+		# startup resolution so App boots into the main menu, not the wizard.
+		_prepare_pack_check_env()
 	InputSetupScript.install()
 	catalog = ContentCatalogScript.new()
 	_manifest = catalog.load_manifest()
@@ -193,6 +198,40 @@ func _finish_startup() -> void:
 	# immediately. quit_game() and _exit_tree() are idempotent with this path.
 	get_tree().auto_accept_quit = false
 	_show_main_menu()
+	if _pack_check_requested():
+		_start_pack_check()
+
+
+## True when the game was started with the user argument `--pack-check`
+## (after `--`). Works in exported release builds, where `--script` is not
+## available, as well as in the portable build.sh runtime.
+func _pack_check_requested() -> bool:
+	for arg in OS.get_cmdline_user_args():
+		if str(arg) == "--pack-check":
+			return true
+	return false
+
+
+func _prepare_pack_check_env() -> void:
+	_pack_check_root = OS.get_temp_dir().path_join(
+		"sonya-pack-check-%d-%d" % [Time.get_ticks_usec(), randi()]
+	)
+	DirAccess.make_dir_recursive_absolute(_pack_check_root.path_join("saves"))
+	OS.set_environment("SONYA_SAVE_DIR", _pack_check_root.path_join("saves"))
+	OS.set_environment("SONYA_SETTINGS_PATH", _pack_check_root.path_join("settings.json"))
+	OS.set_environment("SONYA_BOOTSTRAP_PATH", _pack_check_root.path_join("bootstrap.json"))
+
+
+func _start_pack_check() -> void:
+	var packed_check = load("res://checks/pack_check.gd")
+	if packed_check == null:
+		push_error("Sonya pack check: res://checks/pack_check.gd is missing from this build")
+		return
+	var checker = packed_check.new()
+	checker.name = "PackCheck"
+	add_child(checker)
+	checker.temp_root = _pack_check_root
+	checker.start(self)
 
 
 func _app_version() -> String:

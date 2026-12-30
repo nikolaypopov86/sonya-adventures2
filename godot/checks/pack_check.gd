@@ -1,17 +1,20 @@
-extends SceneTree
+extends Node
 ## Packaged-release self-check.
 ##
 ## This script ships inside the PCK (the `tests/` directory is excluded from the
-## release pack). The build script runs it with the *packaged* runtime, PCK and
-## sidecar:
+## release pack) and is run as a mode of the packaged game itself: App sees the
+## user argument `--pack-check` (after `--`), isolates the user data in a
+## temporary folder (SONYA_SAVE_DIR / SONYA_SETTINGS_PATH /
+## SONYA_BOOTSTRAP_PATH), starts normally in the main menu and then calls
+## start(self) on this checker:
 ##
-##   SONYA_SERVER_PATH=<pkg>/sonya-server \
-##     <runtime> --headless --main-pack <pkg>/game.pck --script res://checks/pack_check.gd
+##   <game executable> --headless -- --pack-check
+##   <runtime> --headless --main-pack <pkg>/game.pck -- --pack-check
 ##
-## The check isolates the app's user data in a temporary folder through
-## SONYA_SAVE_DIR / SONYA_SETTINGS_PATH / SONYA_BOOTSTRAP_PATH so it never
-## touches real saves and never stops at the first-run data-folder wizard
-## (env overrides skip the wizard and start straight in the main menu).
+## Release export templates of Godot 4.8 do not support `--script` (it is not
+## listed in their `--help`), so the check cannot be a standalone SceneTree
+## script in exported builds. Running it through App works for the portable
+## build.sh package, the AppImage/.deb, the MSI and the macOS .app alike.
 ##
 ## It verifies that every dependency (content JSON, baked layers, minimaps,
 ## tilesets, fonts, sounds, cat/coin frames) is really present in the pack and
@@ -23,35 +26,28 @@ const WATCHDOG_SECONDS := 120.0
 var _passed := 0
 var _failed := 0
 var _fail_messages: Array = []
-var _verify_root := ""
+var _app: Node = null
+## Temporary data folder prepared by App for this check; removed when done.
+var temp_root := ""
 
 
-func _initialize() -> void:
+## Called by App (see App._start_pack_check) once the game is running in the
+## main menu with an isolated data folder.
+func start(app: Node) -> void:
+	_app = app
 	_run.call_deferred()
 
 
 func _on_watchdog() -> void:
 	_cleanup_user_data()
 	print("FAIL: pack check timed out after %.0f s" % WATCHDOG_SECONDS)
-	quit(1)
-
-
-## Keeps the packaged self-check away from the player's data folder and from
-## the first-run wizard: env overrides are the documented dev/test path.
-func _isolate_user_data() -> void:
-	_verify_root = OS.get_temp_dir().path_join(
-		"sonya-pack-check-%d-%d" % [Time.get_ticks_usec(), randi()]
-	)
-	DirAccess.make_dir_recursive_absolute(_verify_root.path_join("saves"))
-	OS.set_environment("SONYA_SAVE_DIR", _verify_root.path_join("saves"))
-	OS.set_environment("SONYA_SETTINGS_PATH", _verify_root.path_join("settings.json"))
-	OS.set_environment("SONYA_BOOTSTRAP_PATH", _verify_root.path_join("bootstrap.json"))
+	get_tree().quit(1)
 
 
 func _cleanup_user_data() -> void:
-	if _verify_root != "":
-		_remove_dir(_verify_root)
-		_verify_root = ""
+	if temp_root != "":
+		_remove_dir(temp_root)
+		temp_root = ""
 
 
 func _remove_dir(dir_abs: String) -> void:
@@ -93,7 +89,7 @@ func _wait_until(predicate: Callable, timeout_s: float, what: String) -> bool:
 	while Time.get_ticks_msec() < deadline:
 		if bool(predicate.call()):
 			return true
-		await physics_frame
+		await get_tree().physics_frame
 	_check(false, "timeout waiting for " + what)
 	return false
 
@@ -143,18 +139,17 @@ func _sprite_paths(entries) -> Array:
 
 
 func _run() -> void:
-	_isolate_user_data()
-	var watchdog := create_timer(WATCHDOG_SECONDS, true, false, true)
+	var watchdog := get_tree().create_timer(WATCHDOG_SECONDS, true, false, true)
 	watchdog.timeout.connect(_on_watchdog)
-	await process_frame
+	await get_tree().process_frame
 
 	var manifest = _read_json("res://content/manifest.json")
 	var gameplay = _read_json("res://content/gameplay.json")
 	if not _check(typeof(manifest) == TYPE_DICTIONARY, "manifest.json is present in the pack"):
-		await _finish(1)
+		_finish(1)
 		return
 	if not _check(typeof(gameplay) == TYPE_DICTIONARY, "gameplay.json is present in the pack"):
-		await _finish(1)
+		_finish(1)
 		return
 	var build_info = _read_json("res://content/build_info.json")
 	var build_info_ok := typeof(build_info) == TYPE_DICTIONARY
@@ -295,15 +290,16 @@ func _run() -> void:
 	_check(total_coins == 2294 and total_fruits == 646 and total_hearts == 48,
 		"content totals in the pack: coins %d, fruits %d, hearts %d" % [total_coins, total_fruits, total_hearts])
 
-	# --- run a real game: App + GameWorld + packaged Go sidecar ---
-	var packed: PackedScene = load(MAIN_SCENE)
-	if not _check(packed != null, "main.tscn is in the pack"):
-		await _finish(1)
+	# --- run a real game: the running App + GameWorld + packaged Go sidecar ---
+	if not _check(load(MAIN_SCENE) != null, "main.tscn is in the pack"):
+		_finish(1)
 		return
-	var app: Node = packed.instantiate()
-	root.add_child(app)
-	await process_frame
-	await process_frame
+	var app: Node = _app
+	if not _check(app != null, "packaged app instance is available for the check"):
+		_finish(1)
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
 	_check(app.get_screen_kind() == "menu", "packaged app starts on the main menu")
 	var server_path := ""
 	var app_ready := app.supervisor != null and app.session_client != null
@@ -335,8 +331,8 @@ func _run() -> void:
 		if _check(coin != null, "packed level 1 has a coin node"):
 			world.player.velocity = Vector2.ZERO
 			world.player.position = coin.position
-			await physics_frame
-			await physics_frame
+			await get_tree().physics_frame
+			await get_tree().physics_frame
 			var picked := await _wait_until(func() -> bool:
 				return int(app.get_last_view().get("score", 0)) >= 50, 5.0, "coin collected through the packaged sidecar")
 			if picked:
@@ -354,10 +350,9 @@ func _run() -> void:
 		app._teardown_worlds()
 	if app.has_method("_shutdown_transport"):
 		app._shutdown_transport()
-	app.queue_free()
-	await process_frame
-	await process_frame
-	await create_timer(0.3, true, false, true).timeout
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().create_timer(0.3, true, false, true).timeout
 
 	print("PACK CHECK SUMMARY: %d passed, %d failed" % [_passed, _failed])
 	if _failed == 0:
@@ -366,10 +361,10 @@ func _run() -> void:
 		for msg in _fail_messages:
 			print("  - " + str(msg))
 	_cleanup_user_data()
-	quit(1 if _failed > 0 else 0)
+	get_tree().quit(1 if _failed > 0 else 0)
 
 
 func _finish(code: int) -> void:
 	_cleanup_user_data()
 	print("PACK CHECK FAILED: %d passed, %d failed" % [_passed, _failed])
-	quit(code)
+	get_tree().quit(code)

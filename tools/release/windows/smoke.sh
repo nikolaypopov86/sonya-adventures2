@@ -17,7 +17,7 @@
 #     DisplayVersion and an UninstallString for this ProductCode/version;
 #   * the Start Menu folder has shortcuts whose targets are the installed game
 #     and uninstall.exe;
-#   * the installed game passes res://checks/pack_check.gd headlessly
+#   * the installed game passes `--headless -- --pack-check` (res://checks/pack_check.gd)
 #     (SMOKE_PACK_CHECK=0 disables this step);
 #   * uninstall.exe --test-mode --keep-data leaves saves/settings/bootstrap
 #     untouched and exits 0;
@@ -264,7 +264,7 @@ pack_check_installed_game() {
   (
     cd "$WORK" || exit 1
     SONYA_SERVER_PATH="$(wp "$INSTALL/sonya-server.exe")" \
-      "$INSTALL/sonya-adventures.exe" --headless --script res://checks/pack_check.gd >"$WORK/pack-check.log" 2>&1
+      "$INSTALL/sonya-adventures.exe" --headless -- --pack-check >"$WORK/pack-check.log" 2>&1
   )
   rc=$?
   if [ "$rc" -ne 0 ]; then

@@ -49,7 +49,7 @@ run_lan_e2e_checks.gd                           181 passed, 0 failed
 run_lan_23levels_checks.gd                      226 passed, 0 failed
 run_all.gd                                      74 passed, 0 failed
 capture_screens.gd (windowed 1440x960)          24 screenshots (1440×960)
-./build.sh --clean                              PACK CHECK SUMMARY: 24 passed, 0 failed; BUILD OK
+./build.sh --clean                              PACK CHECK SUMMARY: 25 passed, 0 failed; BUILD OK
 ```
 
 Полный `tools/test.sh` завершается строкой `ALL CHECKS PASSED`; `go test ./...`

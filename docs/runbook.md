@@ -157,8 +157,12 @@ SONYA_VERSION=0.3.0 ./build.sh
 4. Копируется портативный runtime Godot (macOS — `Godot.app` целиком, Linux/Windows —
    исполняемый файл `runtime/Godot[.exe]`), пишутся лаунчеры `run.sh`, `run.command`
    (macOS), `run.bat` (Windows) и `README.txt`.
-5. Самопроверка пакета: `<runtime> --headless --main-pack game.pck --script
-   res://checks/pack_check.gd` с `SONYA_SERVER_PATH=<пакет>/sonya-server`. Проверяет
+5. Самопроверка пакета: `<runtime> --headless --main-pack game.pck -- --pack-check` с
+   `SONYA_SERVER_PATH=<пакет>/sonya-server`. Аргумент `--pack-check` (после `--`) читает
+   `App`: он изолирует данные, стартует в главном меню и запускает
+   `res://checks/pack_check.gd`. Release-шаблоны Godot 4.8 не поддерживают `--script`
+   (его нет в `--help` экспортированного бинарника), поэтому проверка сделана режимом
+   самой игры и одинаково работает в `build.sh`, AppImage/`.deb`, MSI и `.app`. Проверяет
    наличие всех JSON/текстур/шрифтов/звуков/кадров в PCK и реальную игру (меню → новая
    игра → сбор монеты через упакованный sidecar → пауза; также проверяются все 6 палитр
    кошки × 48 кадров в PCK и совпадение `content_fingerprint`/`app_build_id` из `hello` v3
@@ -166,7 +170,7 @@ SONYA_VERSION=0.3.0 ./build.sh
    каталоге через `SONYA_SAVE_DIR`/`SONYA_SETTINGS_PATH`/`SONYA_BOOTSTRAP_PATH` (env
    override отключает мастер первой папки данных, реальные сохранения не читаются) и
    удаляет его после прогона; `build.sh` передаёт те же переменные явно. Ожидаемо:
-   `PACK CHECK SUMMARY: 24 passed, 0 failed` и `PACK CHECK OK`.
+   `PACK CHECK SUMMARY: 25 passed, 0 failed` и `PACK CHECK OK`.
 6. Пакет переносится в `build/sonya-adventures-<version>-<os>-<arch>/`, создаётся
    `build/<пакет>.tar.gz`. Временные каталоги и логи удаляются (при ошибке — хвост лога
    в stderr, staging удаляется, `build/` не засоряется).
@@ -185,7 +189,7 @@ build\sonya-adventures-...-windows-x86_64\run.bat      # Windows
 
 ```bash
 cd build/sonya-adventures-0.9.0-macos-arm64
-./run.sh --headless --script res://checks/pack_check.gd   # PACK CHECK OK (данные изолированы во временном каталоге)
+./run.sh --headless -- --pack-check                       # PACK CHECK OK (данные изолированы во временном каталоге)
 ./run.sh --windowed --resolution 1440x960                 # обычный запуск (при первом запуске — мастер папки данных)
 ```
 
@@ -208,7 +212,7 @@ Export Templates, или `~/Library/Application Support/Godot/export_templates/4
 (для macOS — в `Contents/MacOS` .app).
 
 **Статус упаковки:** `./build.sh` проверен на macOS arm64 (пакет 135 МБ + архив 80 МБ,
-самопроверка 24/0, запуск через лаунчеры). Sidecar кросс-компилируется под linux/amd64
+самопроверка 25/0, запуск через лаунчеры). Sidecar кросс-компилируется под linux/amd64
 и windows/amd64 (проверено сборкой), но упаковка и запуск на Linux/Windows в этом
 окружении не выполнялись; нативный экспорт `tools/package.sh` не проверен — нет
 шаблонов экспорта 4.8. Перед релизом прогоните `./build.sh` на целевых ОС и ручной

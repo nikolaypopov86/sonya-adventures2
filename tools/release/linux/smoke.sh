@@ -12,12 +12,15 @@
 # by appimagetool; the .deb additionally has its control file, maintainer
 # scripts and launcher checked.
 #
-# The headless run uses --headless --script res://checks/pack_check.gd with a
-# timeout: that script ships inside the PCK (only tests/* and bin/* are
-# excluded by the export preset) and verifies content plus the sidecar found
-# next to the executable. It runs with an isolated HOME/XDG directory and the
-# SONYA_SAVE_DIR/SONYA_SETTINGS_PATH dev overrides so it never touches real
-# user data and does not depend on first-run bootstrap state.
+# The headless run uses `--headless -- --pack-check` with a timeout: App reads
+# the user argument `--pack-check`, isolates its data in a temporary folder,
+# starts in the main menu and runs res://checks/pack_check.gd (shipped inside
+# the PCK; only tests/* and bin/* are excluded by the export preset). Release
+# export templates of Godot 4.8 do not support `--script`, so the check is a
+# mode of the packaged game itself. It runs with an isolated HOME/XDG
+# directory and the SONYA_SAVE_DIR/SONYA_SETTINGS_PATH dev overrides so it
+# never touches real user data and does not depend on first-run bootstrap
+# state.
 #
 # Environment:
 #   SMOKE_PACK_CHECK=0          skip pack_check.gd (only --headless --quit)
@@ -203,7 +206,7 @@ run_game_checks() {
       SONYA_SAVE_DIR="$isolate/saves/saves" \
       SONYA_SETTINGS_PATH="$isolate/saves/settings.json" \
       timeout --kill-after=10 "$SMOKE_PACK_CHECK_TIMEOUT" "$game" \
-      --headless --script res://checks/pack_check.gd >"$logfile" 2>&1; then
+      --headless -- --pack-check >"$logfile" 2>&1; then
     tail -n 80 "$logfile" >&2 || true
     die "$label: res://checks/pack_check.gd failed in the packaged game; log: $logfile"
   fi

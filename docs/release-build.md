@@ -210,7 +210,7 @@ linux`, для Windows — `--target wine`) и запускает скрипты
   сборка `appimagetool` → `sonya-adventures-<v>-linux-x86_64.AppImage`;
 * **smoke** (`tools/release/linux/smoke.sh`, `RUN_SMOKE=1`): распаковка AppImage,
   проверка состава/иконки/desktop/AppStream, запуск упакованной игры
-  `--headless --script res://checks/pack_check.gd` (и `--headless --quit`), проверка
+  `--headless -- --pack-check` (и `--headless --quit`), проверка
   sidecar рядом; `SMOKE_PACK_CHECK=0` отключает тяжёлый pack_check, `RUN_SMOKE=0` —
   весь smoke;
 * **`.deb`**: staging с `DEBIAN/control` (`Package: sonya-adventures`, `Version`,
@@ -339,8 +339,7 @@ linux`, для Windows — `--target wine`) и запускает скрипты
   `Uninstall ...app`, `Info.plist`/`Contents/Resources/icon.icns`, `lipo -info`
   (universal sidecar), `codesign --verify`, монтирование DMG, удалитель в test-mode
   keep/delete на временных каталогах; запуск приложения
-  `Contents/MacOS/... --headless --script res://checks/pack_check.gd` (если позволяет
-  окружение раннера).
+  `Contents/MacOS/... --headless -- --pack-check` (если позволяет окружение раннера).
 
 Минимальная версия macOS — из `export_presets.cfg`/`MACOS_MIN_SYSTEM_VERSION`
 (11.0 для arm64; x86_64 — по пресету). Проверять на Apple Silicon и Intel/Rosetta.
@@ -498,7 +497,9 @@ Get-FileHash .\sonya-adventures-*.msi -Algorithm SHA256
    `PYTHON=python`, `WIX_BIN=wix`, `GODOT_BIN`; подпись — при наличии
    `WINDOWS_CERT_*`. Это основной путь для MSI в CI (нативный WiX не зависит от
    Wine). Загружает `windows` artifact.
-3. **`macos`** (`macos-15`): скачивает Godot 4.8 universal и export templates
+3. **`macos`** (`macos-15`): скачивает Godot 4.8 для macOS arm64
+   (`Godot_v4.8-stable_macos.arm64.zip` — universal-редактора в релизе 4.8 нет,
+   редактор arm64 экспортирует universal `.app` из шаблонов) и export templates
    4.8, импортирует сертификат в CI-keychain (если заданы `MACOS_CERT_P12_BASE64`,
    `MACOS_CERT_P12_PASSWORD`, `MACOS_KEYCHAIN_PASSWORD`), запускает
    `tools/release.sh --targets macos --skip-manifest` (переменные

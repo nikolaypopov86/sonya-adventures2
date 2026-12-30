@@ -193,8 +193,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/godot"
+          # Godot 4.8 ships separate macOS editor archives (arm64 / x86_64);
+          # there is no *_macos.universal.zip asset. macos-15 is arm64, and the
+          # arm64 editor still exports the universal .app from the templates.
           curl -fsSL -o "$RUNNER_TEMP/godot/godot.zip" \
-            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_macos.universal.zip"
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_macos.arm64.zip"
           unzip -q "$RUNNER_TEMP/godot/godot.zip" -d "$RUNNER_TEMP/godot"
           echo "GODOT_BIN=$RUNNER_TEMP/godot/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
           curl -fsSL -o "$RUNNER_TEMP/godot/templates.tpz" \

@@ -326,7 +326,7 @@ if [ "$VERIFY" = 1 ]; then
       SONYA_SETTINGS_PATH="$VERIFY_DATA/settings.json" \
       SONYA_BOOTSTRAP_PATH="$VERIFY_DATA/bootstrap.json" \
       "$RUNTIME_EXEC" \
-      --headless --main-pack "$STAGE/game.pck" --script res://checks/pack_check.gd \
+      --headless --main-pack "$STAGE/game.pck" -- --pack-check \
       > "$VERIFY_LOG" 2>&1; then
     show_log "$VERIFY_LOG"
     die "packaged bundle self-check failed"
