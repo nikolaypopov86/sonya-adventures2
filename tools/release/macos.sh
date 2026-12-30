@@ -415,6 +415,26 @@ PY
 # carries it even if the export did not copy it.
 RESOURCES_DIR="$APP/Contents/Resources"
 mkdir -p "$RESOURCES_DIR"
+# Godot looks for the project PCK at Contents/Resources/<CFBundleExecutable>.pck.
+# The export names it after the original executable/project, so rename it
+# together with the executable (otherwise the app shows "Couldn't load project
+# data ... Is the pck file missing?" after installing from the .pkg/.dmg).
+NEW_PCK="$RESOURCES_DIR/sonya-adventures.pck"
+OLD_PCK="$RESOURCES_DIR/$OLD_EXEC.pck"
+if [ "$OLD_EXEC" != "sonya-adventures" ] && [ -f "$OLD_PCK" ] && [ ! -f "$NEW_PCK" ]; then
+  mv "$OLD_PCK" "$NEW_PCK" || die "failed to rename $OLD_EXEC.pck to sonya-adventures.pck"
+fi
+if [ ! -f "$NEW_PCK" ]; then
+  for _pck_candidate in "$RESOURCES_DIR"/*.pck; do
+    [ -f "$_pck_candidate" ] || continue
+    if [ "$_pck_candidate" != "$NEW_PCK" ]; then
+      mv "$_pck_candidate" "$NEW_PCK" || die "failed to rename $_pck_candidate to sonya-adventures.pck"
+    fi
+    break
+  done
+fi
+[ -s "$NEW_PCK" ] || die "Contents/Resources/sonya-adventures.pck is missing: the Godot macOS export must ship the PCK named after CFBundleExecutable (sonya-adventures.pck)"
+printf '  PCK: Contents/Resources/sonya-adventures.pck (%s bytes)\n' "$(wc -c <"$NEW_PCK" | tr -d ' ')"
 if [ ! -f "$RESOURCES_DIR/icon.icns" ]; then
   cp "$ICON_ICNS" "$RESOURCES_DIR/icon.icns" || die "failed to copy icon.icns into the app bundle"
   chmod 644 "$RESOURCES_DIR/icon.icns"

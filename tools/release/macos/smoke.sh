@@ -170,6 +170,12 @@ check_app_bundle() {
     *) die "$label: game executable has no x86_64 slice: $out" ;;
   esac
 
+  # Godot loads Contents/Resources/<CFBundleExecutable>.pck. After renaming the
+  # executable the PCK must carry the same base name, otherwise the installed
+  # app stops with "Couldn't load project data ... Is the pck file missing?".
+  pck="$app/Contents/Resources/$exec_name.pck"
+  [ -s "$pck" ] || die "$label: Contents/Resources/$exec_name.pck is missing (Godot needs the PCK named after CFBundleExecutable)"
+
   icon="$app/Contents/Resources/icon.icns"
   [ -s "$icon" ] || die "$label: Contents/Resources/icon.icns is missing or empty"
   [ "$(head -c 4 "$icon")" = "icns" ] || die "$label: Contents/Resources/icon.icns does not start with the icns magic"

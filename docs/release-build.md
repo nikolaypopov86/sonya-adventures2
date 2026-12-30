@@ -557,6 +557,11 @@ Get-FileHash .\sonya-adventures-*.msi -Algorithm SHA256
   никогда не меняется. Если сомневаетесь в установленном `uninstall.exe` — сравните
   код возврата `msiexec /x {ProductCode}` и записи ARP; данные лежат вне каталога
   установки и обновлением не удаляются.
+* **macOS: «Couldn't load project data at path …/Contents/Resources. Is the pck
+  file missing?».** Godot ищет PCK по имени исполняемого файла
+  (`Contents/Resources/<CFBundleExecutable>.pck`). `macos.sh` переименовывает и
+  исполняемый файл, и `.pck` в `sonya-adventures`, а `macos/smoke.sh` проверяет пару;
+  при ручной перепаковке `.app` переименовывайте `.pck` вместе с exe.
 * **Gatekeeper/SmartScreen.** Неподписанная сборка помечается `signed:false` в
   манифесте; не отключайте защиту ОС как «решение». Для macOS нужна Developer ID
   Application + Developer ID Installer, для Windows — Authenticode-сертификат и

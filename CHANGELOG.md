@@ -120,6 +120,14 @@
 
 ### Изменено
 
+* **Исправлен запуск установленного macOS `.app`.** `tools/release/macos.sh` переименовывал
+  исполняемый файл в `sonya-adventures`, но `.pck` в `Contents/Resources` оставался
+  с именем проекта (`Приключения кошки Сони.pck`), и Godot не находил данные
+  проекта («Couldn't load project data … Is the pck file missing?»). Теперь PCK
+  переименовывается в `sonya-adventures.pck` вместе с исполняемым файлом,
+  `macos.sh` падает без него, а `macos/smoke.sh` проверяет наличие
+  `Contents/Resources/<CFBundleExecutable>.pck`. Проверено полной локальной
+  сборкой `.pkg/.dmg/.app.zip` и запуском `.app`: `PACK CHECK OK` (25/0).
 * **Самопроверка упакованной игры переведена на `-- --pack-check`.** Release-шаблоны
   Godot 4.8 не поддерживают `--script` (его нет в `--help` экспортированного
   бинарника), поэтому AppImage/`.deb`/`.app`/MSI запускали главное меню и висели до
