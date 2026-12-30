@@ -580,10 +580,15 @@ Get-FileHash .\sonya-adventures-*.msi -Algorithm SHA256
   Workflow по умолчанию использует **self-hosted** раннер репозитория (labels
   `self-hosted`, `macOS`, `ARM64`): он должен быть онлайн (`./run.sh` в
   `~/actions-runner`), иначе job будет ждать. На машине раннера нужны Go 1.27.5,
-  Godot 4.8 с export templates 4.8 (workflow скачивает их сам), Xcode CLT и
-  Python 3. Чтобы вернуться на GitHub-hosted, задайте переменную репозитория
-  `MACOS_RUNNER` (Settings → Secrets and variables → Actions → Variables):
-  `macos-15-intel` (x64-пул), `macos-26` или `macos-15`. Отмените зависший job и перезапустите
+  Godot 4.8 + export templates 4.8 (workflow скачивает редактор/шаблоны сам),
+  Xcode CLT (lipo/codesign/pkgbuild/productbuild/hdiutil/ditto/pkgutil/plutil) и
+  Python 3; `setup-go`/`setup-python` выполняются только на GitHub-hosted, на
+  self-hosted их инструменты проверяются шагом «Check self-hosted toolchain»
+  (иначе `setup-python` падает на `mkdir /Users/runner: Permission denied`, т.к.
+  `AGENT_TOOLSDIRECTORY` на self-hosted не задан). Чтобы вернуться на
+  GitHub-hosted, задайте переменную репозитория `MACOS_RUNNER`
+  (Settings → Secrets and variables → Actions → Variables): `macos-15-intel`
+  (x64-пул), `macos-26` или `macos-15`. Отмените зависший job и перезапустите
   workflow после изменения переменной/коммита; для тега пересоздайте тег на новом
   коммите (workflow берётся из коммита тега).
 * **AppImage не запускается.** Нет FUSE — `./sonya-adventures-<v>-linux-x86_64.AppImage

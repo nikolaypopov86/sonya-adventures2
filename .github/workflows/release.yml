@@ -188,13 +188,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # On GitHub-hosted runners install the pinned toolchain via setup actions.
+      # On a self-hosted macOS runner AGENT_TOOLSDIRECTORY is not set and
+      # setup-python falls back to /Users/runner/hostedtoolcache (permission
+      # denied); the self-hosted machine is expected to have Go 1.27.5 and
+      # Python 3 installed (checked in the next step).
       - uses: actions/setup-go@v5
+        if: ${{ runner.environment == 'github-hosted' }}
         with:
           go-version: "1.27.5"
 
       - uses: actions/setup-python@v5
+        if: ${{ runner.environment == 'github-hosted' }}
         with:
           python-version: "3.12"
+
+      - name: Check self-hosted toolchain (Go, Python, Xcode CLI)
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: |
+          set -euo pipefail
+          command -v go >/dev/null || { echo "go 1.27.5 is required on the self-hosted runner" >&2; exit 1; }
+          go version
+          command -v python3 >/dev/null || { echo "python3 is required on the self-hosted runner" >&2; exit 1; }
+          python3 --version
+          for tool in lipo codesign pkgbuild productbuild hdiutil ditto pkgutil plutil; do
+            command -v "$tool" >/dev/null || { echo "$tool (Xcode CLI tools) is required on the self-hosted runner" >&2; exit 1; }
+          done
 
       - name: Compute version
         id: version
