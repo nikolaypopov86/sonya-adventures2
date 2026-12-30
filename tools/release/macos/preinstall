@@ -1,0 +1,46 @@
+#!/bin/bash
+# Installer preinstall script (run by macOS Installer before the payload copy).
+#
+# Installer arguments: $1 package path, $2 destination, $3 target volume,
+# $4 root directory of the system being installed to.
+#
+# Checks that the target volume has enough free space for the payload plus
+# about 10% headroom. The payload size is substituted by tools/release/macos.sh
+# (@REQUIRED_BYTES@ must never reach the finished package).
+set -u
+
+TARGET_VOLUME="${3:-/}"
+REQUIRED_BYTES=@REQUIRED_BYTES@
+
+case "$REQUIRED_BYTES" in
+  ''|*[!0-9]*)
+    echo "preinstall: warning: payload size is not configured; disk space check skipped" >&2
+    exit 0
+    ;;
+esac
+
+AVAILABLE_KB="$(df -Pk "$TARGET_VOLUME" 2>/dev/null | awk 'NR == 2 { print $4 }')"
+case "$AVAILABLE_KB" in
+  ''|*[!0-9]*)
+    # Never block an installation just because the free space could not be
+    # measured; the Installer's own disk space check still applies.
+    echo "preinstall: warning: cannot determine free space on $TARGET_VOLUME; disk space check skipped" >&2
+    exit 0
+    ;;
+esac
+
+REQUIRED_KB=$(( (REQUIRED_BYTES + 1023) / 1024 ))
+# Round the 10% headroom up a little so tiny payloads never get zero headroom.
+HEADROOM_KB=$(( (REQUIRED_KB + 9) / 10 ))
+NEEDED_KB=$(( REQUIRED_KB + HEADROOM_KB ))
+
+if [ "$AVAILABLE_KB" -lt "$NEEDED_KB" ]; then
+  NEEDED_MB=$(( (NEEDED_KB + 1023) / 1024 ))
+  AVAILABLE_MB=$(( AVAILABLE_KB / 1024 ))
+  echo "Недостаточно свободного места на диске «${TARGET_VOLUME}»: требуется около ${NEEDED_MB} МБ, доступно ${AVAILABLE_MB} МБ. Освободите место и повторите установку." >&2
+  echo "preinstall: not enough free space on $TARGET_VOLUME: need ${NEEDED_KB} KB, available ${AVAILABLE_KB} KB" >&2
+  exit 1
+fi
+
+echo "preinstall: enough free space on $TARGET_VOLUME (need ${NEEDED_KB} KB, available ${AVAILABLE_KB} KB)"
+exit 0

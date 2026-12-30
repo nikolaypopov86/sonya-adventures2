@@ -1,11 +1,13 @@
 # Implementation contract (internal, for parallel work)
 
-**Актуально для версии приложения 0.8.0 + шифрованный LAN** (sidecar protocol v3,
+**Актуально для версии приложения 0.9.0 + шифрованный LAN** (sidecar protocol v3,
 `LAN_PROTOCOL = 2` с обязательным DTLS; см. ADR-005).
 Версии решений: 0.3.0 — LAN-кооператив и палитры, 0.4.0 — «Стикербук Сони»,
 0.5.0 — сохранения одиночной игры, 0.6.0 — актуализация настроек и версионирование
 документации, 0.7.0 — шифрованный LAN и настройки во время LAN-матча, 0.8.0 —
-сохранение настроек в `settings.json` рядом с сохранениями и сброс настроек.
+сохранение настроек в `settings.json` рядом с сохранениями и сброс настроек,
+0.9.0 — установщики (MSI/PKG/DMG/AppImage/DEB), папка данных с мастером первого
+запуска и переносом, удалители, иконки из `paw.png` и релизный конвейер (§9).
 
 This document is the coordination contract for the migration work in
 `sonya-adventures2/`. The public contracts are in `docs/protocol.md` and
@@ -207,7 +209,7 @@ error codes constants, maybe command type strings. No imports of `internal/serve
 type Options struct {
     Manifest     game.Manifest
     Rules        game.Rules
-    Version      string        // e.g. "0.8.0"
+    Version      string        // e.g. "0.9.0"
     TickInterval time.Duration // 0 → time.Second/60
 }
 
@@ -246,7 +248,7 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, errOut io.Writer, opt
 * `cmd/sonya-server/main.go`: load embedded manifest & rules via
   `content.EmbeddedManifest()` / `content.EmbeddedRules()` (package
   `internal/content`, provided by go-converter; API fixed in `docs/content-format.md` §7),
-  version from a `var version = "0.8.0"`, run `server.Run(ctx, os.Stdin, os.Stdout,
+  version from a `var version = "0.9.0"`, run `server.Run(ctx, os.Stdin, os.Stdout,
   os.Stderr, opts)`, handle SIGINT/SIGTERM by cancelling ctx, exit non-zero with message on
   startup errors only. **Until go-converter lands `internal/content`, you may build with a
   local temporary stub in your own test files only — do not create files under
@@ -793,7 +795,7 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
   каждый шаг; мутирующая команда — ровно +1.
 * `internal/game/session.go`/`types.go` не меняют поведения соло; в `Event` добавлено
   только необязательное поле `player`.
-* `internal/buildinfo/buildinfo.go` — `AppVersion = "0.8.0"`, `ProtocolVersion = 3`.
+* `internal/buildinfo/buildinfo.go` — `AppVersion = "0.9.0"`, `ProtocolVersion = 3`.
 * `internal/protocol/protocol.go` — `Version = buildinfo.ProtocolVersion` (3); методы
   `coop.create`, `coop.command`, `coop.snapshot` (список `Methods` пополнен в конце);
   команда `player.left`.
@@ -1214,10 +1216,10 @@ localhost, имена в лобби/HUD/тегах/итогах, наследо�
   mint 5,29:1; navy на sun 8,55:1; белый на violet 5,32:1; disabled.ink на
   disabled.bg 6,59:1. Состояния продублированы текстом/формой (`✓`, `▶`, «занят»,
   «ВЫ», «ГОТОВ», «НЕ ГОТОВ», «Вкл/Выкл»), а не только цветом. Постоянных анимаций нет.
-* **Проверки и эталоны.** `godot/tests/run_ui_kit_checks.gd` (76 проверок, входит в
+* **Проверки и эталоны.** `godot/tests/run_ui_kit_checks.gd` (77 проверок, входит в
   `tools/test.sh`) проверяет токены, WCAG-пары, шрифты, сгенерированные текстуры,
   стикер-компоненты, шесть палитр/стикеров, вписывание итогов для 4 игроков и размеры
-  23 PNG. `capture_screens.gd` снимает 23 эталона 1440×960 (включая ошибку имени,
+  24 PNG. `capture_screens.gd` снимает 24 эталона 1440×960 (включая ошибку имени,
   подключение, экран сверки фруктов и лобби хозяина с блоком «Фрукты для сверки»,
   общую паузу, сетевые настройки поверх идущего матча, подтверждение сброса настроек,
   экран ошибки, сохранения и одиночный диалог имени) и на HiDPI
@@ -1226,3 +1228,245 @@ localhost, имена в лобби/HUD/тегах/итогах, наследо�
 * **Границы.** Go-sidecar, правила, физика, LAN-протокол и состав HUD-данных не
   менялись. Ручной LAN-гейт M7 на физических ПК и плейтест с 5–8 участниками остаются
   внешними проверками (см. `docs/parity-report.md` §7).
+
+## 9. Папка данных, bootstrap, мастер и релизная упаковка (реализовано, 0.9.0)
+
+### 9.1. `godot/app/data_dir_store.gd` — `class_name DataDirStore extends RefCounted`
+
+Хранит **только путь** к папке данных в отдельном `bootstrap.json`:
+
+```json
+{ "schema_version": 1, "data_dir": "/абсолютный/путь/к/данным" }
+```
+
+Расположение bootstrap (не зависит от выбранной папки и переживает переустановку):
+
+| ОС | Путь |
+|---|---|
+| Windows | `%APPDATA%\SonyaAdventures\bootstrap.json` |
+| macOS | `~/Library/Application Support/SonyaAdventures/bootstrap.json` |
+| Linux | `${XDG_CONFIG_HOME:-~/.config}/sonya-adventures/bootstrap.json` |
+| Разработка/тесты | точный путь из `SONYA_BOOTSTRAP_PATH` (меняет только сам файл) |
+
+Содержимое выбранной папки: `saves/<id>/meta.json` + миниатюры (формат `SaveStore`
+не менялся), `settings.json` (формат `SettingsStore` не менялся) и маркер
+`.sonya-data.json` (`schema_version: 1`, `created_by: "sonya-adventures"`,
+`app_version`). Маркер — обязательное условие для удаления данных удалителем и для
+отката.
+
+Ключевые константы и API:
+
+* `SCHEMA_VERSION = 1`, `MARKER_NAME = ".sonya-data.json"`,
+  `MIN_DATA_FREE_BYTES = 64 * 1024 * 1024`.
+* `resolve_bootstrap_path(platform_name := "", env := {})` — путь bootstrap для
+  Windows/macOS/Linux с учётом `SONYA_BOOTSTRAP_PATH`; `env` позволяет тестам
+  подменять `HOME`/`APPDATA`/`XDG_CONFIG_HOME`/`SYSTEMROOT` без изменения окружения.
+* `env_override_present(env := {})` — выставлены `SONYA_SAVE_DIR` или
+  `SONYA_SETTINGS_PATH`.
+* `default_data_dir()` — `ProjectSettings.globalize_path("user://")` без хвостового
+  разделителя (совместимость с сохранениями 0.8.0), `legacy_settings_path(save_root)` —
+  старое правило «settings.json рядом с saves/».
+* `validate_data_dir(path, platform_name := "", env := {})` → `{ok, error, abs_path}`:
+  только абсолютный нативный путь (никаких `user://`, `res://`, относительных и `~`),
+  не корень диска/ФС, не домашний каталог и не его родитель, не системный каталог
+  (`/etc`, `/usr`, `/bin`, `/System`, `%SystemRoot%`, `Program Files`, `ProgramData`,
+  `Program Files (x86)` и т.п.; `/var`, `/tmp`, `/opt` запрещены только сами по себе —
+  временные/data-подкаталоги в них разрешены).
+* `read_bootstrap()` → `{ok, data:{schema_version,data_dir}, error, warnings, source}`;
+  `source` ∈ `primary|backup|missing|invalid`. Битый/нечитаемый primary не применяется:
+  при валидном `<file>.bak` используется резерв с предупреждением, иначе `source=invalid`.
+  Проверяются JSON-объект, `schema_version == 1`, строковый абсолютный `data_dir` и
+  `validate_data_dir`.
+* `write_bootstrap(data_dir)` — атомарно (`<file>.tmp` → проверка JSON → `<file>.bak` →
+  rename → проверка → удаление `.bak`); возвращает `{ok, error}`, при ошибке старый
+  файл не теряется.
+* `read_marker(data_dir)`, `write_marker(data_dir, app_version := "")` — маркер с
+  проверкой `schema_version`/`created_by`, атомарная запись `.tmp`.
+* `inspect_data_dir(path, platform_name := "", env := {}, extra_bytes := 0)` —
+  только чтение: `ok/error/abs_path/exists/writable/writable_checked/saves_count/
+  has_settings/has_saves/has_marker/marker_valid/has_data/is_empty/used_bytes/
+  free_bytes/free_bytes_available/required_bytes/free_ok`. Сохранением считается
+  каталог `saves/<id>` с `meta.json`. Свободное место:
+  `DirAccess.open(ближайший существующий предок).get_space_left()`; если API недоступен —
+  `free_bytes_available=false`, `free_ok=true` (без ложной блокировки, UI предупреждает).
+  `required_bytes = MIN_DATA_FREE_BYTES + max(0, extra_bytes)`.
+* `ensure_data_dir(path, app_version := "", platform_name := "", env := {}, extra_bytes := 0)`
+  — проверяет путь/права/место, создаёт папку и `saves/`, пишет маркер; ошибки
+  возвращаются как `{ok:false, error}`, приложение не падает.
+* `migrate_data_dir(from_dir, to_dir, app_version := "", ...)` — только для пустой
+  целевой папки без данных (`saves/`, `settings.json`, маркера): копирует
+  `settings.json` и `saves/` в `<to_dir>/.sonya-staging-*`, сверяет количество файлов,
+  размеры и SHA-256 каждого файла, переносит в целевую папку, пишет маркер и только
+  тогда возвращает `ok:true`; при любой ошибке созданное в целевой папке удаляется,
+  исходная папка не трогается (`{ok:false, reason, error}`; reason ∈ `same|nested|
+  invalid_source|invalid_target|source_missing|has_data|not_writable|no_space|
+  mkdir_failed|staging_failed|copy_failed`). `rollback_migration(target_dir)` удаляет
+  скопированные `saves/`, `settings.json`, маркер и staging (нужно, если запись
+  `bootstrap.json` не удалась после успешной миграции).
+* `resolve_startup(env := {}, platform_name := "")` → `{mode, save_root,
+  settings_path, data_dir, bootstrap, error, ...}`:
+
+| Условие | mode | save_root | settings_path |
+|---|---|---|---|
+| `SONYA_SAVE_DIR` и/или `SONYA_SETTINGS_PATH` заданы | `env` | `SONYA_SAVE_DIR` или `user://saves` | `SONYA_SETTINGS_PATH` или `legacy_settings_path(save_root)` |
+| Нет env, bootstrap валиден, папка существует и доступна на запись | `bootstrap` | `<data_dir>/saves` | `<data_dir>/settings.json` |
+| Нет env, bootstrap отсутствует/невалиден | `wizard` | — | — |
+| Нет env, bootstrap валиден, но папка пропала/недоступна/не каталог | `recovery` | — | — |
+
+  `SONYA_BOOTSTRAP_PATH` меняет только местоположение bootstrap и не включает мастер
+  сам по себе; `SONYA_SAVE_DIR`/`SONYA_SETTINGS_PATH` имеют приоритет и мастер не
+  показывают (существующие тесты и `tools/test.sh` продолжают работать как раньше).
+
+### 9.2. `App` (`godot/app/app.gd`)
+
+* Новые поля: `data_dir_store` (`DataDirStore`), `data_dir_notice` (одноразовое
+  сообщение для «Настроек»), внутренние `_data_dir`, `_data_dir_mode`
+  (`env|bootstrap|wizard|recovery`), `_startup_finished`, `_startup_resolution`.
+* `_ready()`: `InputSetup` → `ContentCatalog`/`gameplay` → `_build_ui_layer()` →
+  `DataDirStore.resolve_startup()` → режим `env`/`bootstrap`: `_init_persistence(...)` +
+  `_finish_startup()`; режимы `wizard`/`recovery`: экран `data_dir_setup`
+  (`_replace_ui_screen(..., "data_dir_setup")`), при этом `save_store`/`settings_store`
+  остаются `null`, sidecar/аудио не запускаются, файлы не пишутся.
+* `_init_persistence(save_root, settings_path, data_dir)` создаёт `SaveStore` и
+  `SettingsStore`; `_finish_startup()` создаёт таймер сохранения настроек, читает
+  `preferences`, `StartFrameRenderer`, `InputRouter`, `AudioService`, `ProcessSupervisor`
+  и `SessionClient`, применяет `fullscreen`/`vsync`, включает `auto_accept_quit=false`
+  и показывает главное меню (идемпотентно по `_startup_finished`).
+* Публичные методы:
+  * `submit_data_dir(path) -> {ok, error, data_dir?}` — «Продолжить» мастера: проверка,
+    создание папки/маркера (`ensure_data_dir`), атомарная запись bootstrap,
+    `_init_persistence`, `_finish_startup`; при ошибке мастер остаётся на экране, а
+    метод возвращает `{ok:false, error}`.
+  * `get_data_dir() -> String` — абсолютная фактическая папка (в env-режиме выводится
+    из пути настроек/сохранений), `get_data_dir_mode()`, `get_bootstrap_store()`,
+    `is_startup_finished()`.
+  * `can_change_data_dir() -> {ok, reason, message}` — запрещает смену при
+    `_startup_finished == false`, env-режиме (`reason="env"`), активном LAN
+    (`_network_game_active`/живой `network_flow`, `reason="network"`) и активной/
+    приостановленной партии (`_active_world`, `has_paused_run()`, запуск игры;
+    `reason="game"`, текст «Выйдите в главное меню…»).
+  * `prepare_data_dir_change(path) -> {ok, error, mode, abs_path, info?, warning?}` —
+    проверки до копирования: валидность пути, не та же папка, не вложенная/родительская,
+    права, свободное место (`dir_size(current)` как `extra_bytes`); папка с данными →
+    `mode="use_existing"` (без слияния), пустая → `mode="move"`.
+  * `apply_data_dir_change(path, mode := "move") -> {ok, error, old_dir, data_dir, mode,
+    copied_files?, copied_bytes?}` — для `move`: `flush_preferences()`, staging-миграция,
+    затем атомарный bootstrap; если запись bootstrap не удалась —
+    `rollback_migration(target)`, старые stores и папка остаются активными. Для
+    `use_existing`: `ensure_data_dir` + bootstrap. После успеха
+    `_reinit_persistence_after_change()` пересоздаёт stores, перечитывает `settings.json`
+    из новой папки и применяет настройки (звук, экран, vsync, HUD, таймер, палитра),
+    заполняет `data_dir_notice`; старая папка не удаляется.
+* `quit_game()`/`_quit_after_save()` безопасны до завершения старта (аудио может быть
+  `null`). Сброс настроек bootstrap не удаляет.
+
+### 9.3. Экран `godot/screens/data_dir_setup.gd`
+
+`configure(mode, default_path, error_text, resolution)` (до `add_child`), затем
+`_ready()` строит экран в стиле «Стикербука»: заголовок (для recovery — «Папка данных
+недоступна» с путём и причиной), поле пути `DataDirField`, кнопка «Обзор…»
+(`FileDialog` в режиме папок, `use_native_dialog` вкл. вне headless; в headless диалог
+не требуется — путь вводится в поле/программно), inline-строки: статус, найденные
+сохранения/`settings.json`, свободное место, предупреждения (старые данные в прежней
+`user://` остаются; мало места; API недоступен), ошибки; кнопки «Продолжить»
+(disabled при невалидном пути/нехватке места/нет прав) и «Выход» (`app.quit_game()`);
+Esc закрывает диалог/выходит. «Продолжить» вызывает `app.submit_data_dir(path)` и при
+ошибке показывает её inline. Геттеры для тестов: `get_mode()`, `get_status()`,
+`get_path_field()`, `get_path_value()`, `set_path_value(v)`, `get_browse_button()`,
+`get_continue_button()`, `get_exit_button()`, `get_error_text()`, `get_warning_text()`,
+`get_status_text()`, `get_existing_text()`, `get_space_text()`, `get_recovery_text()`,
+`get_folder_dialog()`, `open_folder_dialog()`.
+
+### 9.4. `PreferencesScreen` (`godot/screens/preferences.gd`)
+
+* Вне сетевого контекста в правую карточку добавлена строка «Папка данных»: подпись,
+  однострочный путь с обрезанием (`DataDirLabel`, полный путь в tooltip), кнопка
+  «Изменить…» (`ChangeDataDirButton`) и строка-подсказка/уведомление `DataDirHint`.
+  В сетевом контексте строка не создаётся (кнопка/подпись == `null`). Кнопка
+  `disabled` с пояснением при `can_change_data_dir().ok == false` (партия/LAN/env).
+* «Изменить…» открывает `FileDialog` (в headless ничего не делает — тесты вызывают
+  `request_data_dir_change(path)`). `request_data_dir_change(path)` вызывает
+  `app.prepare_data_dir_change`, при ошибке показывает `DataDirError`, при успехе —
+  модальный диалог `DataDirDialog` (скрим, карточка): для `move` — «Перенести»,
+  для `use_existing` — «Использовать эти данные» с предупреждением; «Отмена» ничего не
+  меняет. Подтверждение вызывает `app.apply_data_dir_change`, при ошибке показывает её
+  в диалоге, при успехе закрывает его и пересоздаёт экран (`app.open_preferences()`),
+  чтобы контролы отражали настройки из новой папки; уведомление `data_dir_notice`
+  показывается один раз в `DataDirHint` (старая папка осталась на месте).
+* Геттеры: `get_data_dir_label()`, `get_change_data_dir_button()`,
+  `get_data_dir_hint()`, `get_data_dir_error()`, `get_data_dir_dialog()`,
+  `get_data_dir_dialog_confirm_button()`, `get_data_dir_dialog_cancel_button()`,
+  `get_data_dir_dialog_error_text()`, `is_data_dir_dialog_open()`.
+* Фокусная цепочка правой карточки дополнена кнопкой «Изменить…», если она активна;
+  Esc сначала закрывает диалог смены папки.
+
+### 9.5. Удалители и общие правила путей
+
+* Windows: `tools/uninstaller/` — Go-хелпер (`main_windows.go`, `//go:build windows`)
+  + общая логика `tools/uninstaller/internal/data` (пути bootstrap, разбор/валидация
+  JSON, запрет корня/дома/системных каталогов, проверка маркера, keep/delete,
+  идемпотентность). `uninstall.exe` копирует себя во временный каталог, спрашивает
+  «Удалить также сохранения и настройки?» (по умолчанию «оставить»), запускает
+  `msiexec /x <ProductCode>` и по явному выбору удаляет данные+`bootstrap.json`.
+  Тестовые флаги `--test-mode --keep-data|--delete-data --bootstrap PATH`.
+* Linux: `tools/uninstaller/linux-uninstall.sh` (POSIX sh) — ставится как
+  `/usr/bin/sonya-adventures-uninstall` в `.deb` и кладётся рядом с AppImage как
+  `sonya-adventures-uninstall.sh`; `dpkg -r` для deb, desktop-интеграция для AppImage,
+  диалог zenity/kdialog или терминал, по умолчанию данные сохраняются; флаги
+  `--keep-data`/`--delete-data`, неинтерактивно данные не удаляются.
+* macOS: `tools/uninstaller/macos/` (`uninstall.sh` + `Info.plist` + `build.sh`) —
+  исполняемый файл `Uninstall Sonya Adventures.app`; `osascript`-диалог «Оставить
+  данные» (по умолчанию) / «Удалить данные» / «Отмена», удаление `.app` из
+  `/Applications`/`~/Applications`, тестовый режим
+  `--test-mode --app-path PATH (--keep-data|--delete-data) [--bootstrap PATH]`.
+* Любой удалитель удаляет данные только при явном выборе, только если `data_dir`
+  абсолютен, не `/`, не `$HOME`, не системный каталог и содержит
+  `.sonya-data.json`; `bootstrap.json` удаляется только после успешного удаления
+  данных. При «оставить» bootstrap сохраняется для переустановки.
+
+### 9.6. Релизный конвейер и проверки
+
+* `tools/release.sh` — единая точка входа (`--targets`, `--output`, `--sign`,
+  `--require-signing`, `--skip-tests`, `--skip-docker`, `--clean`, `--bump`,
+  `--manifest-only`, `--skip-manifest`, `--draft`). Версия — из
+  `internal/buildinfo.AppVersion`; `tools/release/version_tool.py check|bump` сверяет
+  `godot/project.godot`, `godot/export_presets.cfg`,
+  `godot/content/build_info.json` и `internal/content/embedded/build_info.json`.
+* `tools/release/common.sh` — `log/warn/die/require_cmd/version_from_buildinfo/
+  sha256_file/release_commit/version4_from/record_artifact`; переменные `ROOT`,
+  `VERSION`, `DIST_DIR`, `MANIFEST_PARTS_DIR`, `RELEASE_SIGN`,
+  `RELEASE_REQUIRE_SIGNING`.
+* `tools/release/manifest.py` — собирает `release-manifest.json` (schema 1: `version`,
+  `commit`, `app_build_id`, `content_fingerprint`, `signing`, `minimum_os`,
+  `icon_source` с SHA-256 `paw.png`, `icons[]`, `artifacts[]` с
+  `name/platform/arch/kind/size/sha256/signed/notarized` и `required_bytes`,
+  `files[]`) и `SHA256SUMS`; падает на пустых/лишних файлах dist, отсутствии
+  платформенных видов (windows: msi; linux: appimage+deb+uninstaller; macos:
+  pkg+dmg+appzip), несовпадении размеров/SHA-256 и при `--require-signing` с
+  неподписанными артефактами.
+* `tools/release/gen_icons.py` + `check_icons.py` — см. §8.5 плана и README:
+  единственный исходник `paw.png`, stdlib Python 3, детерминированно, проверка
+  `--check` в `tools/test.sh` и `tools/release.sh`.
+* `godot/tests/run_data_dir_checks.gd` — новый набор (в `tools/test.sh`): пути
+  bootstrap, `SONYA_BOOTSTRAP_PATH`, приоритет env → bootstrap → мастер, валидация
+  путей (Unix и Windows), запись/резерв/битый JSON/schema, маркер, подсчёт сохранений,
+  свободное место, миграция/откат, App в режимах bootstrap/env/мастер/recovery, мастер
+  (первый запуск/повторный запуск/recovery/невалидный bootstrap), строка «Папка
+  данных» в «Настройках», диалог переноса/использования, блокировка в партии/LAN/env и
+  отсутствие строки в сетевом контексте.
+* `tools/release/linux.sh`, `windows-msi.sh`, `macos.sh` пишут staging, проверяют
+  содержимое smoke-скриптами (`tools/release/linux/smoke.sh`,
+  `tools/release/windows/...`, `tools/release/macos/smoke.sh`) и только потом
+  переносят артефакты в `DIST_DIR` + JSON-фрагменты в `MANIFEST_PARTS_DIR`.
+* `.github/workflows/release.yml` — `workflow_dispatch` и тег `v*`: job `linux`
+  (Docker-образ из `tools/release/docker/Dockerfile`), job `windows`
+  (`windows-latest`, Go 1.27.5 + Python 3.12 + Godot 4.8/шаблоны + WiX 5.0.2,
+  `release.sh --targets windows --skip-tests --skip-manifest`), job `macos`
+  (`macos-14`, установка Godot+шаблонов, нативная сборка), job `publish` (сводит
+  фрагменты, пишет манифест/checksums, публикует GitHub Release для тега).
+  `tools/release.sh` на Windows Git Bash (MINGW/MSYS/CYGWIN) запускает
+  `windows-msi.sh` нативно; Linux/Windows в Docker — для локальной macOS-сборки.
+* `.gitignore` — `dist/`, ключи (`*.p12`, `*.pfx`, `*.key`, `*.pem`), `*.log`.
+* Тесты: `run_data_dir_checks.gd` — 293 проверки; `run_settings_checks.gd` — 125;
+  `go test ./...` и `sonya-convert -check` зелёные; иконки — `gen_icons.py --check`
+  и `check_icons.py`.

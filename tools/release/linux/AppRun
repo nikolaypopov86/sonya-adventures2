@@ -1,0 +1,10 @@
+#!/bin/sh
+# AppRun for the Sonya Adventures AppImage.
+#
+# Starts the game executable from inside the mounted (or extracted) AppDir and
+# forwards every argument unchanged. The Go sidecar sits next to the game
+# executable in usr/bin, where ProcessSupervisor finds it without
+# SONYA_SERVER_PATH, so no environment juggling is needed here.
+set -eu
+APPDIR="${APPDIR:-$(cd "$(dirname "$0")" && pwd)}"
+exec "$APPDIR/usr/bin/sonya-adventures" "$@"

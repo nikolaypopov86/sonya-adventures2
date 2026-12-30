@@ -12,4 +12,11 @@ plan.md
 
 # Local release packages produced by ./build.sh
 /build/
-s
+
+# Release artifacts, signing keys and logs are never committed
+/dist/
+*.p12
+*.pfx
+*.key
+*.pem
+*.log

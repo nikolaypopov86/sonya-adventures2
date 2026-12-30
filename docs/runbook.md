@@ -1,6 +1,6 @@
 # Runbook: запуск, сборка, проверки и диагностика
 
-**Актуально для версии приложения 0.8.0.**
+**Актуально для версии приложения 0.9.0.**
 
 ## 1. Окружение
 
@@ -8,7 +8,7 @@
 |---|---|---|
 | Go | 1.27.5 | внешних модулей нет; `CGO_ENABLED=0` для sidecar |
 | Godot | 4.8.stable | `godot` в PATH или `GODOT_BIN` с полным путём к бинарнику |
-| Python | не требуется | исходный проект остаётся отдельно для rollback |
+| Python | 3 (только stdlib) | генератор/проверка иконок `paw.png`, манифест релиза; для запуска игры не нужен |
 
 Переменные: `SONYA_SERVER_PATH` — путь к бинарнику sidecar (переопределяет поиск);
 `GODOT_BIN` — бинарник Godot для скриптов; `SONYA_VERSION` — версия для `-ldflags`
@@ -56,10 +56,13 @@ bash tools/test.sh
 
 Порядок: `gofmt -l` → `go vet ./...` → `go test -race ./...` →
 `go run ./cmd/sonya-convert -check` → `tools/build-server.sh` → `godot --headless --import`
-→ `run_ui_kit_checks.gd`, `run_saves_checks.gd`, `run_settings_checks.gd`, `run_core_checks.gd`, `run_world_checks.gd`,
+→ `python3 tools/release/gen_icons.py --check` → `python3 tools/release/check_icons.py`
+→ `run_ui_kit_checks.gd`, `run_saves_checks.gd`, `run_data_dir_checks.gd`, `run_settings_checks.gd`, `run_core_checks.gd`, `run_world_checks.gd`,
 `run_net_checks.gd`, `run_rules_checks.gd`, `run_multiplayer_checks.gd`, `run_lan_e2e_checks.gd`,
 `run_lan_23levels_checks.gd`, `run_all.gd` (фактический список — в цикле
-`tools/test.sh`; новые наборы подхватываются, если файл есть).
+`tools/test.sh`; новые наборы подхватываются, если файл есть). Мастер папки данных не
+мешает наборам: `tools/test.sh` выставляет `SONYA_SAVE_DIR`/`SONYA_SETTINGS_PATH`, а
+`run_data_dir_checks.gd` сам изолирует bootstrap/данные во временных каталогах.
 
 Отдельные команды:
 
@@ -70,6 +73,7 @@ godot --headless --path godot --script res://tests/run_ui_kit_checks.gd
 godot --headless --path godot --script res://tests/run_core_checks.gd
 godot --headless --path godot --script res://tests/run_saves_checks.gd
 godot --headless --path godot --script res://tests/run_settings_checks.gd
+godot --headless --path godot --script res://tests/run_data_dir_checks.gd
 godot --headless --path godot --script res://tests/run_world_checks.gd
 godot --headless --path godot --script res://tests/run_net_checks.gd
 godot --headless --path godot --script res://tests/run_rules_checks.gd
@@ -77,7 +81,7 @@ godot --headless --path godot --script res://tests/run_multiplayer_checks.gd
 godot --headless --path godot --script res://tests/run_lan_e2e_checks.gd
 godot --headless --path godot --script res://tests/run_lan_23levels_checks.gd
 godot --headless --path godot --script res://tests/run_all.gd
-# скриншоты (нужен дисплей; 23 эталона 1440×960, «до» — в docs/screenshots/baseline/):
+# скриншоты (нужен дисплей; 24 эталона 1440×960, «до» — в docs/screenshots/baseline/):
 godot --windowed --resolution 1440x960 --path godot --script res://tests/capture_screens.gd
 ```
 
@@ -85,8 +89,8 @@ godot --windowed --resolution 1440x960 --path godot --script res://tests/capture
 `SONYA_SAVE_DIR` и `SONYA_SETTINGS_PATH` (как это делает `tools/test.sh`), чтобы не
 затронуть реальные `user://saves` и `user://settings.json` разработчика.
 
-Ориентиры на момент последней проверки: UI kit 76/0, saves 185/0, settings 125/0,
-core 259/0, world 1217 assertions/0, net 403/0, rules 1082/0, multiplayer
+Ориентиры на момент последней проверки (полный `tools/test.sh` — `ALL CHECKS PASSED`):
+UI kit 77/0, saves 185/0, data dir 293/0, settings 125/0, core 259/0, world 1217 assertions/0, net 403/0, rules 1082/0, multiplayer
 (сессия+мир+UI+бюджеты) 1181/0, LAN e2e 181/0, LAN 23 уровня 226/0, integration 74/0;
 Go-тесты — `ok` по всем пакетам (`internal/game` включает кооператив и 23 уровня).
 Точные числа растут вместе с тестами — смотрите итоговую строку каждого набора. В логах
@@ -102,7 +106,7 @@ load level 999`, `GameWorld: ... build failed`), одно сообщение д�
 `../ui.md`): токены, контраст, компоненты и галерея описаны в
 [ui-stickerbook.md](ui-stickerbook.md). `run_ui_kit_checks.gd` проверяет палитру и
 WCAG-пары, шрифты, сгенерированные текстуры, стикер-компоненты, шесть палитр кошки,
-вписывание итогов для четырёх игроков и размеры всех 23 PNG. При изменении интерфейса
+вписывание итогов для четырёх игроков и размеры всех 24 PNG. При изменении интерфейса
 сначала переснимите эталоны `capture_screens.gd`, затем запускайте UI kit и полный
 `tools/test.sh`. На HiDPI-машине скрипт съёмки сам приводит кадр к 1440×960; прежние
 скриншоты сохранены в `docs/screenshots/baseline/` для сравнения «до/после».
@@ -158,8 +162,11 @@ SONYA_VERSION=0.3.0 ./build.sh
    наличие всех JSON/текстур/шрифтов/звуков/кадров в PCK и реальную игру (меню → новая
    игра → сбор монеты через упакованный sidecar → пауза; также проверяются все 6 палитр
    кошки × 48 кадров в PCK и совпадение `content_fingerprint`/`app_build_id` из `hello` v3
-   с `content/build_info.json`). Ожидаемо: `PACK CHECK SUMMARY: 23 passed, 0 failed` и
-   `PACK CHECK OK`.
+   с `content/build_info.json`). `pack_check.gd` сам изолирует данные во временном
+   каталоге через `SONYA_SAVE_DIR`/`SONYA_SETTINGS_PATH`/`SONYA_BOOTSTRAP_PATH` (env
+   override отключает мастер первой папки данных, реальные сохранения не читаются) и
+   удаляет его после прогона; `build.sh` передаёт те же переменные явно. Ожидаемо:
+   `PACK CHECK SUMMARY: 24 passed, 0 failed` и `PACK CHECK OK`.
 6. Пакет переносится в `build/sonya-adventures-<version>-<os>-<arch>/`, создаётся
    `build/<пакет>.tar.gz`. Временные каталоги и логи удаляются (при ошибке — хвост лога
    в stderr, staging удаляется, `build/` не засоряется).
@@ -167,8 +174,8 @@ SONYA_VERSION=0.3.0 ./build.sh
 Запуск пакета:
 
 ```bash
-build/sonya-adventures-0.8.0-macos-arm64/run.command   # macOS, двойной клик
-build/sonya-adventures-0.8.0-macos-arm64/run.sh        # любой Unix / Git Bash
+build/sonya-adventures-0.9.0-macos-arm64/run.command   # macOS, двойной клик
+build/sonya-adventures-0.9.0-macos-arm64/run.sh        # любой Unix / Git Bash
 build\sonya-adventures-...-windows-x86_64\run.bat      # Windows
 ```
 
@@ -177,9 +184,9 @@ build\sonya-adventures-...-windows-x86_64\run.bat      # Windows
 переносить целиком (в том числе в путь с пробелами). Проверка пакета вручную:
 
 ```bash
-cd build/sonya-adventures-0.8.0-macos-arm64
-./run.sh --headless --script res://checks/pack_check.gd   # PACK CHECK OK
-./run.sh --windowed --resolution 1440x960                 # обычный запуск
+cd build/sonya-adventures-0.9.0-macos-arm64
+./run.sh --headless --script res://checks/pack_check.gd   # PACK CHECK OK (данные изолированы во временном каталоге)
+./run.sh --windowed --resolution 1440x960                 # обычный запуск (при первом запуске — мастер папки данных)
 ```
 
 ### 5.2. Нативный экспорт (когда установлены export templates 4.8)
@@ -201,11 +208,87 @@ Export Templates, или `~/Library/Application Support/Godot/export_templates/4
 (для macOS — в `Contents/MacOS` .app).
 
 **Статус упаковки:** `./build.sh` проверен на macOS arm64 (пакет 135 МБ + архив 80 МБ,
-самопроверка 23/0, запуск через лаунчеры). Sidecar кросс-компилируется под linux/amd64
+самопроверка 24/0, запуск через лаунчеры). Sidecar кросс-компилируется под linux/amd64
 и windows/amd64 (проверено сборкой), но упаковка и запуск на Linux/Windows в этом
 окружении не выполнялись; нативный экспорт `tools/package.sh` не проверен — нет
 шаблонов экспорта 4.8. Перед релизом прогоните `./build.sh` на целевых ОС и ручной
 чек-лист из `docs/parity-report.md` §7.
+
+### 5.3. Релизные установщики: `tools/release.sh`
+
+```bash
+# macOS: .pkg/.dmg/.app.zip нативно + Linux/Windows в Docker (нужны export templates 4.8)
+tools/release.sh --targets all
+tools/release.sh --targets macos --sign --require-signing
+tools/release.sh --targets linux,windows --sign
+
+# Linux-раннер: Linux/Windows собираются напрямую (в контейнере — то же самое)
+tools/release.sh --targets linux,windows --skip-tests
+
+# Сервисные режимы
+tools/release.sh --bump                    # синхронизировать версию по internal/buildinfo.AppVersion
+tools/release.sh --targets none --manifest-only
+tools/release.sh --targets all --output dist/0.9.0 --clean
+```
+
+Результат — `dist/<версия>/`: `sonya-adventures-<v>-windows-x86_64.msi`,
+`sonya-adventures-<v>-macos-universal.pkg|.dmg|.app.zip`,
+`sonya-adventures-<v>-linux-x86_64.AppImage`,
+`sonya-adventures-<v>-linux-amd64.deb`, `sonya-adventures-uninstall.sh`,
+`SHA256SUMS`, `release-manifest.json` (+ `.asc` при GPG-подписи). Каталог `dist/`
+не коммитится. Флаги: `--targets`, `--output`, `--sign`, `--require-signing`,
+`--skip-tests`, `--skip-docker` (macOS-only), `--clean`, `--bump`,
+`--manifest-only`, `--skip-manifest`, `--draft` (совместимость).
+
+Проверка артефактов и целостности:
+
+```bash
+cd dist/0.9.0
+shasum -a 256 -c SHA256SUMS          # macOS; на Linux — sha256sum -c SHA256SUMS
+python3 -m json.tool release-manifest.json | head -40
+# подпись macOS (при наличии сертификатов)
+codesign --verify --deep --strict "Sonya Adventures.app"
+spctl -a -vv "Sonya Adventures.app"
+xcrun stapler validate sonya-adventures-0.9.0-macos-universal.pkg
+# подпись Windows
+osslsigncode verify -in sonya-adventures-0.9.0-windows-x86_64.msi
+# GPG (Linux)
+gpg --verify sonya-adventures-0.9.0-linux-x86_64.AppImage.asc sonya-adventures-0.9.0-linux-x86_64.AppImage
+```
+
+Полный конвейер (Docker-образ, секреты CI, smoke-тесты, чек-лист чистых VM,
+troubleshooting) — в [release-build.md](release-build.md). В текущем окружении
+без Docker/export templates реальные установщики не собирались: проверены Go/Godot
+тесты, иконки, Python-логика манифеста/версий и синтаксис скриптов.
+
+### 5.4. Папка данных, первый запуск и удаление
+
+* Первый запуск без `bootstrap.json`: мастер «Где хранить сохранения и настройки?»
+  предлагает прежний `user://`, проверяет права/свободное место (≥64 МиБ), считает
+  существующие сохранения и пишет `bootstrap.json` + `.sonya-data.json` только после
+  «Продолжить». Примеры расположения bootstrap:
+  * Windows `%APPDATA%\SonyaAdventures\bootstrap.json`;
+  * macOS `~/Library/Application Support/SonyaAdventures/bootstrap.json`;
+  * Linux `${XDG_CONFIG_HOME:-~/.config}/sonya-adventures/bootstrap.json`.
+* Формат: `{"schema_version": 1, "data_dir": "/абсолютный/путь"}`. Внутри папки —
+  `saves/`, `settings.json`, `.sonya-data.json`. Повреждённый primary заменяется
+  валидным `.bak`; невалидный bootstrap открывает мастер с диагностикой; пропавшая
+  папка — экран восстановления (данные не удаляются, путь можно выбрать заново).
+* Dev/test override: `SONYA_SAVE_DIR`/`SONYA_SETTINGS_PATH` (приоритет, мастер не
+  показывается), `SONYA_BOOTSTRAP_PATH` (только путь файла bootstrap).
+* «Настройки» → «Папка данных» → «Изменить…»: перенос через staging с проверкой
+  размеров/SHA-256, атомарное обновление bootstrap, при ошибке старая папка активна;
+  папка с данными не сливается (предлагается использовать её данные или отмена);
+  во время партии/паузы/LAN — кнопка disabled, в сетевом контексте строки нет.
+* Удаление: Windows `uninstall.exe`/ARP; macOS `Uninstall Sonya Adventures.app`;
+  Linux `sonya-adventures-uninstall.sh` / `sonya-adventures-uninstall` / `apt remove`.
+  По умолчанию данные остаются; удаление данных — только явным выбором и после
+  проверки маркера/пути. Тестовые режимы удалителей:
+  `uninstall.exe --test-mode --keep-data|--delete-data --bootstrap PATH`,
+  `uninstall --test-mode --app-path PATH (--keep-data|--delete-data) [--bootstrap PATH]`,
+  `sonya-adventures-uninstall.sh --keep-data|--delete-data`.
+* Проверки: `bash tools/test.sh` (включая `run_data_dir_checks.gd` и иконки),
+  `go test ./tools/uninstaller/...`.
 
 ## 6. Ручная отладка протокола
 

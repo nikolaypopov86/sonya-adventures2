@@ -13,7 +13,7 @@ const LEFT_CARD_X := 72.0
 const LEFT_CARD_WIDTH := 622.0
 const RIGHT_CARD_X := 722.0
 const RIGHT_CARD_WIDTH := 646.0
-const PALETTE_BUTTON_SIZE := Vector2(196, 46)
+const PALETTE_BUTTON_SIZE := Vector2(196, 34)
 const PALETTE_GRID_COLUMNS := 2
 const PREVIEW_SIZE := 118.0
 const TITLE_CENTER_Y := 78.0
@@ -53,6 +53,18 @@ var _reset_text: Label = null
 var _reset_cancel_button: Button = null
 var _reset_confirm_button: Button = null
 var _reset_dialog_open := false
+var _data_dir_label: Label = null
+var _change_data_dir_button: Button = null
+var _data_dir_hint: Label = null
+var _data_dir_error: Label = null
+var _data_dir_dialog: Control = null
+var _data_dir_dialog_text: Label = null
+var _data_dir_dialog_error: Label = null
+var _data_dir_dialog_cancel: Button = null
+var _data_dir_dialog_confirm: Button = null
+var _data_dir_dialog_open := false
+var _pending_data_change: Dictionary = {}
+var _folder_dialog: FileDialog = null
 
 
 ## Configured by App before the screen enters the tree. In network context
@@ -268,7 +280,7 @@ func _build_sound_card(prefs: Dictionary) -> void:
 
 
 func _build_cat_network_card(prefs: Dictionary) -> void:
-	var card := UiKit.make_card(30, UiKit.CARD, UiKit.INK, 5, 28.0, 22.0, Vector2(8.0, 8.0))
+	var card := UiKit.make_card(30, UiKit.CARD, UiKit.INK, 5, 28.0, 20.0, Vector2(8.0, 8.0))
 	card.name = "CatNetworkCard"
 	card.position = Vector2(RIGHT_CARD_X, CARD_TOP)
 	card.size = Vector2(RIGHT_CARD_WIDTH, CARD_HEIGHT)
@@ -276,7 +288,7 @@ func _build_cat_network_card(prefs: Dictionary) -> void:
 
 	var column := VBoxContainer.new()
 	column.name = "PreferencesRightColumn"
-	column.add_theme_constant_override("separation", 6 if _network_context else 8)
+	column.add_theme_constant_override("separation", 5)
 	card.add_child(column)
 	var section_subtitle := "Выбери окрас и позови друзей"
 	if _network_context:
@@ -318,7 +330,7 @@ func _build_cat_network_card(prefs: Dictionary) -> void:
 
 	var preview_panel := UiKit.make_card(28, UiKit.SUN_PALE, UiKit.INK, 3, 9.0, 9.0, Vector2(4.0, 4.0))
 	preview_panel.name = "PalettePreviewCard"
-	preview_panel.custom_minimum_size = Vector2(140.0, 144.0)
+	preview_panel.custom_minimum_size = Vector2(140.0, 100.0)
 	preview_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	palette_row.add_child(preview_panel)
 	_palette_preview = TextureRect.new()
@@ -340,6 +352,8 @@ func _build_cat_network_card(prefs: Dictionary) -> void:
 	_build_palette_buttons(_gameplay)
 
 	column.add_child(UiKit.make_divider())
+	if not _network_context:
+		_build_data_dir_row(column)
 
 	var network_header := HBoxContainer.new()
 	network_header.alignment = BoxContainer.ALIGNMENT_BEGIN
@@ -472,6 +486,280 @@ func _build_reset_row(column: VBoxContainer) -> void:
 	)
 	saved_pill.name = "SettingsSavedPill"
 	row.add_child(saved_pill)
+
+
+## "Папка данных" row: current path + "Изменить…" button. Only built outside
+## the network context; the button is disabled with an explanation while a
+## run/LAN match is active or when the path is fixed by env overrides.
+func _build_data_dir_row(column: VBoxContainer) -> void:
+	var header := HBoxContainer.new()
+	header.name = "DataDirHeader"
+	header.add_theme_constant_override("separation", 10)
+	header.alignment = BoxContainer.ALIGNMENT_BEGIN
+	column.add_child(header)
+	var caption := UiKit.make_label("Папка данных", 20, UiKit.INK, "bold", HORIZONTAL_ALIGNMENT_LEFT)
+	caption.name = "DataDirCaption"
+	caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	header.add_child(caption)
+	_change_data_dir_button = UiKit.make_button("Изменить…", _gameplay, Vector2(176, 46), "secondary", "folder", 17)
+	_change_data_dir_button.name = "ChangeDataDirButton"
+	header.add_child(_change_data_dir_button)
+	_data_dir_label = UiKit.make_label(
+		str(app.get_data_dir()) if app != null and app.has_method("get_data_dir") else "",
+		15, UiKit.INK_SOFT, "regular", HORIZONTAL_ALIGNMENT_LEFT
+	)
+	_data_dir_label.name = "DataDirLabel"
+	_data_dir_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_data_dir_label.clip_text = true
+	_data_dir_label.tooltip_text = _data_dir_label.text
+	_data_dir_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_child(_data_dir_label)
+	_data_dir_hint = UiKit.make_label("", 14, UiKit.INK_SOFT, "regular", HORIZONTAL_ALIGNMENT_LEFT)
+	_data_dir_hint.name = "DataDirHint"
+	_data_dir_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_data_dir_hint.clip_text = true
+	_data_dir_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_data_dir_hint.visible = false
+	column.add_child(_data_dir_hint)
+	_data_dir_error = UiKit.make_label("", 14, UiKit.DANGER, "semi", HORIZONTAL_ALIGNMENT_LEFT)
+	_data_dir_error.name = "DataDirError"
+	_data_dir_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_data_dir_error.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_data_dir_error.visible = false
+	column.add_child(_data_dir_error)
+
+	var can: Dictionary = {"ok": true, "message": ""}
+	if app != null and app.has_method("can_change_data_dir"):
+		can = app.can_change_data_dir()
+	if not bool(can.get("ok", false)):
+		_change_data_dir_button.disabled = true
+		_data_dir_hint.text = str(can.get("message", ""))
+		_change_data_dir_button.tooltip_text = str(can.get("message", ""))
+	else:
+		_data_dir_hint.text = ""
+		_change_data_dir_button.tooltip_text = "Сохранения и настройки лежат в этой папке. При смене данные переносятся безопасно."
+	var notice := ""
+	if app != null:
+		var raw_notice = app.get("data_dir_notice")
+		if raw_notice != null and str(raw_notice) != "":
+			notice = str(raw_notice)
+			app.set("data_dir_notice", "")
+	if notice != "":
+		_data_dir_hint.text = notice
+	_data_dir_hint.visible = _data_dir_hint.text != ""
+	_data_dir_hint.tooltip_text = _data_dir_hint.text
+
+	_folder_dialog = FileDialog.new()
+	_folder_dialog.name = "DataDirFolderDialog"
+	_folder_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+	_folder_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_folder_dialog.title = "Выберите новую папку данных"
+	_folder_dialog.ok_button_text = "Выбрать"
+	_folder_dialog.cancel_button_text = "Отмена"
+	_folder_dialog.use_native_dialog = DisplayServer.get_name() != "headless"
+	_folder_dialog.dir_selected.connect(_on_data_dir_folder_selected)
+	_folder_dialog.file_selected.connect(_on_data_dir_folder_selected)
+	add_child(_folder_dialog)
+	_change_data_dir_button.pressed.connect(_on_change_data_dir_pressed)
+
+
+func _on_change_data_dir_pressed() -> void:
+	if _change_data_dir_button == null or _change_data_dir_button.disabled:
+		return
+	if app == null or _folder_dialog == null:
+		return
+	if DisplayServer.get_name() == "headless":
+		# Deterministic headless fallback: tests call request_data_dir_change().
+		return
+	_folder_dialog.current_dir = str(app.get_data_dir()) if app.has_method("get_data_dir") else ""
+	_folder_dialog.popup_centered(Vector2i(900, 620))
+
+
+func _on_data_dir_folder_selected(path: String) -> void:
+	if path != "":
+		request_data_dir_change(path)
+
+
+## Validates a candidate folder (dialog result or tests) and opens the
+## confirmation dialog for moving data or adopting an existing data folder.
+func request_data_dir_change(path: String) -> Dictionary:
+	if app == null or not app.has_method("prepare_data_dir_change"):
+		return {"ok": false, "error": "Смена папки данных недоступна."}
+	var prepared: Dictionary = app.prepare_data_dir_change(path)
+	if not bool(prepared.get("ok", false)):
+		_show_data_dir_error(str(prepared.get("error", "Не удалось выбрать папку данных.")))
+		return prepared
+	if _data_dir_error != null:
+		_data_dir_error.text = ""
+		_data_dir_error.visible = false
+	_pending_data_change = prepared
+	_open_data_dir_dialog(prepared)
+	return prepared
+
+
+func _show_data_dir_error(text: String) -> void:
+	if _data_dir_error != null:
+		_data_dir_error.text = text
+		_data_dir_error.visible = text != ""
+
+
+func _ensure_data_dir_dialog() -> void:
+	if _data_dir_dialog != null:
+		return
+	_data_dir_dialog = Control.new()
+	_data_dir_dialog.name = "DataDirDialog"
+	_data_dir_dialog.visible = false
+	_data_dir_dialog.mouse_filter = Control.MOUSE_FILTER_STOP
+	_data_dir_dialog.z_index = 25
+	add_child(_data_dir_dialog)
+	_data_dir_dialog.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var scrim := UiKit.make_scrim()
+	scrim.name = "Dimmer"
+	scrim.mouse_filter = Control.MOUSE_FILTER_STOP
+	_data_dir_dialog.add_child(scrim)
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	center.name = "Center"
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_data_dir_dialog.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel := UiKit.make_card(32, UiKit.CARD, UiKit.INK, 5, 36.0, 28.0, Vector2(9.0, 9.0))
+	panel.name = "DataDirPanel"
+	panel.custom_minimum_size = Vector2(840, 0.0)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	center.add_child(panel)
+	var column := VBoxContainer.new()
+	column.name = "DataDirContent"
+	column.add_theme_constant_override("separation", 14)
+	panel.add_child(column)
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 14)
+	column.add_child(header)
+	header.add_child(UiKit.make_icon_tile("folder", UiKit.SUN, UiKit.INK, 54.0, 18))
+	var title := UiKit.make_label("Сменить папку данных?", 36, UiKit.INK, "bold", HORIZONTAL_ALIGNMENT_LEFT)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	_data_dir_dialog_text = UiKit.make_label("", 20, UiKit.INK, "regular", HORIZONTAL_ALIGNMENT_LEFT)
+	_data_dir_dialog_text.name = "DataDirDialogText"
+	_data_dir_dialog_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_data_dir_dialog_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_child(_data_dir_dialog_text)
+	_data_dir_dialog_error = UiKit.make_label("", 18, UiKit.DANGER, "semi", HORIZONTAL_ALIGNMENT_LEFT)
+	_data_dir_dialog_error.name = "DataDirDialogError"
+	_data_dir_dialog_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_data_dir_dialog_error.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_data_dir_dialog_error.visible = false
+	column.add_child(_data_dir_dialog_error)
+	column.add_child(UiKit.make_divider(2.0, UiKit.muted(UiKit.INK, 0.12)))
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_END
+	buttons.add_theme_constant_override("separation", 14)
+	column.add_child(buttons)
+	_data_dir_dialog_cancel = UiKit.make_button("Отмена", _gameplay, Vector2(220, 58), "secondary", "close", 22)
+	_data_dir_dialog_cancel.name = "CancelDataDirButton"
+	_data_dir_dialog_cancel.pressed.connect(func() -> void: _close_data_dir_dialog(true))
+	buttons.add_child(_data_dir_dialog_cancel)
+	_data_dir_dialog_confirm = UiKit.make_button("Перенести", _gameplay, Vector2(250, 58), "primary", "folder", 22)
+	_data_dir_dialog_confirm.name = "ConfirmDataDirButton"
+	_data_dir_dialog_confirm.pressed.connect(_confirm_data_dir_change)
+	buttons.add_child(_data_dir_dialog_confirm)
+	for button in [_data_dir_dialog_cancel, _data_dir_dialog_confirm]:
+		var other: Button = _data_dir_dialog_confirm if button == _data_dir_dialog_cancel else _data_dir_dialog_cancel
+		button.focus_next = button.get_path_to(other)
+		button.focus_previous = button.get_path_to(other)
+		for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
+			button.set_focus_neighbor(side, button.get_path_to(other))
+
+
+func _open_data_dir_dialog(prepared: Dictionary) -> void:
+	_ensure_data_dir_dialog()
+	var target := str(prepared.get("abs_path", ""))
+	var mode := str(prepared.get("mode", "move"))
+	if _data_dir_dialog_error != null:
+		_data_dir_dialog_error.text = ""
+		_data_dir_dialog_error.visible = false
+	if mode == "use_existing":
+		_data_dir_dialog_text.text = "%s\n\nПапка: %s\nТекущие сохранения и настройки останутся на старом месте." % [
+			str(prepared.get("warning", "В выбранной папке уже есть данные.")), target
+		]
+		_data_dir_dialog_confirm.text = "Использовать эти данные"
+	else:
+		_data_dir_dialog_text.text = "Перенести сохранения и настройки в новую папку?\n\nНовая папка: %s\nТекущая папка останется на месте — её можно будет удалить вручную позже." % target
+		_data_dir_dialog_confirm.text = "Перенести"
+	_data_dir_dialog.visible = true
+	_data_dir_dialog_open = true
+	call_deferred("_focus_data_dir_cancel")
+
+
+func _focus_data_dir_cancel() -> void:
+	if _data_dir_dialog_open and _data_dir_dialog_cancel != null and is_instance_valid(_data_dir_dialog_cancel):
+		_data_dir_dialog_cancel.grab_focus()
+
+
+func _close_data_dir_dialog(restore_focus: bool) -> void:
+	if _data_dir_dialog != null:
+		_data_dir_dialog.visible = false
+	_data_dir_dialog_open = false
+	_pending_data_change = {}
+	if restore_focus and _change_data_dir_button != null and is_instance_valid(_change_data_dir_button) \
+			and _change_data_dir_button.is_inside_tree() and _change_data_dir_button.is_visible_in_tree():
+		_change_data_dir_button.grab_focus()
+
+
+func _confirm_data_dir_change() -> void:
+	if _pending_data_change.is_empty() or app == null or not app.has_method("apply_data_dir_change"):
+		return
+	var target := str(_pending_data_change.get("abs_path", ""))
+	var mode := str(_pending_data_change.get("mode", "move"))
+	var result: Dictionary = app.apply_data_dir_change(target, mode)
+	if not bool(result.get("ok", false)):
+		if _data_dir_dialog_error != null:
+			_data_dir_dialog_error.text = str(result.get("error", "Не удалось сменить папку данных."))
+			_data_dir_dialog_error.visible = true
+		return
+	_pending_data_change = {}
+	_close_data_dir_dialog(false)
+	# Settings were reloaded from the new folder: rebuild the screen so all
+	# controls reflect the adopted settings and the new path.
+	if app.has_method("open_preferences"):
+		app.open_preferences()
+
+
+func get_data_dir_label() -> Label:
+	return _data_dir_label
+
+
+func get_change_data_dir_button() -> Button:
+	return _change_data_dir_button
+
+
+func get_data_dir_hint() -> Label:
+	return _data_dir_hint
+
+
+func get_data_dir_error() -> Label:
+	return _data_dir_error
+
+
+func get_data_dir_dialog() -> Control:
+	return _data_dir_dialog
+
+
+func get_data_dir_dialog_confirm_button() -> Button:
+	return _data_dir_dialog_confirm
+
+
+func get_data_dir_dialog_cancel_button() -> Button:
+	return _data_dir_dialog_cancel
+
+
+func get_data_dir_dialog_error_text() -> String:
+	return _data_dir_dialog_error.text if _data_dir_dialog_error != null else ""
+
+
+func is_data_dir_dialog_open() -> bool:
+	return _data_dir_dialog_open
 
 
 func _build_reset_dialog() -> void:
@@ -774,6 +1062,8 @@ func _wire_focus() -> void:
 		right_chain.append(_network_create_button)
 		right_chain.append(_network_join_button)
 		right_chain.append(_network_port_field)
+		if _change_data_dir_button != null and not _change_data_dir_button.disabled:
+			right_chain.append(_change_data_dir_button)
 		if _reset_button != null:
 			right_chain.append(_reset_button)
 	var rcount := right_chain.size()
@@ -822,6 +1112,9 @@ func _on_join_game_pressed() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
+		if _data_dir_dialog_open:
+			_close_data_dir_dialog(true)
+			return
 		if _reset_dialog_open:
 			_close_reset_dialog(true)
 			return

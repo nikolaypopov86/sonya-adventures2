@@ -93,7 +93,7 @@ func TestRunProcessesRequestsUntilEOF(t *testing.T) {
 	if !responses[0].OK {
 		t.Fatalf("hello failed: %+v", responses[0].Error)
 	}
-	assertJSONEqual(t, responses[0].Result, `{"protocol":3,"server_version":"0.8.0","methods":["hello","ping","session.create","session.command","session.snapshot","session.close","coop.create","coop.command","coop.snapshot"],"content_format":1,"content_fingerprint":"","app_build_id":""}`)
+	assertJSONEqual(t, responses[0].Result, `{"protocol":3,"server_version":"0.9.0","methods":["hello","ping","session.create","session.command","session.snapshot","session.close","coop.create","coop.command","coop.snapshot"],"content_format":1,"content_fingerprint":"","app_build_id":""}`)
 	if !responses[1].OK {
 		t.Fatalf("ping failed: %+v", responses[1].Error)
 	}
@@ -127,13 +127,13 @@ func TestRunProcessesRequestsUntilEOF(t *testing.T) {
 		}
 	}
 	errText := errOut.String()
-	if !strings.Contains(errText, "sonya-server 0.8.0: protocol 3, content format 1") {
+	if !strings.Contains(errText, "sonya-server 0.9.0: protocol 3, content format 1") {
 		t.Fatalf("startup line missing from stderr: %q", errText)
 	}
 	if !strings.Contains(errText, "1 malformed request line") {
 		t.Fatalf("malformed-lines summary missing from stderr: %q", errText)
 	}
-	if strings.Contains(out.String(), "malformed") || strings.Contains(out.String(), "sonya-server 0.8.0:") {
+	if strings.Contains(out.String(), "malformed") || strings.Contains(out.String(), "sonya-server 0.9.0:") {
 		t.Fatalf("diagnostics leaked to stdout: %s", out.String())
 	}
 }
@@ -323,7 +323,7 @@ func TestRunTickerAdvancesTimer(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not return after stdin EOF")
 	}
-	if !strings.Contains(errOut.String(), "sonya-server 0.8.0: protocol 3") {
+	if !strings.Contains(errOut.String(), "sonya-server 0.9.0: protocol 3") {
 		t.Fatalf("startup line missing from stderr: %q", errOut.String())
 	}
 }

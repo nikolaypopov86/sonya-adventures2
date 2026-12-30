@@ -30,7 +30,7 @@ else
 fi
 mkdir -p "$OUT_DIR"
 
-VERSION="${SONYA_VERSION:-0.8.0}"
+VERSION="${SONYA_VERSION:-0.9.0}"
 CGO_ENABLED=0 GOOS="$TARGET_OS" GOARCH="$TARGET_ARCH" \
   go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
   -o "$OUT_DIR/$EXE" ./cmd/sonya-server

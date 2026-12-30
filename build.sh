@@ -12,7 +12,7 @@
 #
 # Environment:
 #   GODOT_BIN     path to the Godot 4.8 executable (auto-detected when omitted)
-#   SONYA_VERSION package version (default 0.8.0)
+#   SONYA_VERSION package version (default 0.9.0)
 #
 # Notes:
 #   * Works without Godot export templates: resources are packed with
@@ -67,7 +67,7 @@ show_log() {
 # ---------------------------------------------------------------------------
 command -v go >/dev/null 2>&1 || die "Go 1.27 is not installed (go not found in PATH)"
 
-VERSION="${SONYA_VERSION:-0.8.0}"
+VERSION="${SONYA_VERSION:-0.9.0}"
 
 case "$(uname -s)" in
   Darwin)
@@ -316,7 +316,16 @@ EOF
 if [ "$VERIFY" = 1 ]; then
   step "5/6 Verifying the packaged bundle (PCK + runtime + sidecar, headless)"
   VERIFY_LOG="$LOG_DIR/pack_check.log"
-  if ! SONYA_SERVER_PATH="$STAGE/$SIDECAR_NAME" "$RUNTIME_EXEC" \
+  # Isolated data paths: the packaged self-check must start in the main menu
+  # (env overrides skip the first-run data-folder wizard) and must never read
+  # or write the player's real saves/settings/bootstrap.
+  VERIFY_DATA="$LOG_DIR/verify-data"
+  mkdir -p "$VERIFY_DATA/saves"
+  if ! SONYA_SERVER_PATH="$STAGE/$SIDECAR_NAME" \
+      SONYA_SAVE_DIR="$VERIFY_DATA/saves" \
+      SONYA_SETTINGS_PATH="$VERIFY_DATA/settings.json" \
+      SONYA_BOOTSTRAP_PATH="$VERIFY_DATA/bootstrap.json" \
+      "$RUNTIME_EXEC" \
       --headless --main-pack "$STAGE/game.pck" --script res://checks/pack_check.gd \
       > "$VERIFY_LOG" 2>&1; then
     show_log "$VERIFY_LOG"

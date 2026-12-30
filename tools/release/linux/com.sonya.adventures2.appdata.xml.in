@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AppStream metadata for «Приключения кошки Сони» / Sonya Adventures.
+  @VERSION@ is replaced with internal/buildinfo.AppVersion by tools/release/linux.sh.
+  The icon is installed as hicolor/<size>x<size>/apps/sonya-adventures.png and is
+  generated from the repository's paw.png (see tools/release/gen_icons.py).
+-->
+<component type="desktop-application">
+  <id>com.sonya.adventures2</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>Приключения кошки Сони</name>
+  <name xml:lang="en">Sonya Adventures</name>
+  <summary>Аркадный платформер о кошке Соне</summary>
+  <summary xml:lang="en">Arcade platformer about a cat named Sonya</summary>
+  <description>
+    <p>Помогите кошке Соне собирать монеты и фрукты, проходить уровни и беречь жизни в аркадном платформере.</p>
+  </description>
+  <description xml:lang="en">
+    <p>Help Sonya the cat collect coins and fruit, clear the levels and keep her hearts in this arcade platformer.</p>
+  </description>
+  <launchable type="desktop-id">sonya-adventures.desktop</launchable>
+  <provides>
+    <binary>sonya-adventures</binary>
+  </provides>
+  <url type="homepage">https://github.com/nikolaypopov86/sonya-adventures2</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@"/>
+  </releases>
+</component>

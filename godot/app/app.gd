@@ -30,6 +30,8 @@ const SaveRecordScript := preload("res://saves/save_record.gd")
 const SoloRunScript := preload("res://saves/solo_run.gd")
 const StartFrameRendererScript := preload("res://saves/start_frame_renderer.gd")
 const SettingsStoreScript := preload("res://app/settings_store.gd")
+const DataDirStoreScript := preload("res://app/data_dir_store.gd")
+const DataDirSetupScreen := preload("res://screens/data_dir_setup.gd")
 
 const UI_LAYER := 20
 const SNAPSHOT_INTERVAL := 0.1
@@ -47,6 +49,7 @@ var supervisor = null         # ProcessSupervisor
 var network_flow = null       # NetworkFlow (LAN host/guest), created on demand
 var save_store = null         # SaveStore
 var settings_store = null     # SettingsStore
+var data_dir_store = null     # DataDirStore (bootstrap.json)
 var frame_renderer = null     # StartFrameRenderer (replaceable in tests)
 
 var active_world: Node:
@@ -92,6 +95,11 @@ var _settings_timer: Timer = null
 var _settings_dirty := false
 var _loading_preferences := false
 var _last_settings_error := ""
+var _data_dir := ""            # absolute chosen data folder ("" in env-override mode)
+var _data_dir_mode := ""       # env | bootstrap | wizard | recovery
+var _startup_finished := false
+var _startup_resolution: Dictionary = {}
+var data_dir_notice := ""      # shown once in Preferences after a folder change
 
 
 func _ready() -> void:
@@ -99,11 +107,55 @@ func _ready() -> void:
 	catalog = ContentCatalogScript.new()
 	_manifest = catalog.load_manifest()
 	_gameplay = catalog.load_gameplay()
-	var defaults := _default_preferences()
-	var save_dir := OS.get_environment("SONYA_SAVE_DIR")
-	var save_root := save_dir if save_dir != "" else "user://saves"
+	_build_ui_layer()
+	# Resolve the data folder before any save/settings store or sidecar exists:
+	# the first-run wizard must be able to pick the folder first.
+	_startup_resolution = DataDirStoreScript.resolve_startup()
+	_data_dir_mode = str(_startup_resolution.get("mode", "wizard"))
+	data_dir_store = DataDirStoreScript.new()
+	match _data_dir_mode:
+		"env":
+			_init_persistence(
+				str(_startup_resolution.get("save_root", "user://saves")),
+				str(_startup_resolution.get("settings_path", "user://settings.json")),
+				""
+			)
+			_finish_startup()
+		"bootstrap":
+			_init_persistence(
+				str(_startup_resolution.get("save_root", "")),
+				str(_startup_resolution.get("settings_path", "")),
+				str(_startup_resolution.get("data_dir", ""))
+			)
+			_finish_startup()
+		_:
+			# wizard / recovery: no SaveStore/SettingsStore yet, no sidecar, no
+			# preferences written until the user confirms a folder.
+			_show_data_dir_setup(
+				str(_startup_resolution.get("data_dir", "")),
+				_data_dir_mode,
+				str(_startup_resolution.get("error", "")),
+				_startup_resolution
+			)
+
+
+## Creates the persistence stores for a resolved data location. Called either
+## from _ready() (env/bootstrap) or after the first-run wizard / folder change.
+func _init_persistence(save_root: String, settings_path: String, data_dir: String) -> void:
 	save_store = SaveStoreScript.new(save_root)
-	settings_store = SettingsStoreScript.new(_resolve_settings_path(save_root))
+	settings_store = SettingsStoreScript.new(settings_path)
+	_data_dir = data_dir
+	_settings_dirty = false
+	_last_settings_error = ""
+
+
+## Second half of startup: timer, preferences, audio, sidecar, screen apply and
+## the main menu. Runs once, after stores are initialized.
+func _finish_startup() -> void:
+	if _startup_finished:
+		return
+	_startup_finished = true
+	var defaults := _default_preferences()
 	_settings_timer = Timer.new()
 	_settings_timer.name = "SettingsSaveTimer"
 	_settings_timer.one_shot = true
@@ -123,8 +175,6 @@ func _ready() -> void:
 	add_child(audio)
 	audio.setup(_gameplay, float(preferences.get("music_volume", 1.0)), float(preferences.get("sound_volume", 1.0)))
 
-	_build_ui_layer()
-
 	supervisor = ProcessSupervisorScript.new()
 	supervisor.name = "ProcessSupervisor"
 	add_child(supervisor)
@@ -143,6 +193,201 @@ func _ready() -> void:
 	# immediately. quit_game() and _exit_tree() are idempotent with this path.
 	get_tree().auto_accept_quit = false
 	_show_main_menu()
+
+
+func _app_version() -> String:
+	return str(ProjectSettings.get_setting("application/config/version", "0.0.0"))
+
+
+func _show_data_dir_setup(default_path: String, mode: String, error_text: String, resolution: Dictionary) -> void:
+	var screen = DataDirSetupScreen.new()
+	screen.app = self
+	screen.configure(mode, default_path, error_text, resolution)
+	_replace_ui_screen(screen, "data_dir_setup")
+
+
+# ---------------------------------------------------------------------------
+# Data folder: first-run confirmation, Preferences change, migration
+# ---------------------------------------------------------------------------
+
+
+## Absolute folder that currently holds saves/ and settings.json.
+func get_data_dir() -> String:
+	if _data_dir != "":
+		return _data_dir
+	if settings_store != null:
+		return DataDirStoreScript.to_absolute(str(settings_store.path)).get_base_dir()
+	if save_store != null:
+		return DataDirStoreScript.to_absolute(str(save_store.base_dir)).get_base_dir()
+	return DataDirStoreScript.default_data_dir()
+
+
+func get_bootstrap_store():
+	return data_dir_store
+
+
+func get_data_dir_mode() -> String:
+	return _data_dir_mode
+
+
+func is_startup_finished() -> bool:
+	return _startup_finished
+
+
+## Called by the first-run / recovery wizard's "Продолжить". Validates and
+## creates the folder + marker, writes bootstrap atomically, initializes the
+## stores and finishes startup. On failure the wizard stays on screen.
+func submit_data_dir(path_in: String) -> Dictionary:
+	if _startup_finished:
+		return {"ok": false, "error": "Приложение уже запущено."}
+	var ensured: Dictionary = DataDirStoreScript.ensure_data_dir(path_in, _app_version())
+	if not bool(ensured.get("ok", false)):
+		return {"ok": false, "error": str(ensured.get("error", "Не удалось подготовить папку данных."))}
+	var abs_dir := str(ensured.get("abs_path", ""))
+	if data_dir_store == null:
+		data_dir_store = DataDirStoreScript.new()
+	var written: Dictionary = data_dir_store.write_bootstrap(abs_dir)
+	if not bool(written.get("ok", false)):
+		return {"ok": false, "error": "Не удалось сохранить путь данных: " + str(written.get("error", "ошибка записи"))}
+	_data_dir = abs_dir
+	_data_dir_mode = "bootstrap"
+	_init_persistence(abs_dir.path_join("saves"), abs_dir.path_join("settings.json"), abs_dir)
+	_finish_startup()
+	return {"ok": true, "error": "", "data_dir": abs_dir}
+
+
+## Whether the Preferences "Изменить…" button may change the data folder right
+## now: never during an active/paused run or a LAN match.
+func can_change_data_dir() -> Dictionary:
+	if not _startup_finished:
+		return {"ok": false, "reason": "not_ready", "message": "Приложение ещё не готово."}
+	if _data_dir_mode == "env":
+		return {
+			"ok": false, "reason": "env",
+			"message": "Папка данных задана переменными окружения SONYA_SAVE_DIR/SONYA_SETTINGS_PATH.",
+		}
+	if _network_game_active or (network_flow != null and is_instance_valid(network_flow)):
+		return {"ok": false, "reason": "network", "message": "Выйдите в главное меню: идёт сетевая игра."}
+	if _active_world != null or has_paused_run() or _starting_new_game or _build_in_progress:
+		return {"ok": false, "reason": "game", "message": "Выйдите в главное меню: партия ещё идёт."}
+	return {"ok": true, "reason": "", "message": ""}
+
+
+## Checks a candidate folder before any copy. Returns
+## {"ok", "error", "mode": "move"|"use_existing", "abs_path", ...}.
+func prepare_data_dir_change(path_in: String) -> Dictionary:
+	var allowed := can_change_data_dir()
+	if not bool(allowed.get("ok", false)):
+		return {"ok": false, "error": str(allowed.get("message", "")), "reason": str(allowed.get("reason", ""))}
+	var checked: Dictionary = DataDirStoreScript.validate_data_dir(path_in)
+	if not bool(checked.get("ok", false)):
+		return {"ok": false, "error": str(checked.get("error", "")), "reason": "invalid"}
+	var target := str(checked.get("abs_path", ""))
+	var current := DataDirStoreScript.trim_trailing(get_data_dir())
+	if current != "" and DataDirStoreScript._normalized_key(current, OS.get_name()) == DataDirStoreScript._normalized_key(target, OS.get_name()):
+		return {"ok": false, "error": "Эта папка уже используется.", "reason": "same", "abs_path": target}
+	var source_bytes := DataDirStoreScript.dir_size(current) if DirAccess.dir_exists_absolute(current) else 0
+	var info: Dictionary = DataDirStoreScript.inspect_data_dir(target, "", {}, source_bytes)
+	if not bool(info.get("ok", false)):
+		return {"ok": false, "error": str(info.get("error", "")), "reason": "invalid", "abs_path": target}
+	var plat := OS.get_name()
+	if DataDirStoreScript._is_same_or_inside(target, current, plat) or DataDirStoreScript._is_same_or_inside(current, target, plat):
+		return {"ok": false, "error": "Нельзя перенести данные во вложенную папку или в родительскую папку текущей.", "reason": "nested", "abs_path": target}
+	if bool(info.get("writable_checked", false)) and not bool(info.get("writable", false)):
+		return {"ok": false, "error": "Нет прав на запись в папку: «%s»." % target, "reason": "not_writable", "abs_path": target}
+	if bool(info.get("has_data", false)):
+		return {
+			"ok": true, "error": "", "mode": "use_existing", "abs_path": target,
+			"info": info,
+			"warning": "В выбранной папке уже есть сохранения или настройки. Текущие данные останутся на месте; можно использовать данные этой папки.",
+		}
+	if not bool(info.get("free_ok", true)):
+		return {
+			"ok": false, "reason": "no_space", "abs_path": target,
+			"error": "Недостаточно свободного места в «%s»: нужно %s, доступно %s." % [
+				target,
+				DataDirStoreScript._format_bytes(int(info.get("required_bytes", 0))),
+				DataDirStoreScript._format_bytes(int(info.get("free_bytes", 0))),
+			],
+		}
+	return {"ok": true, "error": "", "mode": "move", "abs_path": target, "info": info}
+
+
+## Performs the folder change chosen in Preferences. mode "move" copies
+## settings.json + saves/ through a staging folder and verifies checksums;
+## mode "use_existing" adopts a folder that already has data. bootstrap.json is
+## updated last; any failure keeps the old folder and old stores active.
+## Returns {"ok", "error", "old_dir", "data_dir", "mode"}.
+func apply_data_dir_change(path_in: String, mode: String = "move") -> Dictionary:
+	var allowed := can_change_data_dir()
+	if not bool(allowed.get("ok", false)):
+		return {"ok": false, "error": str(allowed.get("message", ""))}
+	var checked: Dictionary = DataDirStoreScript.validate_data_dir(path_in)
+	if not bool(checked.get("ok", false)):
+		return {"ok": false, "error": str(checked.get("error", ""))}
+	var target := str(checked.get("abs_path", ""))
+	var current := DataDirStoreScript.trim_trailing(get_data_dir())
+	var plat := OS.get_name()
+	if current == "" or DataDirStoreScript._normalized_key(current, plat) == DataDirStoreScript._normalized_key(target, plat):
+		return {"ok": false, "error": "Эта папка уже используется."}
+	if data_dir_store == null:
+		data_dir_store = DataDirStoreScript.new()
+
+	if mode == "use_existing":
+		var ensured: Dictionary = DataDirStoreScript.ensure_data_dir(target, _app_version())
+		if not bool(ensured.get("ok", false)):
+			return {"ok": false, "error": str(ensured.get("error", ""))}
+		var written_use: Dictionary = data_dir_store.write_bootstrap(target)
+		if not bool(written_use.get("ok", false)):
+			return {"ok": false, "error": "Не удалось сохранить путь данных: " + str(written_use.get("error", ""))}
+		_data_dir = target
+		_data_dir_mode = "bootstrap"
+		_reinit_persistence_after_change(target)
+		data_dir_notice = "Теперь используются данные из «%s». Прежние данные остались в «%s»." % [target, current]
+		return {"ok": true, "error": "", "old_dir": current, "data_dir": target, "mode": "use_existing"}
+
+	if mode != "move":
+		return {"ok": false, "error": "Неизвестный режим смены папки данных."}
+	# Make sure the latest settings are on disk before they are copied.
+	if settings_store != null and not flush_preferences():
+		return {"ok": false, "error": "Не удалось сохранить настройки перед переносом: " + _last_settings_error}
+	var migrated: Dictionary = DataDirStoreScript.migrate_data_dir(current, target, _app_version())
+	if not bool(migrated.get("ok", false)):
+		return {"ok": false, "error": str(migrated.get("error", ""))}
+	var written: Dictionary = data_dir_store.write_bootstrap(target)
+	if not bool(written.get("ok", false)):
+		# Roll back everything we copied into the previously empty target.
+		DataDirStoreScript.rollback_migration(target)
+		return {"ok": false, "error": "Не удалось сохранить путь данных: " + str(written.get("error", ""))}
+	_data_dir = target
+	_data_dir_mode = "bootstrap"
+	_reinit_persistence_after_change(target)
+	data_dir_notice = "Данные перенесены в «%s». Старая папка «%s» осталась на месте — удалить её можно вручную позже." % [target, current]
+	return {
+		"ok": true, "error": "", "old_dir": current, "data_dir": target, "mode": "move",
+		"copied_files": int(migrated.get("copied_files", 0)),
+		"copied_bytes": int(migrated.get("copied_bytes", 0)),
+	}
+
+
+## Rebuilds SaveStore/SettingsStore on the new folder, reloads settings from
+## settings.json and applies them (audio, fullscreen, vsync, HUD...).
+func _reinit_persistence_after_change(data_dir: String) -> void:
+	if _settings_timer != null:
+		_settings_timer.stop()
+	_init_persistence(data_dir.path_join("saves"), data_dir.path_join("settings.json"), data_dir)
+	_loading_preferences = true
+	preferences = _load_preferences(_default_preferences())
+	apply_fullscreen(bool(preferences.get("fullscreen", true)))
+	apply_vsync(bool(preferences.get("vsync", true)))
+	set_sound_volume(float(preferences.get("sound_volume", 1.0)))
+	set_music_volume(float(preferences.get("music_volume", 1.0)))
+	set_hud_transparency(float(preferences.get("hud_transparency", DEFAULT_HUD_TRANSPARENCY)))
+	set_timer_enabled(bool(preferences.get("timer_enabled", false)))
+	set_cat_palette(str(preferences.get("cat_palette", "orange")))
+	_loading_preferences = false
+	_settings_dirty = false
+	_last_settings_error = ""
 
 
 func _notification(what: int) -> void:
@@ -332,7 +577,8 @@ func _quit_after_save() -> void:
 	flush_preferences()
 	_flush_active_solo_run("quit")
 	_solo_run = null
-	audio.stop_music()
+	if audio != null and is_instance_valid(audio):
+		audio.stop_music()
 	if network_flow != null and is_instance_valid(network_flow):
 		network_flow.shutdown()
 	_teardown_worlds()
