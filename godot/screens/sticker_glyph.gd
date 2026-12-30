@@ -154,6 +154,11 @@ static func _paint(canvas: CanvasItem, kind: String, col: Color) -> void:
 			canvas.draw_polyline(PackedVector2Array([
 				Vector2(5.0, 16.5), Vector2(12.5, 24.5), Vector2(27.5, 7.5),
 			]), col, 4.2)
+		"reset":
+			canvas.draw_arc(Vector2(16.0, 16.0), 9.5, -0.55, PI * 1.45, 22, col, 3.2)
+			canvas.draw_polyline(PackedVector2Array([
+				Vector2(20.5, 4.0), Vector2(24.5, 11.0), Vector2(16.8, 10.3),
+			]), col, 3.2)
 		"warning":
 			canvas.draw_arc(Vector2(16.0, 16.0), 13.0, 0.0, TAU, 28, col, 3.0)
 			canvas.draw_line(Vector2(16.0, 8.0), Vector2(16.0, 18.0), col, 3.6)

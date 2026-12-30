@@ -21,7 +21,7 @@ const ResultScreenScript := preload("res://screens/result_screen.gd")
 const NetworkFlowScript := preload("res://app/network_flow.gd")
 
 const WATCHDOG_SECONDS := 120.0
-const INFO := {"protocol": 2, "app_build_id": "0.7.0+protocol.3+test", "content_fingerprint": "test-fp"}
+const INFO := {"protocol": 2, "app_build_id": "0.8.0+protocol.3+test", "content_fingerprint": "test-fp"}
 const TEST_PORT := 45654
 
 var _passed := 0
@@ -2211,7 +2211,18 @@ func _test_world_ui() -> void:
 	await _test_result_and_pause_ui()
 
 
+func _clear_test_settings_file() -> void:
+	var path := OS.get_environment("SONYA_SETTINGS_PATH")
+	if path == "":
+		return
+	for suffix in ["", ".bak", ".tmp"]:
+		var candidate: String = path + str(suffix)
+		if FileAccess.file_exists(candidate):
+			DirAccess.remove_absolute(candidate)
+
+
 func _test_preferences_ui() -> void:
+	_clear_test_settings_file()
 	var scene: PackedScene = load("res://main.tscn")
 	var app = scene.instantiate()
 	root.add_child(app)
@@ -2283,7 +2294,11 @@ func _test_preferences_ui() -> void:
 	var p_orange: Button = screen.get_palette_button("orange")
 	var p_gold: Button = screen.get_palette_button("gold")
 	_check_eq(p_orange.get_focus_neighbor(SIDE_BOTTOM), p_orange.get_path_to(screen.get_palette_button("blue")), "prefs-ui: right column focus moves through palette buttons")
-	_check_eq(screen.get_network_port_field().get_focus_neighbor(SIDE_BOTTOM), screen.get_network_port_field().get_path_to(p_orange), "prefs-ui: right column focus wraps back to the first palette")
+	var reset_button: Button = screen.get_reset_button()
+	_check(reset_button != null, "prefs-ui: reset button exists in menu context")
+	if reset_button != null:
+		_check_eq(screen.get_network_port_field().get_focus_neighbor(SIDE_BOTTOM), screen.get_network_port_field().get_path_to(reset_button), "prefs-ui: right column focus reaches Reset after the port field")
+		_check_eq(reset_button.get_focus_neighbor(SIDE_BOTTOM), reset_button.get_path_to(p_orange), "prefs-ui: right column focus wraps from Reset back to the first palette")
 	_check_eq(p_orange.get_focus_neighbor(SIDE_LEFT), p_orange.get_path_to(screen.get_sound_slider()), "prefs-ui: left from the palette column reaches the left column")
 	_check_eq(screen.get_sound_slider().get_focus_neighbor(SIDE_RIGHT), screen.get_sound_slider().get_path_to(p_orange), "prefs-ui: right from the left column reaches the palette column")
 	_check(root.gui_get_focus_owner() == screen.get_sound_slider(), "prefs-ui: initial focus stays on the first slider")
@@ -2329,6 +2344,7 @@ func _test_preferences_ui() -> void:
 
 
 func _test_network_preferences_ui() -> void:
+	_clear_test_settings_file()
 	var scene: PackedScene = load("res://main.tscn")
 	var app = scene.instantiate()
 	root.add_child(app)
@@ -2367,6 +2383,8 @@ func _test_network_preferences_ui() -> void:
 	var port_field: LineEdit = screen.get_network_port_field()
 	_check(not port_field.editable and port_field.focus_mode == Control.FOCUS_NONE,
 		"net-prefs-ui: port field is read-only and out of focus")
+	_check(screen.get_reset_button() == null and screen.get_reset_dialog() == null,
+		"net-prefs-ui: reset is unavailable in network context")
 	# Even a programmatic press must not change locked values.
 	var palette_before := str(app.preferences.get("cat_palette", ""))
 	var port_before := int(app.preferences.get("network_port", 0))
@@ -2435,6 +2453,7 @@ func _test_player_name_dialog_keyboard() -> void:
 	# dialog-level shortcut used to submit and close before LineEdit saw the
 	# character. Exercise real InputEventKey delivery for Space and for every
 	# allowed character, then submit with a physical Enter.
+	_clear_test_settings_file()
 	var scene: PackedScene = load("res://main.tscn")
 	var app = scene.instantiate()
 	root.add_child(app)
@@ -2532,6 +2551,7 @@ func _test_player_name_dialog_keyboard() -> void:
 func _test_network_entry_confirm() -> void:
 	# A paused solo run requires confirmation first; only then does the name
 	# dialog appear. Nothing is closed or opened until the name is accepted.
+	_clear_test_settings_file()
 	var scene: PackedScene = load("res://main.tscn")
 	var app = scene.instantiate()
 	root.add_child(app)

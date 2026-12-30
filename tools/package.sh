@@ -54,7 +54,7 @@ fi
 
 echo "== build sidecar ($GOOS/$GOARCH)"
 CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
-  go build -trimpath -ldflags "-s -w -X main.version=${SONYA_VERSION:-0.7.0}" \
+  go build -trimpath -ldflags "-s -w -X main.version=${SONYA_VERSION:-0.8.0}" \
   -o "$SERVER_DIR/$SERVER_NAME" ./cmd/sonya-server
 
 mkdir -p "$OUT_DIR"

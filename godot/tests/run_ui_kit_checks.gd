@@ -12,6 +12,7 @@ const SHOTS := [
 	"16_network_pause_guest.png", "17_error_overlay.png", "18_save_select.png",
 	"19_solo_name_dialog.png", "20_network_pairing_guest.png",
 	"21_lobby_host_fruits.png", "22_network_preferences_guest.png",
+	"23_settings_reset.png",
 ]
 
 class PreviewApp extends RefCounted:

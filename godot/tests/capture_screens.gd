@@ -114,6 +114,16 @@ func _run() -> void:
 	await _wait_until(func() -> bool: return _app.get_screen_kind() == "preferences", 3.0)
 	await _wait(0.2)
 	await _capture("06_preferences.png")
+	var prefs_screen_for_reset = _app.get_current_screen()
+	if prefs_screen_for_reset != null and prefs_screen_for_reset.has_method("get_reset_button") \
+			and prefs_screen_for_reset.get_reset_button() != null:
+		prefs_screen_for_reset.get_reset_button().pressed.emit()
+		await _wait(0.2)
+		await _capture("23_settings_reset.png")
+		prefs_screen_for_reset.get_reset_cancel_button().pressed.emit()
+		await _wait(0.1)
+	else:
+		print("FAIL: reset settings button was not found")
 	_app.get_current_screen().get_back_button().pressed.emit()
 	await _wait_until(func() -> bool: return _app.get_screen_kind() == "menu", 3.0)
 

@@ -1,5 +1,74 @@
 # Changelog
 
+## 0.8.0 — 2026-12-30 — сохранение настроек рядом с сохранениями
+
+Текущая версия поднята до 0.8.0. Настройки приложения теперь сохраняются между
+запусками в `settings.json` рядом с папкой сохранений; добавлен сброс настроек с
+подтверждением. Формат сохранений партий, LAN-протокол и Go-правила не менялись.
+
+### Версия
+
+* **Версия приложения поднята до 0.8.0.** Зафиксирована в `internal/buildinfo`,
+  `godot/content/build_info.json` и встроенной копии `internal/content/embedded`, а
+  также в `project.godot`, `export_presets.cfg`, `build.sh`, `tools/build-server.sh`,
+  `tools/package.sh`, примерах протокола/контента, README, runbook, parity-report и
+  тестовых фикстурах. `app_build_id` стал `0.8.0+protocol.3+cea9def`; dev-sidecar
+  `godot/bin/sonya-server` пересобран с версией 0.8.0.
+
+### Добавлено
+
+* **`SettingsStore` и файл настроек.** Новый `godot/app/settings_store.gd` пишет девять
+  настроек (`music_volume`, `sound_volume`, `timer_enabled`, `fullscreen`, `vsync`,
+  `hud_transparency`, `cat_palette`, `network_port`, `player_name`) в
+  `user://settings.json` рядом с `user://saves/` с `schema_version: 1`. Запись
+  атомарная через `settings.json.tmp` и `settings.json.bak` в той же папке; при
+  повреждённом основном файле читается резерв, затем значения по умолчанию. Поля
+  проверяются по типам/диапазонам, палитра и имя — в App.
+* **Путь настроек.** `SONYA_SETTINGS_PATH` задаёт точный файл настроек и имеет
+  приоритет. Без него файл кладётся рядом с фактическим каталогом сохранений:
+  `SONYA_SAVE_DIR=/path/saves` → `/path/settings.json`, по умолчанию
+  `user://settings.json` рядом с `user://saves/`.
+* **Загрузка при запуске.** Настройки читаются в `App._ready()` до первого кадра,
+  до `AudioService.setup()` и до запуска sidecar; загруженные значения не помечаются
+  изменёнными. Битый файл не мешает запуску.
+* **Debounce и запись при выходе.** Изменения планируют одну запись через ~400 мс;
+  быстрые движения слайдера сохраняют итоговое значение. `flush_preferences()`
+  вызывается в `_quit_after_save()` до остановки sidecar/аудио и в `_exit_tree()`,
+  поэтому штатный выход сохраняет даже не успевшие записаться изменения.
+* **Сброс настроек.** В «Настройках» появилась строка сохранения с кнопкой
+  «Сбросить настройки» и пилюлей «Сохраняются автоматически», а также модальное
+  подтверждение в стикербуке: «Отмена», Esc и клик
+  по скриму ничего не меняют; «Сбросить» возвращает все девять значений, применяет их
+  и немедленно пишет файл. В активном LAN-матче строка сброса скрыта, а
+  `reset_preferences()` защитно возвращает `false`, чтобы не менять подключение,
+  палитру и таймер текущего матча.
+* **Сеттеры с сохранением.** `App.set_network_port()` и `App.set_player_name()`
+  валидируют значения перед записью; `set_sound_volume`, `set_music_volume`,
+  `set_hud_transparency`, `set_cat_palette`, `apply_fullscreen`, `apply_vsync` и
+  `set_timer_enabled` помечают изменения только при фактической смене значения.
+
+### Изменено
+
+* `PreferencesScreen` получил строку сброса, модальное подтверждение, обновление
+  контролов после сброса и глиф `reset` в `sticker_glyph.gd`; в сетевом контексте
+  строка сброса не создаётся.
+* `tools/test.sh` задаёт каждому набору отдельные `SONYA_SAVE_DIR` (`.../saves`) и
+  `SONYA_SETTINGS_PATH`; новые `run_settings_checks.gd` и UI-проверки дополняют
+  существующие наборы. Устаревшие утверждения «настройки только в памяти» заменены
+  в README, LAN-инструкции, контракте, UI-, runbook- и parity-документации.
+* Обновлены скриншоты: `06_preferences.png` (строка сброса вместо записки),
+  добавлен `23_settings_reset.png` (модальное подтверждение); сетевой эталон
+  `22_network_preferences_guest.png` остаётся с заблокированными настройками.
+
+### Проверки
+
+* `go vet ./...`, `go test ./...`, `sonya-convert -check` и Godot import проходят;
+  `run_ui_kit_checks.gd` 76/0, `run_saves_checks.gd` 185/0,
+  `run_settings_checks.gd` 125/0, `run_core_checks.gd` 259/0, `run_world_checks.gd`
+  1217/0, `run_net_checks.gd` 403/0, `run_rules_checks.gd` 1082/0,
+  `run_multiplayer_checks.gd` 1181/0, `run_lan_e2e_checks.gd` 181/0,
+  `run_lan_23levels_checks.gd` 226/0, `run_all.gd` 74/0.
+
 ## 0.7.0 — 2026-12-30 — шифрованный LAN и настройки во время LAN-матча
 
 Текущая версия поднята до 0.7.0. В релиз вошли обязательное DTLS-шифрование LAN с

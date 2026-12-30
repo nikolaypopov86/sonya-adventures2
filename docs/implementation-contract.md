@@ -1,10 +1,11 @@
 # Implementation contract (internal, for parallel work)
 
-**Актуально для версии приложения 0.7.0 + шифрованный LAN** (sidecar protocol v3,
+**Актуально для версии приложения 0.8.0 + шифрованный LAN** (sidecar protocol v3,
 `LAN_PROTOCOL = 2` с обязательным DTLS; см. ADR-005).
 Версии решений: 0.3.0 — LAN-кооператив и палитры, 0.4.0 — «Стикербук Сони»,
 0.5.0 — сохранения одиночной игры, 0.6.0 — актуализация настроек и версионирование
-документации, 0.7.0 — шифрованный LAN и настройки во время LAN-матча.
+документации, 0.7.0 — шифрованный LAN и настройки во время LAN-матча, 0.8.0 —
+сохранение настроек в `settings.json` рядом с сохранениями и сброс настроек.
 
 This document is the coordination contract for the migration work in
 `sonya-adventures2/`. The public contracts are in `docs/protocol.md` and
@@ -206,7 +207,7 @@ error codes constants, maybe command type strings. No imports of `internal/serve
 type Options struct {
     Manifest     game.Manifest
     Rules        game.Rules
-    Version      string        // e.g. "0.7.0"
+    Version      string        // e.g. "0.8.0"
     TickInterval time.Duration // 0 → time.Second/60
 }
 
@@ -245,7 +246,7 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, errOut io.Writer, opt
 * `cmd/sonya-server/main.go`: load embedded manifest & rules via
   `content.EmbeddedManifest()` / `content.EmbeddedRules()` (package
   `internal/content`, provided by go-converter; API fixed in `docs/content-format.md` §7),
-  version from a `var version = "0.7.0"`, run `server.Run(ctx, os.Stdin, os.Stdout,
+  version from a `var version = "0.8.0"`, run `server.Run(ctx, os.Stdin, os.Stdout,
   os.Stderr, opts)`, handle SIGINT/SIGTERM by cancelling ctx, exit non-zero with message on
   startup errors only. **Until go-converter lands `internal/content`, you may build with a
   local temporary stub in your own test files only — do not create files under
@@ -436,7 +437,8 @@ Buses Master/Music/SFX created at runtime (idempotent), volumes via
 `linear_to_db(clampf(v, 0.0, 1.0))` (0 → mute by setting -80 dB). Music looped
 (`AudioStreamPlayer`; for mp3 set `stream.loop = true`, or reconnect `finished`).
 Paths from `gameplay.audio`. Music plays while the game screen is visible; stops in
-menu/result/preferences.
+menu/result and menu-origin preferences; network-context Settings keeps the music
+playing.
 
 ### `app/app.gd` — composition root (class_name optional)
 Creates ScreenHost (Control), ContentCatalog, AudioService, InputRouter, ProcessSupervisor,
@@ -496,6 +498,26 @@ Flow:
   preferences and, if the solo session exists and status allows,
   `send_command("set_timer_enabled", {"enabled": enabled})` (use callback for error →
   overlay). `apply_fullscreen(enabled)`, `apply_vsync(enabled)` guard headless.
+* **Settings persistence (0.8.0).** `App` owns `var settings_store` (`SettingsStore` from
+  `godot/app/settings_store.gd`), `get_settings_path()`, `flush_preferences()`,
+  `reset_preferences()`, `set_network_port(port)` and `set_player_name(name)`.
+  The settings path is `SONYA_SETTINGS_PATH` if set, otherwise `settings.json` in the
+  parent of the actual saves root (`SONYA_SAVE_DIR` or `user://saves`): by default
+  `user://settings.json` beside `user://saves/`. `_ready()` loads and validates the file
+  after content/gameplay and before `AudioService.setup()`, applies fullscreen/VSync
+  while the loading flag suppresses dirty marking, and keeps all nine keys in
+  `preferences`. Valid setters mark the dictionary dirty and start a single 400 ms
+  one-shot `Timer`; a real value change is required (`set_network_port` rejects invalid
+  ports, `set_player_name` uses `PlayerName.validate`). `flush_preferences()` writes
+  synchronously and is called by `_quit_after_save()` before stopping the sidecar/audio
+  and again from `_exit_tree()`; a failed write keeps the dirty flag and reports
+  `get_settings_save_error()`. `reset_preferences()` sets all nine values to
+  `_default_preferences()`, reapplies them through the normal setters and writes
+  immediately; while `_network_game_active` it returns `false` and changes nothing.
+  `SettingsStore` writes `{"schema_version": 1, ...}` atomically with
+  `<file>.tmp`/`<file>.bak` in the same directory, falls back from a corrupt primary to
+  the backup and then to defaults, and validates types/ranges per field. It does not
+  depend on `SaveStore` or screens; palette/name semantic validation stays in App.
 * Snapshot polling: in `_process`, while a session exists and active world is mounted,
   every ~0.1 s call `session.send_snapshot()` if `session.is_idle()`. Snapshots update HUD
   via view_received. Stop polling when world detached or while building/loading.
@@ -532,7 +554,16 @@ Flow:
   hint says the host chooses it in the lobby before the match; a running guest also sees
   that the match continues and the cat is paused). Allowed sliders/fullscreen/VSync stay
   active and apply immediately. `is_network_context()`, `get_timer_hint_label()` and
-  `get_locked_hint_label()` expose the context for tests.
+  `get_locked_hint_label()` expose the context for tests. Outside network context the
+  right card ends with a `ResetRow`: button "Сбросить настройки"
+  (`get_reset_button()`) and the "Сохраняются автоматически" pill instead of the
+  decorative note; pressing it opens the sticker-style `ResetDialog`
+  (`is_reset_dialog_open()`, `get_reset_dialog()`, `get_reset_text()`,
+  `get_reset_cancel_button()`, `get_reset_confirm_button()`), focus starts on Cancel,
+  Esc/click-scrim/Cancel close it without changes, and Confirm calls
+  `App.reset_preferences()`, closes the dialog and refreshes all controls. The reset
+  button is in the right focus chain between the port field and the palette grid.
+  In network context the reset row and dialog are not created at all.
 * `game_screen.gd` (Control/Node): host for a GameWorld; `func attach_world(world: Node)`,
   `func detach_world() -> Node` (removes from tree without freeing; returns it),
   `func get_world() -> Node`; relays `world.back_requested` → signal `back_requested`.
@@ -762,7 +793,7 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
   каждый шаг; мутирующая команда — ровно +1.
 * `internal/game/session.go`/`types.go` не меняют поведения соло; в `Event` добавлено
   только необязательное поле `player`.
-* `internal/buildinfo/buildinfo.go` — `AppVersion = "0.7.0"`, `ProtocolVersion = 3`.
+* `internal/buildinfo/buildinfo.go` — `AppVersion = "0.8.0"`, `ProtocolVersion = 3`.
 * `internal/protocol/protocol.go` — `Version = buildinfo.ProtocolVersion` (3); методы
   `coop.create`, `coop.command`, `coop.snapshot` (список `Methods` пополнен в конце);
   команда `player.left`.
@@ -825,7 +856,8 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
   `palette_id()` (валидный id или откат на `orange`), `set_cat_palette(id)` (валидация,
   неизвестный id → `orange`); новая одиночная игра получает палитру через `palette_id()`,
   загруженная — из `palette_id` записи сохранения. Уже идущая/приостановленная партия
-  цвет не меняет. Настройки по-прежнему только в памяти.
+  цвет не меняет. Глобальные настройки сохраняются в `settings.json` рядом с
+  сохранениями (см. `SettingsStore`/`App` выше); запись партии остаётся независимой.
 * **Прозрачность HUD.** `App.preferences["hud_transparency"]` — 0..1 (default 0.1);
   `hud_transparency()` читает и ограничивает значение, `hud_panel_opacity()` возвращает
   `1 − (1 − 0.2) × transparency` (0.92 при default, 1.0 при 0, 0.2 при 1),
@@ -962,21 +994,23 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
   не начат новый уровень; `poll` останавливается после терминала.
 
 Тесты: `godot/tests/run_net_checks.gd` (протокол, политика имени, loopback/fault injection,
-ENet smoke на localhost, discovery — 317 проверок), `godot/tests/run_rules_checks.gd` (`HostRulesAdapter`,
+ENet smoke на localhost, discovery — 403 проверки), `godot/tests/run_rules_checks.gd` (`HostRulesAdapter`,
 `SessionClient` v3, реальный sidecar — 1082 проверки), `godot/tests/run_multiplayer_checks.gd`
 (`NetworkSession`: лобби/цвета/совместимость/барьер/фильтрация/ввод/прыжки/пауза/
 таймауты/финал/fsm/fault injection, имена и их fallback; `NetworkWorld` host/guest; экраны
 настроек/диалога имени/лобби/подключения/итогов/паузы, 23-уровневый цикл сессии и
 бюджетные замеры, ввод всех допустимых символов с клавиатуры, компоновка
-кооперативного HUD и прозрачность его плашек — 1105 проверок),
+кооперативного HUD и прозрачность его плашек — 1181 проверка),
 `godot/tests/run_lan_e2e_checks.gd` (два App, реальный ENet и реальные Go sidecar'ы на
-localhost, имена в лобби/HUD/тегах/итогах, наследование прозрачности HUD в LAN — 96 проверок)
+localhost, имена в лобби/HUD/тегах/итогах, наследование прозрачности HUD в LAN — 181 проверка)
 и `godot/tests/run_lan_23levels_checks.gd`
-(test-only ускоритель всех 23 уровней через реальный сетевой цикл и Go, 225 проверок).
+(test-only ускоритель всех 23 уровней через реальный сетевой цикл и Go, 226 проверок).
 Визуальный слой «Стикербук Сони» и его контракт проверяет
-`godot/tests/run_ui_kit_checks.gd` (72 проверки; описание — §8) и
-`godot/tests/run_saves_checks.gd` (185 проверок одиночных сохранений). Все они входят
-в цикл `tools/test.sh` вместе с `run_core_checks.gd`, `run_world_checks.gd` и `run_all.gd`.
+`godot/tests/run_ui_kit_checks.gd` (76 проверок; описание — §8),
+`godot/tests/run_saves_checks.gd` (185 проверок одиночных сохранений) и
+`godot/tests/run_settings_checks.gd` (125 проверок файла настроек, пути, debounce,
+загрузки, выхода, сброса и модального подтверждения). Все они входят в цикл
+`tools/test.sh` вместе с `run_core_checks.gd`, `run_world_checks.gd` и `run_all.gd`.
 
 ### 7.4. Интеграция: `NetworkWorld` и `NetworkFlow`
 
@@ -1180,13 +1214,13 @@ localhost, имена в лобби/HUD/тегах/итогах, наследо�
   mint 5,29:1; navy на sun 8,55:1; белый на violet 5,32:1; disabled.ink на
   disabled.bg 6,59:1. Состояния продублированы текстом/формой (`✓`, `▶`, «занят»,
   «ВЫ», «ГОТОВ», «НЕ ГОТОВ», «Вкл/Выкл»), а не только цветом. Постоянных анимаций нет.
-* **Проверки и эталоны.** `godot/tests/run_ui_kit_checks.gd` (75 проверок, входит в
+* **Проверки и эталоны.** `godot/tests/run_ui_kit_checks.gd` (76 проверок, входит в
   `tools/test.sh`) проверяет токены, WCAG-пары, шрифты, сгенерированные текстуры,
   стикер-компоненты, шесть палитр/стикеров, вписывание итогов для 4 игроков и размеры
-  22 PNG. `capture_screens.gd` снимает 22 эталона 1440×960 (включая ошибку имени,
+  23 PNG. `capture_screens.gd` снимает 23 эталона 1440×960 (включая ошибку имени,
   подключение, экран сверки фруктов и лобби хозяина с блоком «Фрукты для сверки»,
-  общую паузу, сетевые настройки поверх идущего матча, экран ошибки, сохранения и
-  одиночный диалог имени) и на HiDPI
+  общую паузу, сетевые настройки поверх идущего матча, подтверждение сброса настроек,
+  экран ошибки, сохранения и одиночный диалог имени) и на HiDPI
   приводит кадр к 1440×960;
   скриншоты «до» — в `docs/screenshots/baseline/`.
 * **Границы.** Go-sidecar, правила, физика, LAN-протокол и состав HUD-данных не

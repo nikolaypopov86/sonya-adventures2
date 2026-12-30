@@ -47,17 +47,19 @@ echo "== Godot import"
   exit 1
 }
 
-# Every suite that starts a solo App writes through SONYA_SAVE_DIR. Keep those
-# files out of the developer's real user://saves and separate between suites.
+# Every suite that starts an App writes saves through SONYA_SAVE_DIR and settings
+# through SONYA_SETTINGS_PATH (normally saved next to saves). Keep both out of
+# the developer's real user://saves / user://settings.json and separate suites.
 SAVE_TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/sonya-saves-test.XXXXXX")"
 trap 'rm -rf "$SAVE_TEST_ROOT"' EXIT
 
-for SCRIPT in res://tests/run_ui_kit_checks.gd res://tests/run_saves_checks.gd res://tests/run_core_checks.gd res://tests/run_world_checks.gd res://tests/run_net_checks.gd res://tests/run_rules_checks.gd res://tests/run_multiplayer_checks.gd res://tests/run_lan_e2e_checks.gd res://tests/run_lan_23levels_checks.gd res://tests/run_all.gd; do
+for SCRIPT in res://tests/run_ui_kit_checks.gd res://tests/run_saves_checks.gd res://tests/run_settings_checks.gd res://tests/run_core_checks.gd res://tests/run_world_checks.gd res://tests/run_net_checks.gd res://tests/run_rules_checks.gd res://tests/run_multiplayer_checks.gd res://tests/run_lan_e2e_checks.gd res://tests/run_lan_23levels_checks.gd res://tests/run_all.gd; do
   if [ -f "godot/${SCRIPT#res://}" ]; then
     echo "== Godot headless: $SCRIPT"
-    SUITE_SAVE_DIR="$SAVE_TEST_ROOT/${SCRIPT##*/}"
-    mkdir -p "$SUITE_SAVE_DIR"
-    SONYA_SAVE_DIR="$SUITE_SAVE_DIR" "$GODOT_BIN" --headless --path godot --script "$SCRIPT"
+    SUITE_DIR="$SAVE_TEST_ROOT/${SCRIPT##*/}"
+    mkdir -p "$SUITE_DIR/saves"
+    SONYA_SAVE_DIR="$SUITE_DIR/saves" SONYA_SETTINGS_PATH="$SUITE_DIR/settings.json" \
+      "$GODOT_BIN" --headless --path godot --script "$SCRIPT"
   fi
 done
 

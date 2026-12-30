@@ -1029,7 +1029,7 @@ func _test_clear_queue_and_view_copies() -> void:
 func _hellof_result(protocol: int = 3) -> Dictionary:
 	return {
 		"protocol": protocol,
-		"server_version": "0.7.0",
+		"server_version": "0.8.0",
 		"methods": ["hello", "ping", "session.create", "session.command", "session.snapshot", "session.close", "coop.create", "coop.command", "coop.snapshot"],
 		"content_format": 1,
 		"content_fingerprint": "fp-1",

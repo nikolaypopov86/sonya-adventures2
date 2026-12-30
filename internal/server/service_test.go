@@ -22,7 +22,7 @@ func TestHelloAndPing(t *testing.T) {
 	}
 	assertJSONEqual(t, hello.Result, `{
 		"protocol": 3,
-		"server_version": "0.7.0",
+		"server_version": "0.8.0",
 		"methods": ["hello", "ping", "session.create", "session.command", "session.snapshot", "session.close", "coop.create", "coop.command", "coop.snapshot"],
 		"content_format": 1,
 		"content_fingerprint": "",
@@ -50,7 +50,7 @@ func TestHelloAndPing(t *testing.T) {
 	// server_version, fingerprint and build id come from Options.
 	custom := New(Options{
 		Manifest: lifecycleManifest(), Rules: testRules(), Version: "9.9.9",
-		ContentFingerprint: "fp-abc", AppBuildID: "0.7.0+p2+abc",
+		ContentFingerprint: "fp-abc", AppBuildID: "0.8.0+p2+abc",
 	})
 	r := do(t, custom, wire(3, "hello", ""))
 	var h struct {
@@ -65,7 +65,7 @@ func TestHelloAndPing(t *testing.T) {
 	if h.ServerVersion != "9.9.9" || h.Protocol != 3 || h.ContentFormat != 1 || !reflect.DeepEqual(h.Methods, protocol.Methods) {
 		t.Fatalf("custom hello = %+v", h)
 	}
-	if h.ContentFingerprint != "fp-abc" || h.AppBuildID != "0.7.0+p2+abc" {
+	if h.ContentFingerprint != "fp-abc" || h.AppBuildID != "0.8.0+p2+abc" {
 		t.Fatalf("hello build info = %q / %q", h.ContentFingerprint, h.AppBuildID)
 	}
 }
