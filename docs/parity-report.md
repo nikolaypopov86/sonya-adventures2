@@ -1,6 +1,6 @@
 # Parity report — миграция «Приключений кошки Сони» на Go + Godot
 
-Проверяемая версия: **0.6.0**. Дата прогона: 2026-12-29. Среда проверки: macOS (Apple M4, arm64), Godot 4.8.stable
+Проверяемая версия: **0.7.0**. Дата прогона: 2026-12-30. Среда проверки: macOS (Apple M4, arm64), Godot 4.8.stable
 (`6b1d9928d`), Go 1.27.5, Compatibility renderer / Metal. Исходник для сравнения:
 `../sonya-adventures@cea9def` (не изменялся).
 
@@ -10,8 +10,8 @@
 |---|---|---|
 | Правила партии, таймер, состояния, переходы | ✅ | Go unit-тесты (включая матрицу «состояние × команда»), `-race`, e2e через реальный sidecar |
 | Контент: 23 карты, счётчики, свойства, слои | ✅ | Golden-тесты конвертера, `sonya-convert -check`, Godot world-checks по всем картам |
-| Полный игровой цикл в Godot с Go sidecar | ✅ | `run_all.gd` (74 проверки), `run_core_checks.gd` (251), `run_world_checks.gd` (1217) |
-| UI: меню, настройки, HUD, миникарта, результат, сохранения | ✅ (вариант B «Стикербук Сони», визуально проверено скриншотами) | `docs/screenshots/*.png` (21 эталон 1440×960), `run_ui_kit_checks.gd` (74), core/world/multiplayer checks; описание — [ui-stickerbook.md](ui-stickerbook.md) |
+| Полный игровой цикл в Godot с Go sidecar | ✅ | `run_all.gd` (74 проверки), `run_core_checks.gd` (259), `run_world_checks.gd` (1217) |
+| UI: меню, настройки, HUD, миникарта, результат, сохранения | ✅ (вариант B «Стикербук Сони», визуально проверено скриншотами) | `docs/screenshots/*.png` (22 эталона 1440×960), `run_ui_kit_checks.gd` (75), core/world/multiplayer checks; описание — [ui-stickerbook.md](ui-stickerbook.md) |
 | Сохранения одиночной игры | ✅ | `run_saves_checks.gd` (185): запись/чтение, версионные миниатюры и метаданные, имя и палитра, автосохранение входа в уровень и выхода, загрузка после свежего запуска, завершение и удаление; Go-тесты checkpoint и протокола v3 |
 | «Продолжить» (PausedRun) без потери состояния мира | ✅ | e2e: та же инстанция `GameWorld`, позиция/жизни/очки/предметы/стена/таймер сохраняются |
 | Отказ sidecar: пауза мира, ошибка, восстановление | ✅ | core checks (таймаут, очередь, kill), e2e (kill → overlay → новая игра на новом PID) |
@@ -30,17 +30,17 @@ go test -race -count=1 ./...                    OK  (~45 s)
 go run ./cmd/sonya-convert -check               check OK (23 levels, 182 layer PNGs, 23 minimaps, 321 assets: 81 исходный + 240 PNG палитр)
 bash tools/build-server.sh                      godot/bin/sonya-server (darwin/arm64), linux/amd64, windows/amd64
 godot --headless --path godot --import          OK
-run_ui_kit_checks.gd                            72 passed, 0 failed
+run_ui_kit_checks.gd                            75 passed, 0 failed
 run_saves_checks.gd                             185 passed, 0 failed
-run_core_checks.gd                              251 passed, 0 failed
-run_world_checks.gd                             1217 assertions, 0 failures, ~11.6 s
-run_net_checks.gd                               317 passed, 0 failed, 0 skipped
+run_core_checks.gd                              259 passed, 0 failed
+run_world_checks.gd                             1217 assertions, 0 failures, ~11.5 s
+run_net_checks.gd                               403 passed, 0 failed, 0 skipped
 run_rules_checks.gd                             1082 passed, 0 failed
-run_multiplayer_checks.gd                       1105 passed, 0 failed
-run_lan_e2e_checks.gd                           96 passed, 0 failed
-run_lan_23levels_checks.gd                      225 passed, 0 failed
+run_multiplayer_checks.gd                       1178 passed, 0 failed
+run_lan_e2e_checks.gd                           181 passed, 0 failed
+run_lan_23levels_checks.gd                      226 passed, 0 failed
 run_all.gd                                      74 passed, 0 failed
-capture_screens.gd (windowed 1440x960)          21 screenshots (1440×960)
+capture_screens.gd (windowed 1440x960)          22 screenshots (1440×960)
 ```
 
 Покрытие Go: `internal/game` 94.8%, `internal/server` 94.9%. Единственные ERROR-строки в
@@ -339,9 +339,10 @@ Pymunk-тело игрока создавалось один раз по кад�
 | [13_result_network_guest.png](screenshots/13_result_network_guest.png) | итоговая таблица сетевого матча с именами игроков |
 | [14_player_name_dialog_error.png](screenshots/14_player_name_dialog_error.png) | диалог имени с inline-ошибкой в баннере |
 | [15_network_join.png](screenshots/15_network_join.png) | подключение: найденное лобби и ручной IPv4:port |
-| [16_network_pause_guest.png](screenshots/16_network_pause_guest.png) | общая пауза у гостя: «Остаться» / «Покинуть игру» |
+| [16_network_pause_guest.png](screenshots/16_network_pause_guest.png) | общая пауза у гостя: «Остаться» / «Настройки» / «Покинуть игру» |
 | [17_error_overlay.png](screenshots/17_error_overlay.png) | дружелюбный экран ошибки поверх затемнённого фона |
 | [18_save_select.png](screenshots/18_save_select.png) | выбор сохранения: шесть компактных карточек 3×2 с очками и сердечками |
 | [19_solo_name_dialog.png](screenshots/19_solo_name_dialog.png) | одиночный диалог имени кошки |
 | [20_network_pairing_guest.png](screenshots/20_network_pairing_guest.png) | сверка шести фруктов у гостя перед запуском защищённого DTLS-соединения |
 | [21_lobby_host_fruits.png](screenshots/21_lobby_host_fruits.png) | лобби хозяина с двумя игроками, блоком «Фрукты для сверки» и бейджем «защищено • DTLS» |
+| [22_network_preferences_guest.png](screenshots/22_network_preferences_guest.png) | настройки гостя поверх идущего матча: активные слайдеры/экран и заблокированные подключение, палитра и таймер с пояснениями |

@@ -320,6 +320,28 @@ func _run() -> void:
 				host_world_for_capture.minimap.visible = false
 		await _wait(0.2)
 		await _capture("12_gameplay_network_guest.png")
+		# Guest Settings over a running match (local overlay, match continues).
+		_guest_app._on_network_back_requested()
+		var leave_ok := await _wait_until(func() -> bool:
+			return _guest_app.get_screen_kind() == "network_pause", 3.0)
+		var guest_leave = _guest_app.get_current_screen() if leave_ok else null
+		if guest_leave != null and guest_leave.get_settings_button() != null:
+			guest_leave.get_settings_button().pressed.emit()
+			var prefs_ok := await _wait_until(func() -> bool:
+				return _guest_app.get_screen_kind() == "preferences", 3.0)
+			if prefs_ok:
+				await _wait(0.2)
+				await _capture("22_network_preferences_guest.png")
+				_guest_app.get_current_screen().get_back_button().pressed.emit()
+				await _wait_until(func() -> bool:
+					return _guest_app.get_screen_kind() == "network_pause", 3.0)
+				_guest_app.get_current_screen().get_stay_button().pressed.emit()
+				await _wait_until(func() -> bool:
+					return _guest_app.get_screen_kind() == "", 3.0)
+			else:
+				print("FAIL: guest network preferences screen did not open")
+		else:
+			print("FAIL: guest leave dialog with Settings was not shown")
 		host_flow.host_pause()
 		await _wait_until(func() -> bool:
 			return host_flow.get_phase() == "PAUSED" and guest_flow.get_phase() == "PAUSED" \

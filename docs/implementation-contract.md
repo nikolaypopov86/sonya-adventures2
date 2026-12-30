@@ -1,10 +1,10 @@
 # Implementation contract (internal, for parallel work)
 
-**Актуально для версии приложения 0.6.0 + шифрованный LAN** (sidecar protocol v3,
+**Актуально для версии приложения 0.7.0 + шифрованный LAN** (sidecar protocol v3,
 `LAN_PROTOCOL = 2` с обязательным DTLS; см. ADR-005).
 Версии решений: 0.3.0 — LAN-кооператив и палитры, 0.4.0 — «Стикербук Сони»,
 0.5.0 — сохранения одиночной игры, 0.6.0 — актуализация настроек и версионирование
-документации.
+документации, 0.7.0 — шифрованный LAN и настройки во время LAN-матча.
 
 This document is the coordination contract for the migration work in
 `sonya-adventures2/`. The public contracts are in `docs/protocol.md` and
@@ -206,7 +206,7 @@ error codes constants, maybe command type strings. No imports of `internal/serve
 type Options struct {
     Manifest     game.Manifest
     Rules        game.Rules
-    Version      string        // e.g. "0.6.0"
+    Version      string        // e.g. "0.7.0"
     TickInterval time.Duration // 0 → time.Second/60
 }
 
@@ -245,7 +245,7 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, errOut io.Writer, opt
 * `cmd/sonya-server/main.go`: load embedded manifest & rules via
   `content.EmbeddedManifest()` / `content.EmbeddedRules()` (package
   `internal/content`, provided by go-converter; API fixed in `docs/content-format.md` §7),
-  version from a `var version = "0.6.0"`, run `server.Run(ctx, os.Stdin, os.Stdout,
+  version from a `var version = "0.7.0"`, run `server.Run(ctx, os.Stdin, os.Stdout,
   os.Stderr, opts)`, handle SIGINT/SIGTERM by cancelling ctx, exit non-zero with message on
   startup errors only. **Until go-converter lands `internal/content`, you may build with a
   local temporary stub in your own test files only — do not create files under
@@ -398,6 +398,8 @@ start → `start_failed`. Extra CLI args: optional env `SONYA_SERVER_ARGS` not n
 func reset() -> void                 # suppress everything currently held until released; clear edges
 func consume() -> Dictionary         # {"held": {StringName: true}, "pressed": {StringName: true}}
 func is_held(action: StringName) -> bool
+func set_blocked(blocked: bool) -> void   # modal overlay gate; both edges reset held suppression
+func is_blocked() -> bool
 ```
 Actions (must exist after `InputSetup.install()`): `move_left` (A, Left, joy D-pad left),
 `move_right` (D, Right, joy D-pad right), `jump_strong` (W, Up, joy D-pad up, joy A),
@@ -407,7 +409,11 @@ to `ui_cancel` (and Enter is already in ui_accept, Esc in ui_cancel). `consume()
 `Input.is_action_pressed`; edges = held_now minus held at previous consume; after `reset()`
 all currently-held actions are ignored (neither held nor edge) until physically released.
 Only GameWorld calls `consume()` (once per physics tick); menus use Godot focus/Control
-events. Call `reset()` on every screen/lifecycle transition (App does it).
+events. Call `reset()` on every screen/lifecycle transition (App does it). While a modal
+network overlay (guest leave dialog or network-context Settings) sits above an active LAN
+match, App calls `set_blocked(true)`: `consume()` returns empty dictionaries and
+`is_held()` is false, so slider arrows/space cannot drive the cat; unblocking resets the
+held suppression, so keys held through the overlay do not leak until released.
 
 ### `app/input_setup.gd` — `class_name InputSetup` with `static func install() -> void`
 Adds actions/events at runtime (idempotent): `InputMap.add_action(name)`, `InputEventKey`
@@ -469,11 +475,27 @@ Flow:
 * `continue_game()`: reattach `_paused_world` to a fresh GameScreen, reset input, show it,
   send `resume` (world will start acting when the `running` view arrives via apply_view).
   If no paused world → no-op.
-* `open_preferences()/open_main_menu()` show screens; `quit_game()` stops supervisor
-  (`stop()`), quits tree. `set_timer_enabled(enabled)`: update preferences; if session
-  exists and status allows, `send_command("set_timer_enabled", {"enabled": enabled})`
-  (use callback for error → overlay). `apply_fullscreen(enabled)`,
-  `apply_vsync(enabled)` guard headless.
+* `open_preferences()` opens menu-origin Settings (refused while a solo world or a
+  network game is active); `open_main_menu()` shows the menu and cleans a leftover network
+  flow; `quit_game()` stops supervisor (`stop()`), quits tree.
+  `open_network_preferences()` opens network-context Settings only from a
+  `network_pause` overlay: the host only in `PAUSED`, the guest in `PAUSED` or `RUNNING`.
+  It keeps music, `network_flow` and the world alive, sets the network origin and blocks
+  gameplay input. `close_preferences()` is the single Back/Esc/`ui_cancel` route:
+  menu-origin → `open_main_menu()`; network-origin → return by the *current* phase
+  (`PAUSED` → pause overlay, `RUNNING` → guest leave dialog, `STARTING`/`LOADING_NEXT` →
+  clear overlay, `LOBBY` → lobby, `FINISHING`/`CLOSED` → menu). Opening/closing never
+  sends pause/resume/leave commands and never cleans the flow. `_on_network_paused()`
+  leaves an open network Settings screen in place, `_on_network_world_ready()` keeps it
+  over the rebuilt level, while result/closed-flow/lobby/error handlers intentionally
+  replace it and clear the origin. `_sync_network_input_gate()` drives
+  `InputRouter.set_blocked()` for `network_pause` and network-origin `preferences`
+  overlays over an active match.
+  `set_timer_enabled(enabled)`: if a LAN game is active, return before touching
+  preferences (the timer toggle is locked during network play); otherwise update
+  preferences and, if the solo session exists and status allows,
+  `send_command("set_timer_enabled", {"enabled": enabled})` (use callback for error →
+  overlay). `apply_fullscreen(enabled)`, `apply_vsync(enabled)` guard headless.
 * Snapshot polling: in `_process`, while a session exists and active world is mounted,
   every ~0.1 s call `session.send_snapshot()` if `session.is_idle()`. Snapshots update HUD
   via view_received. Stop polling when world detached or while building/loading.
@@ -501,8 +523,16 @@ Flow:
   CheckButtons "Игра с таймером",
   "Полный экран", "Вертикальная синхронизация" с текстом «Вкл/Выкл»; button "Назад".
   Apply immediately on `value_changed`/`toggled`. Keyboard focus navigation works
-  (Slider adjusts with ui_left/right, CheckButton toggles with ui_accept); `ui_cancel` →
-  main menu.
+  (Slider adjusts with ui_left/right, CheckButton toggles with ui_accept); Back and
+  `ui_cancel` call `app.close_preferences()` (menu origin still goes to the main menu).
+  `configure_context(network_context, match_running = false)` is called by App before the
+  screen enters the tree. In network context palette buttons, "Создать игру"/
+  "Подключиться", the port field and the "Игра с таймером" CheckButton are
+  disabled/read-only, excluded from the focus chains and annotated with hints (the timer
+  hint says the host chooses it in the lobby before the match; a running guest also sees
+  that the match continues and the cat is paused). Allowed sliders/fullscreen/VSync stay
+  active and apply immediately. `is_network_context()`, `get_timer_hint_label()` and
+  `get_locked_hint_label()` expose the context for tests.
 * `game_screen.gd` (Control/Node): host for a GameWorld; `func attach_world(world: Node)`,
   `func detach_world() -> Node` (removes from tree without freeing; returns it),
   `func get_world() -> Node`; relays `world.back_requested` → signal `back_requested`.
@@ -732,7 +762,7 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
   каждый шаг; мутирующая команда — ровно +1.
 * `internal/game/session.go`/`types.go` не меняют поведения соло; в `Event` добавлено
   только необязательное поле `player`.
-* `internal/buildinfo/buildinfo.go` — `AppVersion = "0.6.0"`, `ProtocolVersion = 3`.
+* `internal/buildinfo/buildinfo.go` — `AppVersion = "0.7.0"`, `ProtocolVersion = 3`.
 * `internal/protocol/protocol.go` — `Version = buildinfo.ProtocolVersion` (3); методы
   `coop.create`, `coop.command`, `coop.snapshot` (список `Methods` пополнен в конце);
   команда `player.left`.
@@ -1060,6 +1090,17 @@ localhost, имена в лобби/HUD/тегах/итогах, наследо�
   гость может только выйти. Итоговая таблица кооператива показывается
   `ResultScreen.configure_coop()` и сохраняется после закрытия ENet; после «В меню»
   flow и сетевые ресурсы освобождаются, одиночная игра снова запускается.
+* **Настройки во время LAN-матча.** `NetworkPauseScreen.configure(flow, is_host,
+  guest_paused, can_open_settings)` показывает кнопку «Настройки» в окне «Пауза» хоста
+  (фаза `PAUSED`) и у гостя в окнах `PAUSED`/`RUNNING`; в окне отмены загрузки
+  (`STARTING`/`LOADING_NEXT`) её нет. Кнопка вызывает
+  `App.open_network_preferences()`; возврат идёт через `App.close_preferences()` по
+  текущей фазе. В сетевом контексте доступны громкость музыки/эффектов, прозрачность
+  HUD (локально, через `NetworkFlow.set_hud_opacity`), полный экран и VSync; подключение,
+  порт, палитра и таймер заблокированы с пояснениями. Таймер текущего матча остаётся
+  зафиксированным на старте, `preferences["timer_enabled"]` не меняется. Хост в
+  `RUNNING` настройки не открывает; гость в `RUNNING` открывает их локальным оверлеем,
+  матч продолжается без его ввода.
 
 ### 7.5. Контент: палитры и `build_info.json`
 
@@ -1139,12 +1180,13 @@ localhost, имена в лобби/HUD/тегах/итогах, наследо�
   mint 5,29:1; navy на sun 8,55:1; белый на violet 5,32:1; disabled.ink на
   disabled.bg 6,59:1. Состояния продублированы текстом/формой (`✓`, `▶`, «занят»,
   «ВЫ», «ГОТОВ», «НЕ ГОТОВ», «Вкл/Выкл»), а не только цветом. Постоянных анимаций нет.
-* **Проверки и эталоны.** `godot/tests/run_ui_kit_checks.gd` (74 проверки, входит в
+* **Проверки и эталоны.** `godot/tests/run_ui_kit_checks.gd` (75 проверок, входит в
   `tools/test.sh`) проверяет токены, WCAG-пары, шрифты, сгенерированные текстуры,
   стикер-компоненты, шесть палитр/стикеров, вписывание итогов для 4 игроков и размеры
-  21 PNG. `capture_screens.gd` снимает 21 эталон 1440×960 (включая ошибку имени,
+  22 PNG. `capture_screens.gd` снимает 22 эталона 1440×960 (включая ошибку имени,
   подключение, экран сверки фруктов и лобби хозяина с блоком «Фрукты для сверки»,
-  общую паузу, экран ошибки, сохранения и одиночный диалог имени) и на HiDPI
+  общую паузу, сетевые настройки поверх идущего матча, экран ошибки, сохранения и
+  одиночный диалог имени) и на HiDPI
   приводит кадр к 1440×960;
   скриншоты «до» — в `docs/screenshots/baseline/`.
 * **Границы.** Go-sidecar, правила, физика, LAN-протокол и состав HUD-данных не

@@ -73,6 +73,7 @@ var _snapshot_accum: float = 0.0
 var _shutdown_done: bool = false
 var _last_error_message: String = ""
 var _network_game_active: bool = false
+var _preferences_origin: String = "menu"
 var _network_confirm_dialog: ConfirmationDialog = null
 var _network_confirm_action: Callable = Callable()
 var _player_name_dialog = null
@@ -347,9 +348,42 @@ func continue_game() -> void:
 
 
 func open_preferences() -> void:
-	if _active_world != null:
+	if _active_world != null or _network_game_active:
 		return
 	_show_preferences_screen()
+
+
+## Opens Settings from the network pause/leave window without ending the LAN
+## match. Only phases with a stable overlay are accepted: the host may open
+## them from the shared pause, the guest also from the local leave dialog
+## while the match keeps running.
+func open_network_preferences() -> bool:
+	if not _network_game_active or network_flow == null or not is_instance_valid(network_flow):
+		return false
+	if _current_screen_kind != "network_pause":
+		return false
+	var phase: String = network_flow.get_phase()
+	var is_host: bool = str(network_flow.get_mode()) == "host"
+	if is_host:
+		if phase != "PAUSED":
+			return false
+	elif not (phase in ["PAUSED", "RUNNING"]):
+		return false
+	_preferences_origin = "network"
+	_show_preferences_screen(true, phase == "RUNNING")
+	_sync_network_input_gate()
+	return true
+
+
+## Single back/cancel route for PreferencesScreen: menu origin keeps the old
+## behaviour, network origin returns to the network overlay by current phase.
+func close_preferences() -> void:
+	if _current_screen_kind != "preferences":
+		return
+	if _preferences_origin == "network":
+		_return_from_network_preferences()
+	else:
+		open_main_menu()
 
 
 func open_main_menu() -> void:
@@ -505,6 +539,8 @@ func quit_game() -> void:
 
 
 func set_timer_enabled(enabled: bool) -> void:
+	if _network_game_active:
+		return
 	preferences["timer_enabled"] = enabled
 	if session_client == null or not session_client.has_session():
 		return
@@ -987,6 +1023,17 @@ func _build_ui_layer() -> void:
 	_screen_host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
+func _sync_network_input_gate() -> void:
+	if input_router == null or not input_router.has_method("set_blocked"):
+		return
+	var blocked: bool = _network_game_active and (
+		_current_screen_kind == "network_pause"
+		or (_current_screen_kind == "preferences" and _preferences_origin == "network")
+	)
+	if input_router.is_blocked() != blocked:
+		input_router.set_blocked(blocked)
+
+
 func _replace_ui_screen(screen: Control, kind: String) -> void:
 	_close_player_name_dialog(false)
 	if _current_screen != null and is_instance_valid(_current_screen):
@@ -995,10 +1042,13 @@ func _replace_ui_screen(screen: Control, kind: String) -> void:
 		_current_screen.queue_free()
 	_current_screen = screen
 	_current_screen_kind = kind
+	if kind != "preferences":
+		_preferences_origin = "menu"
 	_overlay_active = kind == "error"
 	_error_overlay = screen if kind == "error" else null
 	_screen_host.add_child(screen)
 	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_sync_network_input_gate()
 
 
 func _clear_ui_screen() -> void:
@@ -1011,6 +1061,8 @@ func _clear_ui_screen() -> void:
 	_current_screen_kind = ""
 	_error_overlay = null
 	_overlay_active = false
+	_preferences_origin = "menu"
+	_sync_network_input_gate()
 
 
 func _show_main_menu(focus_text: String = "") -> void:
@@ -1025,12 +1077,41 @@ func _show_main_menu(focus_text: String = "") -> void:
 		menu.focus_button(focus_text)
 
 
-func _show_preferences_screen() -> void:
-	audio.stop_music()
+func _show_preferences_screen(network_context: bool = false, match_running: bool = false) -> void:
+	if not network_context:
+		audio.stop_music()
 	input_router.reset()
 	var screen = PreferencesScreen.new()
 	screen.app = self
+	screen.configure_context(network_context, match_running)
+	_preferences_origin = "network" if network_context else "menu"
 	_replace_ui_screen(screen, "preferences")
+
+
+## Returns from network Settings by the *current* flow phase, never by a
+## remembered overlay snapshot. This never sends pause/resume/leave commands.
+func _return_from_network_preferences() -> void:
+	if network_flow == null or not is_instance_valid(network_flow) or not _network_game_active:
+		_show_main_menu()
+		return
+	var phase: String = network_flow.get_phase()
+	var is_host: bool = str(network_flow.get_mode()) == "host"
+	match phase:
+		"PAUSED":
+			_show_network_pause(true)
+		"RUNNING":
+			if is_host:
+				_clear_ui_screen()
+			else:
+				_show_network_pause(false)
+		"STARTING", "LOADING_NEXT":
+			_clear_ui_screen()
+		"LOBBY":
+			_show_lobby_screen()
+		"FINISHING", "CLOSED":
+			_show_main_menu()
+		_:
+			_clear_ui_screen()
 
 
 func _show_save_select_screen() -> void:
@@ -1418,6 +1499,7 @@ func _cleanup_network_flow() -> void:
 		network_flow = null
 	_network_game_active = false
 	_dispose_game_screen()
+	_sync_network_input_gate()
 
 
 func _show_lobby_screen() -> void:
@@ -1449,6 +1531,7 @@ func _on_network_lobby_changed(state: Dictionary) -> void:
 	# loading world and the pause/leave overlay, then show the lobby again.
 	if network_flow.get_phase() == "LOBBY":
 		_network_game_active = false
+		_sync_network_input_gate()
 		if _game_screen != null and is_instance_valid(_game_screen):
 			_game_screen.detach_world()
 		_dispose_game_screen()
@@ -1473,20 +1556,29 @@ func _on_network_world_ready(world, _level: int) -> void:
 	if world == null or not is_instance_valid(world):
 		return
 	_network_game_active = true
-	_clear_ui_screen()
+	# A guest may be in Settings while the others finish the level: keep the
+	# overlay, mount the new world underneath and keep gameplay input blocked.
+	var keep_overlay: bool = _current_screen_kind == "preferences" \
+		and _preferences_origin == "network"
+	if not keep_overlay:
+		_clear_ui_screen()
 	_ensure_game_screen()
 	_game_screen.attach_world(world)
 	audio.play_music()
+	_sync_network_input_gate()
 
 
 func _on_network_match_running() -> void:
 	_network_game_active = true
 	if _current_screen_kind == "lobby" or _current_screen_kind == "network_join":
 		_clear_ui_screen()
+	_sync_network_input_gate()
 
 
 func _on_network_paused() -> void:
 	if not _network_game_active or network_flow == null:
+		return
+	if _current_screen_kind == "preferences" and _preferences_origin == "network":
 		return
 	_show_network_pause(true)
 
@@ -1500,9 +1592,11 @@ func _show_network_pause(guest_paused: bool = true) -> void:
 	if network_flow == null:
 		return
 	var is_host: bool = str(network_flow.get_mode()) == "host"
+	var phase: String = network_flow.get_phase()
+	var can_open_settings: bool = phase == "PAUSED" or (phase == "RUNNING" and not is_host)
 	var screen = NetworkPauseScreen.new()
 	screen.app = self
-	screen.configure(network_flow, is_host, guest_paused)
+	screen.configure(network_flow, is_host, guest_paused, can_open_settings)
 	_replace_ui_screen(screen, "network_pause")
 
 
@@ -1535,6 +1629,7 @@ func network_pause_leave() -> void:
 
 func _on_network_result(kind: String, reason: String, players: Array) -> void:
 	_network_game_active = false
+	_sync_network_input_gate()
 	audio.stop_music()
 	input_router.reset()
 	var heading := ""
@@ -1602,12 +1697,18 @@ func _on_network_flow_closed(_reason: String) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _network_game_active or network_flow == null:
 		return
+	if _current_screen_kind == "preferences":
+		# PreferencesScreen handles Esc/Back itself and returns via
+		# App.close_preferences(); do not turn it into a network pause/leave.
+		return
 	if event.is_action_pressed("back") or event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		_on_network_back_requested()
 
 
 func _on_network_back_requested() -> void:
+	if _current_screen_kind == "preferences":
+		return
 	var phase: String = network_flow.get_phase() if network_flow != null else "CLOSED"
 	var is_host: bool = network_flow != null and str(network_flow.get_mode()) == "host"
 	if is_host:

@@ -12,7 +12,7 @@
 #
 # Environment:
 #   GODOT_BIN     path to the Godot 4.8 executable (auto-detected when omitted)
-#   SONYA_VERSION package version (default 0.6.0)
+#   SONYA_VERSION package version (default 0.7.0)
 #
 # Notes:
 #   * Works without Godot export templates: resources are packed with
@@ -67,7 +67,7 @@ show_log() {
 # ---------------------------------------------------------------------------
 command -v go >/dev/null 2>&1 || die "Go 1.27 is not installed (go not found in PATH)"
 
-VERSION="${SONYA_VERSION:-0.6.0}"
+VERSION="${SONYA_VERSION:-0.7.0}"
 
 case "$(uname -s)" in
   Darwin)

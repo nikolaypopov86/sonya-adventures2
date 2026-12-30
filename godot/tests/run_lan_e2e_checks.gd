@@ -276,6 +276,109 @@ func _run() -> void:
 	await create_timer(0.4).timeout
 	var arrivals_paused: int = int(guest_world.get_replica_stats().get("arrivals", 0))
 	_check(arrivals_paused - arrivals_before <= 3, "e2e: snapshot stream stops while paused (%d new)" % (arrivals_paused - arrivals_before))
+
+	# --- host opens Settings from the paused overlay ------------------------
+	_check(host_pause.get_settings_button() != null, "e2e: host pause has the Settings button")
+	host_pause.get_settings_button().pressed.emit()
+	await process_frame
+	await process_frame
+	var host_prefs = _host_app.get_current_screen()
+	_check_eq(_host_app.get_screen_kind(), "preferences", "e2e: host opens Settings without leaving the match")
+	_check_eq(host_flow.get_phase(), "PAUSED", "e2e: host Settings keeps the shared pause")
+	_check_eq(_guest_app.get_screen_kind(), "network_pause", "e2e: guest still sees the host-paused overlay")
+	_check(_host_app.audio.is_music_playing(), "e2e: network music keeps playing while host Settings is open")
+	_check(_host_app.get_game_screen() != null and _host_app.get_game_screen().get_world() == host_world,
+		"e2e: host network world stays attached under Settings")
+	_check(host_prefs.is_network_context(), "e2e: host Settings is built in network context")
+	var host_timer: CheckButton = host_prefs.get_timer_toggle()
+	_check(host_timer.disabled and host_prefs.get_timer_hint_label() != null,
+		"e2e: host timer toggle is disabled with an explanation")
+	_check(host_prefs.get_palette_button("pink").disabled and host_prefs.get_network_create_button().disabled \
+		and not host_prefs.get_network_port_field().editable,
+		"e2e: host Settings locks palette, connection buttons and port")
+	var timer_before := bool(_host_app.preferences.get("timer_enabled", false))
+	host_timer.button_pressed = not timer_before
+	host_timer.set_pressed_no_signal(timer_before)
+	_host_app.set_timer_enabled(not timer_before)
+	_check(bool(_host_app.preferences.get("timer_enabled", false)) == timer_before,
+		"e2e: host timer preference cannot be changed while the LAN match is active")
+	_check_eq(host_flow.get_phase(), "PAUSED", "e2e: timer attempt does not change the current match")
+	_check(host_flow.get_rules() != null \
+		and not bool(host_flow.get_rules().get_view().get("timer", {}).get("enabled", true)),
+		"e2e: the current LAN match continues with its start-time timer")
+	var palette_before := str(_host_app.preferences.get("cat_palette", ""))
+	var port_before := int(_host_app.preferences.get("network_port", 0))
+	host_prefs.get_palette_button("pink").pressed.emit()
+	host_prefs.get_network_port_field().text_changed.emit("46002")
+	_check_eq(str(_host_app.preferences.get("cat_palette", "")), palette_before,
+		"e2e: host palette preference is unchanged by a programmatic press")
+	_check_eq(int(_host_app.preferences.get("network_port", 0)), port_before,
+		"e2e: host port preference is unchanged by a programmatic text change")
+	# Allowed local settings apply immediately while the shared pause holds.
+	host_prefs.get_hud_transparency_slider().value = 0.0
+	host_prefs.get_music_slider().value = 0.3
+	host_prefs.get_sound_slider().value = 0.4
+	await process_frame
+	_check(absf(host_world.hud.get_panel_opacity() - 1.0) < 0.001 \
+		and absf(host_world.minimap.get_panel_opacity() - 1.0) < 0.001,
+		"e2e: host HUD/minimap transparency applies immediately while paused")
+	_check(absf(_host_app.audio.get_music_volume() - 0.3) < 0.001 \
+		and absf(_host_app.audio.get_sound_volume() - 0.4) < 0.001,
+		"e2e: host volume sliders apply immediately to the running audio service")
+	_check(absf(guest_world.hud.get_panel_opacity() - 0.6) < 0.001,
+		"e2e: host HUD preference is local and does not change the guest HUD")
+	# Fullscreen/VSync still update preferences (headless-safe).
+	host_prefs.get_fullscreen_toggle().button_pressed = false
+	host_prefs.get_vsync_toggle().button_pressed = false
+	_check(_host_app.preferences.get("fullscreen", true) == false \
+		and _host_app.preferences.get("vsync", true) == false,
+		"e2e: host fullscreen/VSync toggles remain active in network Settings")
+	host_prefs.get_fullscreen_toggle().button_pressed = true
+	host_prefs.get_vsync_toggle().button_pressed = true
+	host_prefs.get_hud_transparency_slider().value = 0.5
+	host_prefs.get_music_slider().value = 1.0
+	host_prefs.get_sound_slider().value = 1.0
+	await process_frame
+	# Back returns to the host pause overlay, not the main menu.
+	host_prefs.get_back_button().pressed.emit()
+	await process_frame
+	await process_frame
+	_check_eq(_host_app.get_screen_kind(), "network_pause", "e2e: host Back from Settings returns to the pause overlay")
+	_check_eq(_host_app.get_current_screen().get_title_text(), "Пауза", "e2e: returned host overlay is the shared pause")
+	_check_eq(host_flow.get_phase(), "PAUSED", "e2e: returning from Settings keeps the match paused")
+	_check_eq(guest_flow.get_phase(), "PAUSED", "e2e: guest stays paused after host Settings")
+	_check_eq(host_flow.get_session().get_connected_count(), 2, "e2e: connection stays alive through host Settings")
+	host_pause = _host_app.get_current_screen()
+
+	# --- guest opens Settings while the host keeps the shared pause ---------
+	_check(guest_pause.get_settings_button() != null, "e2e: host-paused guest overlay has Settings")
+	guest_pause.get_settings_button().pressed.emit()
+	await process_frame
+	await process_frame
+	var guest_prefs_paused = _guest_app.get_current_screen()
+	_check_eq(_guest_app.get_screen_kind(), "preferences", "e2e: guest opens Settings from the host-paused overlay")
+	_check_eq(guest_flow.get_phase(), "PAUSED", "e2e: guest Settings keeps the shared pause")
+	_check(guest_prefs_paused.get_timer_toggle().disabled, "e2e: guest timer toggle is disabled in network Settings")
+	guest_prefs_paused.get_hud_transparency_slider().value = 0.0
+	await process_frame
+	_check(absf(guest_world.hud.get_panel_opacity() - 1.0) < 0.001 \
+		and absf(host_world.hud.get_panel_opacity() - 0.6) < 0.001,
+		"e2e: guest HUD transparency applies locally without touching the host HUD")
+	guest_prefs_paused.get_hud_transparency_slider().value = 0.5
+	await process_frame
+	var cancel_ev := InputEventAction.new()
+	cancel_ev.action = "ui_cancel"
+	cancel_ev.pressed = true
+	guest_prefs_paused._unhandled_input(cancel_ev)
+	await process_frame
+	await process_frame
+	_check_eq(_guest_app.get_screen_kind(), "network_pause", "e2e: guest Esc returns from Settings to the network overlay")
+	_check_eq(_guest_app.get_current_screen().get_title_text(), "Игра приостановлена хозяином",
+		"e2e: guest Back returns to the host-paused overlay")
+	_check_eq(host_flow.get_phase(), "PAUSED", "e2e: host remains paused after guest Settings")
+	_check_eq(host_flow.get_session().get_connected_count(), 2, "e2e: guest stays connected after local Settings")
+	guest_pause = _guest_app.get_current_screen()
+
 	# Keepalive: pausing for longer than the 5 s silence timeout must not drop
 	# the guest (pings continue on the control channel).
 	await create_timer(5.5).timeout
@@ -290,7 +393,110 @@ func _run() -> void:
 	await create_timer(0.4).timeout
 	_check(int(guest_world.get_replica_stats().get("arrivals", 0)) > arrivals_paused, "e2e: snapshots resume after resume")
 
+	# --- guest Settings over a running match: local overlay, input blocked ---
+	_guest_app._on_network_back_requested()
+	await process_frame
+	await process_frame
+	_check_eq(_guest_app.get_screen_kind(), "network_pause", "e2e: guest Esc opens the local leave dialog while running")
+	var guest_leave = _guest_app.get_current_screen()
+	_check_eq(guest_leave.get_title_text(), "Покинуть игру?", "e2e: guest running overlay asks whether to leave")
+	_check(guest_leave.get_settings_button() != null, "e2e: guest leave dialog offers Settings")
+	_check(_guest_app.input_router.is_blocked(), "e2e: gameplay input is blocked behind the guest leave dialog")
+	guest_leave.get_settings_button().pressed.emit()
+	await process_frame
+	await process_frame
+	var guest_prefs_run = _guest_app.get_current_screen()
+	_check_eq(_guest_app.get_screen_kind(), "preferences", "e2e: guest opens Settings while the match is running")
+	_check_eq(guest_flow.get_phase(), "RUNNING", "e2e: guest Settings does not pause the match")
+	_check_eq(host_flow.get_phase(), "RUNNING", "e2e: host keeps running while the guest reads Settings")
+	_check(guest_prefs_run.get_locked_hint_label() != null \
+		and guest_prefs_run.get_locked_hint_label().text.find("Матч продолжается") >= 0,
+		"e2e: guest Settings warns that the match continues")
+	_check(_guest_app.input_router.is_blocked(), "e2e: gameplay input stays blocked while guest Settings is open")
+	var arrivals_guest_settings := int(guest_world.get_replica_stats().get("arrivals", 0))
+	Input.action_press(&"move_left")
+	Input.action_press(&"jump_strong")
+	var blocked_frame: Dictionary = _guest_app.input_router.consume()
+	_check(blocked_frame["held"].is_empty() and blocked_frame["pressed"].is_empty(),
+		"e2e: slider/game keys cannot reach the guest cat while Settings is open")
+	Input.action_release(&"move_left")
+	Input.action_release(&"jump_strong")
+	await create_timer(0.3).timeout
+	_check(int(guest_world.get_replica_stats().get("arrivals", 0)) > arrivals_guest_settings,
+		"e2e: snapshots keep arriving while guest Settings is open")
+	_check_eq(host_flow.get_session().get_connected_count(), 2,
+		"e2e: guest stays connected while reading Settings in a running match")
+	guest_prefs_run.get_back_button().pressed.emit()
+	await process_frame
+	await process_frame
+	_check_eq(_guest_app.get_screen_kind(), "network_pause", "e2e: guest Back returns to the leave dialog while still running")
+	_check_eq(_guest_app.get_current_screen().get_title_text(), "Покинуть игру?",
+		"e2e: running match Back restores the leave dialog, not the pause")
+	_check(_guest_app.input_router.is_blocked(), "e2e: input stays blocked behind the returned leave dialog")
+	_guest_app.get_current_screen().get_stay_button().pressed.emit()
+	await process_frame
+	await process_frame
+	_check_eq(_guest_app.get_screen_kind(), "", "e2e: Stay closes the leave dialog")
+	_check(not _guest_app.input_router.is_blocked(), "e2e: gameplay input is released after Stay")
+	Input.action_press(&"move_right")
+	var live_frame: Dictionary = _guest_app.input_router.consume()
+	_check(live_frame["held"].has(&"move_right") and live_frame["pressed"].has(&"move_right"),
+		"e2e: guest gameplay input works again after closing the overlay")
+	Input.action_release(&"move_right")
+	_guest_app.input_router.consume()
+
+	# --- host pause/resume while guest Settings is open ---------------------
+	_guest_app._on_network_back_requested()
+	await process_frame
+	await process_frame
+	_guest_app.get_current_screen().get_settings_button().pressed.emit()
+	await process_frame
+	await process_frame
+	_check_eq(_guest_app.get_screen_kind(), "preferences", "e2e: guest reopens Settings over the running match")
+	host_flow.host_pause()
+	ok = await _wait_until(func() -> bool: return host_flow.get_phase() == "PAUSED" and guest_flow.get_phase() == "PAUSED", 4.0)
+	_check(ok, "e2e: host pauses while guest Settings is open")
+	await process_frame
+	await process_frame
+	_check_eq(_guest_app.get_screen_kind(), "preferences", "e2e: host pause does not replace guest Settings")
+	_check_eq(_host_app.get_screen_kind(), "network_pause", "e2e: host sees the pause overlay")
+	_guest_app.get_current_screen().get_back_button().pressed.emit()
+	await process_frame
+	await process_frame
+	_check_eq(_guest_app.get_screen_kind(), "network_pause", "e2e: guest Back after host pause returns to the overlay")
+	_check_eq(_guest_app.get_current_screen().get_title_text(), "Игра приостановлена хозяином",
+		"e2e: guest Back follows the current PAUSED phase")
+	_guest_app.get_current_screen().get_settings_button().pressed.emit()
+	await process_frame
+	await process_frame
+	_check_eq(_guest_app.get_screen_kind(), "preferences", "e2e: guest Settings opens from the host-paused overlay")
+	host_flow.host_resume()
+	ok = await _wait_until(func() -> bool: return host_flow.get_phase() == "RUNNING" and guest_flow.get_phase() == "RUNNING", 4.0)
+	_check(ok, "e2e: host resumes while guest Settings is open")
+	await process_frame
+	await process_frame
+	_check_eq(_guest_app.get_screen_kind(), "preferences", "e2e: guest Settings survives the host resume")
+	_check_eq(_host_app.get_screen_kind(), "", "e2e: host resume clears the host pause overlay")
+	_guest_app.get_current_screen().get_back_button().pressed.emit()
+	await process_frame
+	await process_frame
+	_check_eq(_guest_app.get_screen_kind(), "network_pause", "e2e: guest Back after resume returns to the leave dialog")
+	_check_eq(_guest_app.get_current_screen().get_title_text(), "Покинуть игру?",
+		"e2e: guest Back follows the current RUNNING phase")
+	_guest_app.get_current_screen().get_stay_button().pressed.emit()
+	await process_frame
+	await process_frame
+	_check_eq(_guest_app.get_screen_kind(), "", "e2e: guest returns to the running game after the pause round-trip")
+	_check_eq(host_flow.get_phase(), "RUNNING", "e2e: match is running after the pause round-trip")
+
 	# --- both cats reach the exit: next level loads through the barrier -----
+	_guest_app._on_network_back_requested()
+	await process_frame
+	await process_frame
+	_guest_app.get_current_screen().get_settings_button().pressed.emit()
+	await process_frame
+	await process_frame
+	_check_eq(_guest_app.get_screen_kind(), "preferences", "e2e: guest opens Settings before the level transition")
 	for pid in [1, 2]:
 		var node = host_world.get_player_node(pid)
 		node.position = Vector2(host_world._end_x + 1.0, host_world.spawn.y)
@@ -317,6 +523,10 @@ func _run() -> void:
 		_check(not guest_flow.get_world()._last_applied_snapshot.is_empty(), "e2e: guest receives level 2 snapshots")
 		_check(_guest_app.get_game_screen() != null and _guest_app.get_game_screen().get_world() == gw2, "e2e: guest game screen re-attached the level 2 world")
 		_check(_host_app.get_game_screen() != null and _host_app.get_game_screen().get_world() == hw2, "e2e: host game screen re-attached the level 2 world")
+		_check_eq(_guest_app.get_screen_kind(), "preferences",
+			"e2e: guest Settings survives the level transition")
+		_check_eq(guest_flow.get_phase(), "RUNNING", "e2e: level 2 runs while guest Settings stays open")
+		_check(_guest_app.input_router.is_blocked(), "e2e: gameplay input stays blocked after the level rebuild")
 
 	# --- pause + abort: cancelled result on both, acks, host keeps the table
 	host_flow.host_pause()
@@ -324,6 +534,8 @@ func _run() -> void:
 	_check(ok, "e2e: second pause before abort")
 	await process_frame
 	await process_frame
+	_check_eq(_guest_app.get_screen_kind(), "preferences",
+		"e2e: guest Settings remains open when the host pauses for abort")
 	var pause2 = _host_app.get_current_screen()
 	_check(pause2 != null and pause2.has_method("get_abort_button"), "e2e: host pause overlay has the abort button")
 	if pause2 != null and pause2.has_method("get_abort_button"):
@@ -337,6 +549,11 @@ func _run() -> void:
 		_check_eq(host_result.get_heading_text(), "Матч прерван хозяином", "e2e: host cancelled heading")
 		_check_eq(guest_result.get_coop_rows().size(), 2, "e2e: guest result table lists all players")
 		_check_eq(host_result.get_coop_rows().size(), 2, "e2e: host result table lists all players")
+		_check_eq(_guest_app.get_screen_kind(), "result",
+			"e2e: match end replaces guest Settings with the result screen")
+		_check(not _guest_app.input_router.is_blocked(), "e2e: input gate is released when the match ends")
+		_check_eq(_guest_app._preferences_origin, "menu",
+			"e2e: network Settings context is cleared on the result")
 		_check(_rows_contain(guest_result.get_coop_rows(), GUEST_NAME) \
 			and _rows_contain(guest_result.get_coop_rows(), HOST_NAME),
 			"e2e: guest result table shows both chosen names")

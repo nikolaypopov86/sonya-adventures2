@@ -12,6 +12,7 @@ var app = null
 var flow = null
 var is_host := true
 var guest_paused := true
+var can_open_settings := true
 
 var _title_label: Label = null
 var _hint_label: Label = null
@@ -19,14 +20,16 @@ var _resume_button: Button = null
 var _abort_button: Button = null
 var _leave_button: Button = null
 var _stay_button: Button = null
+var _settings_button: Button = null
 var _title_text := ""
 var _first_focus: Button = null
 
 
-func configure(p_flow, p_is_host: bool, p_guest_paused: bool = true) -> void:
+func configure(p_flow, p_is_host: bool, p_guest_paused: bool = true, p_can_open_settings: bool = true) -> void:
 	flow = p_flow
 	is_host = p_is_host
 	guest_paused = p_guest_paused
+	can_open_settings = p_can_open_settings
 
 
 func _ready() -> void:
@@ -125,6 +128,15 @@ func _build() -> void:
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	buttons.add_theme_constant_override("separation", 14)
 	column.add_child(buttons)
+	var danger_buttons: HBoxContainer = buttons
+	if can_open_settings:
+		# Two rows: primary action + Settings, then the destructive action, so
+		# three 325 px buttons still fit the 780 px card without shrinking them.
+		danger_buttons = HBoxContainer.new()
+		danger_buttons.name = "PauseDangerButtons"
+		danger_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+		danger_buttons.add_theme_constant_override("separation", 14)
+		column.add_child(danger_buttons)
 	if is_host:
 		_resume_button = UiKit.make_button("Продолжить", gameplay, BUTTON_SIZE, "primary", "play", 22)
 		_resume_button.name = "ResumeButton"
@@ -132,12 +144,14 @@ func _build() -> void:
 			if app != null:
 				app.network_pause_resume())
 		buttons.add_child(_resume_button)
+		if can_open_settings:
+			_add_settings_button(buttons, gameplay)
 		_abort_button = UiKit.make_button("Завершить игру для всех", gameplay, BUTTON_SIZE, "danger", "exit", 21)
 		_abort_button.name = "AbortButton"
 		_abort_button.pressed.connect(func() -> void:
 			if app != null:
 				app.network_pause_abort())
-		buttons.add_child(_abort_button)
+		danger_buttons.add_child(_abort_button)
 		_first_focus = _resume_button
 	else:
 		_stay_button = UiKit.make_button("Остаться", gameplay, BUTTON_SIZE, "primary", "heart", 22)
@@ -146,16 +160,27 @@ func _build() -> void:
 			if app != null:
 				app.hide_network_pause())
 		buttons.add_child(_stay_button)
+		if can_open_settings:
+			_add_settings_button(buttons, gameplay)
 		_leave_button = UiKit.make_button("Покинуть игру", gameplay, BUTTON_SIZE, "danger", "exit", 22)
 		_leave_button.name = "LeaveButton"
 		_leave_button.pressed.connect(func() -> void:
 			if app != null:
 				app.network_pause_leave())
-		buttons.add_child(_leave_button)
+		danger_buttons.add_child(_leave_button)
 		_first_focus = _stay_button
 
 	if _first_focus != null:
 		call_deferred("_safe_grab_focus", _first_focus)
+
+
+func _add_settings_button(buttons: HBoxContainer, gameplay: Dictionary) -> void:
+	_settings_button = UiKit.make_button("Настройки", gameplay, BUTTON_SIZE, "secondary", "gear", 22)
+	_settings_button.name = "SettingsButton"
+	_settings_button.pressed.connect(func() -> void:
+		if app != null:
+			app.open_network_preferences())
+	buttons.add_child(_settings_button)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -183,6 +208,10 @@ func get_leave_button() -> Button:
 
 func get_stay_button() -> Button:
 	return _stay_button
+
+
+func get_settings_button() -> Button:
+	return _settings_button
 
 
 func _safe_grab_focus(control: Control) -> void:

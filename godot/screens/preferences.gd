@@ -43,6 +43,22 @@ var _network_create_button: Button = null
 var _network_join_button: Button = null
 var _network_hint: Label = null
 var _network_port_field: LineEdit = null
+var _network_context := false
+var _match_running := false
+var _timer_hint_label: Label = null
+var _locked_hint_label: Label = null
+
+
+## Configured by App before the screen enters the tree. In network context
+## connection controls, the palette and the timer are locked with an
+## explanation; everything is applied to the running match locally.
+func configure_context(network_context: bool, match_running: bool = false) -> void:
+	_network_context = network_context
+	_match_running = match_running
+
+
+func is_network_context() -> bool:
+	return _network_context
 
 
 func _ready() -> void:
@@ -68,8 +84,11 @@ func _build() -> void:
 	UiKit.add_outline(_title_label, 9, UiKit.CARD)
 	UiKit.add_shadow(_title_label, Vector2(4, 5))
 	add_child(_title_label)
+	var subtitle_text := "Звук, экран и твоя Соня — всё под рукой"
+	if _network_context:
+		subtitle_text = "Сетевая игра: доступны звук, экран и HUD"
 	var subtitle := UiKit.make_label(
-		"Звук, экран и твоя Соня — всё под рукой", 21, UiKit.INK, "semi", HORIZONTAL_ALIGNMENT_LEFT
+		subtitle_text, 21, UiKit.INK, "semi", HORIZONTAL_ALIGNMENT_LEFT
 	)
 	subtitle.name = "Subtitle"
 	subtitle.position = Vector2(158, 112)
@@ -83,11 +102,15 @@ func _build() -> void:
 	var prefs: Dictionary = app.preferences if app != null else {}
 	_build_sound_card(prefs)
 	_build_cat_network_card(prefs)
+	if _network_context:
+		_apply_network_locking()
 
-	_focusables = [
-		_sound_slider, _music_slider, _hud_transparency_slider,
-		_timer_toggle, _fullscreen_toggle, _vsync_toggle, _back_button,
-	]
+	_focusables = [_sound_slider, _music_slider, _hud_transparency_slider]
+	if not _network_context:
+		_focusables.append(_timer_toggle)
+	_focusables.append(_fullscreen_toggle)
+	_focusables.append(_vsync_toggle)
+	_focusables.append(_back_button)
 	_wire_focus()
 	_refresh_palette_ui()
 
@@ -96,16 +119,36 @@ func _build() -> void:
 	_sound_slider.value_changed.connect(func(value: float) -> void: app.set_sound_volume(value))
 	_music_slider.value_changed.connect(func(value: float) -> void: app.set_music_volume(value))
 	_hud_transparency_slider.value_changed.connect(func(value: float) -> void: app.set_hud_transparency(value))
-	_timer_toggle.toggled.connect(func(pressed: bool) -> void: app.set_timer_enabled(pressed))
+	_timer_toggle.toggled.connect(func(pressed: bool) -> void:
+		if not _network_context:
+			app.set_timer_enabled(pressed))
 	_fullscreen_toggle.toggled.connect(func(pressed: bool) -> void: app.apply_fullscreen(pressed))
 	_vsync_toggle.toggled.connect(func(pressed: bool) -> void: app.apply_vsync(pressed))
-	_back_button.pressed.connect(func() -> void: app.open_main_menu())
+	_back_button.pressed.connect(func() -> void: app.close_preferences())
 	_network_create_button.pressed.connect(_on_create_game_pressed)
 	_network_join_button.pressed.connect(_on_join_game_pressed)
 	_network_port_field.text_changed.connect(_on_network_port_changed)
 
 	if not _focusables.is_empty():
 		call_deferred("_safe_grab_focus", _focusables[0])
+
+
+func _apply_network_locking() -> void:
+	if _timer_toggle != null:
+		_timer_toggle.disabled = true
+		_timer_toggle.focus_mode = Control.FOCUS_NONE
+	for id in _palette_order:
+		var palette_button: Button = _palette_buttons.get(id, null)
+		if palette_button != null:
+			palette_button.disabled = true
+			palette_button.focus_mode = Control.FOCUS_NONE
+	for button in [_network_create_button, _network_join_button]:
+		if button != null:
+			button.disabled = true
+			button.focus_mode = Control.FOCUS_NONE
+	if _network_port_field != null:
+		_network_port_field.editable = false
+		_network_port_field.focus_mode = Control.FOCUS_NONE
 
 
 func _build_section_header(
@@ -138,7 +181,7 @@ func _build_sound_card(prefs: Dictionary) -> void:
 
 	var column := VBoxContainer.new()
 	column.name = "PreferencesColumn"
-	column.add_theme_constant_override("separation", 10)
+	column.add_theme_constant_override("separation", 8 if _network_context else 10)
 	card.add_child(column)
 	column.add_child(_build_section_header("sound", UiKit.SUN, UiKit.INK, "Звук и экран", "Настрой громкость и удобство игры"))
 	column.add_child(UiKit.make_divider())
@@ -166,6 +209,15 @@ func _build_sound_card(prefs: Dictionary) -> void:
 	var timer_group := _build_toggle_group("Игра с таймером", bool(prefs.get("timer_enabled", false)), "timer", UiKit.MINT)
 	column.add_child(timer_group["group"])
 	_timer_toggle = timer_group["toggle"]
+	if _network_context:
+		_timer_hint_label = UiKit.make_label(
+			"Таймер выбирает хозяин в лобби до старта — в игре не изменить.",
+			16, UiKit.INK_SOFT, "regular", HORIZONTAL_ALIGNMENT_LEFT
+		)
+		_timer_hint_label.name = "TimerHint"
+		_timer_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_timer_hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		column.add_child(_timer_hint_label)
 
 	var fullscreen_group := _build_toggle_group("Полный экран", bool(prefs.get("fullscreen", true)), "screen", UiKit.SUN)
 	column.add_child(fullscreen_group["group"])
@@ -216,12 +268,26 @@ func _build_cat_network_card(prefs: Dictionary) -> void:
 
 	var column := VBoxContainer.new()
 	column.name = "PreferencesRightColumn"
-	column.add_theme_constant_override("separation", 8)
+	column.add_theme_constant_override("separation", 6 if _network_context else 8)
 	card.add_child(column)
+	var section_subtitle := "Выбери окрас и позови друзей"
+	if _network_context:
+		section_subtitle = "Окрас и подключение недоступны в сетевой игре"
 	column.add_child(_build_section_header(
-		"palette", UiKit.VIOLET, UiKit.WHITE, "Соня и сеть", "Выбери окрас и позови друзей"
+		"palette", UiKit.VIOLET, UiKit.WHITE, "Соня и сеть", section_subtitle
 	))
 	column.add_child(UiKit.make_divider())
+	if _network_context:
+		var locked_text := "Окрас и подключение недоступны в сетевой игре."
+		if _match_running:
+			locked_text = "Матч продолжается — управление кошкой приостановлено, пока открыты настройки. Окрас и подключение недоступны."
+		_locked_hint_label = UiKit.make_label(
+			locked_text, 16, UiKit.INK_SOFT, "semi", HORIZONTAL_ALIGNMENT_LEFT
+		)
+		_locked_hint_label.name = "LockedHint"
+		_locked_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_locked_hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		column.add_child(_locked_hint_label)
 
 	var palette_header := HBoxContainer.new()
 	palette_header.alignment = BoxContainer.ALIGNMENT_BEGIN
@@ -231,7 +297,10 @@ func _build_cat_network_card(prefs: Dictionary) -> void:
 	_palette_label.name = "PaletteLabel"
 	_palette_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	palette_header.add_child(_palette_label)
-	palette_header.add_child(UiKit.make_badge("6 окрасок", "light", "palette", 15))
+	palette_header.add_child(UiKit.make_badge(
+		"недоступно в сети" if _network_context else "6 окрасок",
+		"sun" if _network_context else "light", "palette", 15
+	))
 
 	var palette_row := HBoxContainer.new()
 	palette_row.name = "PaletteRow"
@@ -320,7 +389,9 @@ func _build_cat_network_card(prefs: Dictionary) -> void:
 	hint_icon.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	hint_row.add_child(hint_icon)
 	_network_hint = UiKit.make_label(
-		"Локальная сеть (LAN): 2–4 игрока, порт 45454. Все игроки — одной сборки.",
+		"Порт, «Создать игру» и «Подключиться» недоступны в сетевой игре."
+			if _network_context
+			else "Локальная сеть (LAN): 2–4 игрока, порт 45454. Все игроки — одной сборки.",
 		16, UiKit.INK_SOFT, "regular", HORIZONTAL_ALIGNMENT_LEFT
 	)
 	_network_hint.name = "NetworkHint"
@@ -427,6 +498,8 @@ func _palette_title(id: String) -> String:
 
 
 func _select_palette(id: String) -> void:
+	if _network_context:
+		return
 	if not _palette_buttons.has(id):
 		return
 	if app != null and app.has_method("set_cat_palette"):
@@ -524,11 +597,12 @@ func _wire_focus() -> void:
 		node.set_focus_neighbor(SIDE_TOP, node.get_path_to(prev_node))
 		node.set_focus_neighbor(SIDE_BOTTOM, node.get_path_to(next_node))
 	var right_chain: Array = []
-	for id in _palette_order:
-		right_chain.append(_palette_buttons[id])
-	right_chain.append(_network_create_button)
-	right_chain.append(_network_join_button)
-	right_chain.append(_network_port_field)
+	if not _network_context:
+		for id in _palette_order:
+			right_chain.append(_palette_buttons[id])
+		right_chain.append(_network_create_button)
+		right_chain.append(_network_join_button)
+		right_chain.append(_network_port_field)
 	var rcount := right_chain.size()
 	if rcount > 0:
 		for i in rcount:
@@ -543,6 +617,8 @@ func _wire_focus() -> void:
 
 
 func _on_network_port_changed(text: String) -> void:
+	if _network_context:
+		return
 	var trimmed := text.strip_edges()
 	if not trimmed.is_valid_int():
 		return
@@ -554,11 +630,15 @@ func _on_network_port_changed(text: String) -> void:
 
 
 func _on_create_game_pressed() -> void:
+	if _network_context:
+		return
 	if app != null and app.has_method("request_network_create"):
 		app.request_network_create()
 
 
 func _on_join_game_pressed() -> void:
+	if _network_context:
+		return
 	if app != null and app.has_method("request_network_join"):
 		app.request_network_join()
 
@@ -567,7 +647,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		if app != null:
-			app.open_main_menu()
+			app.close_preferences()
 
 
 func get_sound_slider() -> HSlider:
@@ -643,6 +723,14 @@ func get_network_join_button() -> Button:
 
 func get_network_port_field() -> LineEdit:
 	return _network_port_field
+
+
+func get_timer_hint_label() -> Label:
+	return _timer_hint_label
+
+
+func get_locked_hint_label() -> Label:
+	return _locked_hint_label
 
 
 func _safe_grab_focus(control: Control) -> void:

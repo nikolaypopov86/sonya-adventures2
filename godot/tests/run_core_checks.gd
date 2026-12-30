@@ -245,6 +245,34 @@ func _test_input_router() -> void:
 	Input.action_release(&"jump_strong")
 	router.consume()
 	router.reset()
+
+	# Blocking is used while a modal network overlay is open over a running
+	# match: no gameplay action may reach the world.
+	router.set_blocked(true)
+	_check(router.is_blocked(), "router: set_blocked(true) reports blocked")
+	Input.action_press(&"move_left")
+	frame = router.consume()
+	_check(frame["held"].is_empty() and frame["pressed"].is_empty(),
+		"router: blocked consume returns no held or pressed actions")
+	_check(not router.is_held(&"move_left"), "router: is_held false while blocked")
+	router.set_blocked(false)
+	_check(not router.is_blocked(), "router: set_blocked(false) unblocks")
+	frame = router.consume()
+	_check(frame["held"].is_empty() and frame["pressed"].is_empty(),
+		"router: unblocking suppresses a key held through the overlay")
+	Input.action_release(&"move_left")
+	frame = router.consume()
+	_check(frame["held"].is_empty() and frame["pressed"].is_empty(),
+		"router: releasing after unblock produces no stale edge")
+	Input.action_press(&"jump_strong")
+	frame = router.consume()
+	_check(frame["pressed"].has(&"jump_strong"), "router: fresh input works after unblock")
+	Input.action_release(&"jump_strong")
+	router.consume()
+	router.set_blocked(true)
+	router.set_blocked(false)
+	router.set_blocked(false)
+	_check(not router.is_blocked(), "router: repeated set_blocked(false) stays idempotent")
 	await process_frame
 
 

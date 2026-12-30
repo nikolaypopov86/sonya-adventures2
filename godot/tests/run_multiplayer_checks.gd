@@ -16,11 +16,12 @@ const InputRouterScript := preload("res://app/input_router.gd")
 const LobbyScreenScript := preload("res://screens/lobby_screen.gd")
 const NetworkJoinScreenScript := preload("res://screens/network_join.gd")
 const NetworkPauseScreenScript := preload("res://screens/network_pause.gd")
+const PreferencesScreenScript := preload("res://screens/preferences.gd")
 const ResultScreenScript := preload("res://screens/result_screen.gd")
 const NetworkFlowScript := preload("res://app/network_flow.gd")
 
 const WATCHDOG_SECONDS := 120.0
-const INFO := {"protocol": 2, "app_build_id": "0.6.0+protocol.3+test", "content_fingerprint": "test-fp"}
+const INFO := {"protocol": 2, "app_build_id": "0.7.0+protocol.3+test", "content_fingerprint": "test-fp"}
 const TEST_PORT := 45654
 
 var _passed := 0
@@ -2142,6 +2143,8 @@ class FakeApp extends RefCounted:
 	var catalog = null
 	var preferences := {"cat_palette": "blue", "network_port": 46000, "player_name": "Анна"}
 	var opened_preferences := 0
+	var opened_network_preferences := 0
+	var closed_preferences := 0
 	var pause_resume := 0
 	var pause_abort := 0
 	var pause_leave := 0
@@ -2153,6 +2156,13 @@ class FakeApp extends RefCounted:
 
 	func open_preferences() -> void:
 		opened_preferences += 1
+
+	func open_network_preferences() -> bool:
+		opened_network_preferences += 1
+		return true
+
+	func close_preferences() -> void:
+		closed_preferences += 1
 
 	func network_pause_resume() -> void:
 		pause_resume += 1
@@ -2193,6 +2203,7 @@ func _lobby_player(pid: int, label: String, color: String, ready: bool, host: bo
 
 func _test_world_ui() -> void:
 	await _test_preferences_ui()
+	await _test_network_preferences_ui()
 	await _test_player_name_dialog_keyboard()
 	await _test_network_entry_confirm()
 	await _test_lobby_ui()
@@ -2312,6 +2323,108 @@ func _test_preferences_ui() -> void:
 	_check(loader.player.configure(gameplay, Vector2.ZERO, "no-such-palette") == false and loader.player.config_error.find("palette") >= 0, "prefs-ui: unknown palette is a configuration error, not a silent fallback")
 	loader.dispose()
 	world.free()
+	app.queue_free()
+	await process_frame
+	await process_frame
+
+
+func _test_network_preferences_ui() -> void:
+	var scene: PackedScene = load("res://main.tscn")
+	var app = scene.instantiate()
+	root.add_child(app)
+	await process_frame
+	await process_frame
+	var screen = PreferencesScreenScript.new()
+	screen.app = app
+	screen.configure_context(true, true)
+	root.add_child(screen)
+	await process_frame
+	await process_frame
+	_check(screen.is_network_context(), "net-prefs-ui: screen knows it is in network context")
+	var timer: CheckButton = screen.get_timer_toggle()
+	_check(timer != null and timer.disabled, "net-prefs-ui: timer toggle is disabled in a network match")
+	_check_eq(timer.focus_mode, Control.FOCUS_NONE, "net-prefs-ui: disabled timer is excluded from focus")
+	_check(not screen.get_focusables().has(timer), "net-prefs-ui: timer is not in the focusables list")
+	_check_eq(screen.get_focusables().size(), 6, "net-prefs-ui: only six available controls remain focusable")
+	_check(screen.get_timer_hint_label() != null \
+		and screen.get_timer_hint_label().text.find("хозяин") >= 0 \
+		and screen.get_timer_hint_label().text.find("лобби") >= 0,
+		"net-prefs-ui: disabled timer has an explanation about the host's lobby choice")
+	_check(screen.get_locked_hint_label() != null \
+		and screen.get_locked_hint_label().text.find("недоступн") >= 0 \
+		and screen.get_locked_hint_label().text.find("Матч продолжается") >= 0,
+		"net-prefs-ui: running guest sees the match-continues explanation")
+	for id in screen.get_palette_ids():
+		var palette_button: Button = screen.get_palette_button(id)
+		_check(palette_button.disabled and palette_button.focus_mode == Control.FOCUS_NONE,
+			"net-prefs-ui: palette %s is disabled and out of focus" % id)
+	_check(screen.get_network_create_button().disabled \
+		and screen.get_network_create_button().focus_mode == Control.FOCUS_NONE,
+		"net-prefs-ui: Create game is disabled and out of focus")
+	_check(screen.get_network_join_button().disabled \
+		and screen.get_network_join_button().focus_mode == Control.FOCUS_NONE,
+		"net-prefs-ui: Join game is disabled and out of focus")
+	var port_field: LineEdit = screen.get_network_port_field()
+	_check(not port_field.editable and port_field.focus_mode == Control.FOCUS_NONE,
+		"net-prefs-ui: port field is read-only and out of focus")
+	# Even a programmatic press must not change locked values.
+	var palette_before := str(app.preferences.get("cat_palette", ""))
+	var port_before := int(app.preferences.get("network_port", 0))
+	var timer_before := bool(app.preferences.get("timer_enabled", false))
+	screen.get_palette_button("pink").pressed.emit()
+	_check_eq(str(app.preferences.get("cat_palette", "")), palette_before,
+		"net-prefs-ui: locked palette ignores a programmatic press")
+	screen.get_network_port_field().text_changed.emit("46001")
+	_check_eq(int(app.preferences.get("network_port", 0)), port_before,
+		"net-prefs-ui: locked port ignores a programmatic text change")
+	timer.button_pressed = not timer_before
+	_check_eq(bool(app.preferences.get("timer_enabled", false)), timer_before,
+		"net-prefs-ui: locked timer ignores a programmatic toggle")
+	timer.set_pressed_no_signal(timer_before)
+	# Allowed settings still work (real App setters, network context alone).
+	var music_before := float(app.preferences.get("music_volume", 1.0))
+	screen.get_music_slider().value = 0.3
+	await process_frame
+	_check(absf(float(app.preferences.get("music_volume", -1.0)) - 0.3) < 0.001,
+		"net-prefs-ui: music slider remains active in network context")
+	screen.get_music_slider().value = music_before
+	await process_frame
+	# Focus chain skips the disabled timer and does not point into the locked right card.
+	_check(screen.get_hud_transparency_slider().get_focus_neighbor(SIDE_BOTTOM) \
+		== screen.get_hud_transparency_slider().get_path_to(screen.get_fullscreen_toggle()),
+		"net-prefs-ui: focus goes from HUD transparency straight to Fullscreen")
+	_check(screen.get_fullscreen_toggle().get_focus_neighbor(SIDE_BOTTOM) \
+		== screen.get_fullscreen_toggle().get_path_to(screen.get_vsync_toggle()),
+		"net-prefs-ui: fullscreen links to VSync in the focus chain")
+	_check(screen.get_vsync_toggle().get_focus_neighbor(SIDE_BOTTOM) \
+		== screen.get_vsync_toggle().get_path_to(screen.get_back_button()),
+		"net-prefs-ui: VSync links to Back")
+	_check(screen.get_back_button().get_focus_neighbor(SIDE_BOTTOM) \
+		== screen.get_back_button().get_path_to(screen.get_sound_slider()),
+		"net-prefs-ui: Back wraps to the first slider")
+	_check(String(screen.get_sound_slider().get_focus_neighbor(SIDE_RIGHT)).is_empty(),
+		"net-prefs-ui: left column has no custom right link into the locked card")
+	# The extra hints must not overflow the fixed-height cards.
+	var sound_card: Control = screen.find_child("SoundCard", true, false)
+	var right_card: Control = screen.find_child("CatNetworkCard", true, false)
+	_check(sound_card != null and right_card != null, "net-prefs-ui: both sticker cards exist")
+	if sound_card != null:
+		var sound_rect: Rect2 = sound_card.get_global_rect()
+		var back_rect: Rect2 = screen.get_back_button().get_global_rect()
+		var timer_hint_rect: Rect2 = screen.get_timer_hint_label().get_global_rect()
+		_check(back_rect.end.y <= sound_rect.end.y + 0.5,
+			"net-prefs-ui: Back stays inside the left card (back %s card %s)" % [str(back_rect), str(sound_rect)])
+		_check(timer_hint_rect.end.y <= sound_rect.end.y + 0.5,
+			"net-prefs-ui: timer hint stays inside the left card (hint %s card %s)" % [str(timer_hint_rect), str(sound_rect)])
+	if right_card != null:
+		var right_rect: Rect2 = right_card.get_global_rect()
+		for child_name in ["LockedHint", "NetworkHint", "PlayfulNoteWrap"]:
+			var child: Control = screen.find_child(child_name, true, false)
+			var child_rect: Rect2 = child.get_global_rect() if child != null else Rect2()
+			_check(child != null and child_rect.end.y <= right_rect.end.y + 0.5,
+				"net-prefs-ui: %s stays inside the right card (child %s card %s)" % [child_name, str(child_rect), str(right_rect)])
+	root.remove_child(screen)
+	screen.free()
 	app.queue_free()
 	await process_frame
 	await process_frame
@@ -2924,6 +3037,9 @@ func _test_result_and_pause_ui() -> void:
 	_check_eq(pause.get_title_text(), "Пауза", "pause-ui: host title")
 	_check(pause.get_resume_button() != null and pause.get_abort_button() != null, "pause-ui: host has resume and abort buttons")
 	_check(pause.get_leave_button() == null, "pause-ui: host has no guest leave button")
+	_check(pause.get_settings_button() != null, "pause-ui: host pause offers Settings")
+	pause.get_settings_button().pressed.emit()
+	_check_eq(fake_app.opened_network_preferences, 1, "pause-ui: host Settings opens App.open_network_preferences")
 	pause.get_resume_button().pressed.emit()
 	_check_eq(fake_app.pause_resume, 1, "pause-ui: resume calls App.network_pause_resume")
 	pause.get_abort_button().pressed.emit()
@@ -2937,6 +3053,9 @@ func _test_result_and_pause_ui() -> void:
 	await process_frame
 	_check_eq(guest_pause.get_title_text(), "Игра приостановлена хозяином", "pause-ui: guest sees the host-paused message")
 	_check(guest_pause.get_resume_button() == null and guest_pause.get_abort_button() == null, "pause-ui: guest cannot pause/resume/abort")
+	_check(guest_pause.get_settings_button() != null, "pause-ui: host-paused guest window offers Settings")
+	guest_pause.get_settings_button().pressed.emit()
+	_check_eq(fake_app.opened_network_preferences, 2, "pause-ui: guest host-paused Settings opens App.open_network_preferences")
 	guest_pause.get_leave_button().pressed.emit()
 	_check_eq(fake_app.pause_leave, 1, "pause-ui: guest leave calls App.network_pause_leave")
 	guest_pause.get_stay_button().pressed.emit()
@@ -2949,8 +3068,21 @@ func _test_result_and_pause_ui() -> void:
 	root.add_child(guest_running)
 	await process_frame
 	_check_eq(guest_running.get_title_text(), "Покинуть игру?", "pause-ui: Escape while running asks the guest whether to leave")
+	_check(guest_running.get_settings_button() != null, "pause-ui: guest leave window offers Settings")
+	guest_running.get_settings_button().pressed.emit()
+	_check_eq(fake_app.opened_network_preferences, 3, "pause-ui: guest running Settings opens App.open_network_preferences")
 	root.remove_child(guest_running)
 	guest_running.free()
+	var host_loading = NetworkPauseScreenScript.new()
+	host_loading.app = fake_app
+	host_loading.configure(flow, true, true, false)
+	root.add_child(host_loading)
+	await process_frame
+	_check(host_loading.get_settings_button() == null, "pause-ui: loading/abort window has no Settings button")
+	_check(host_loading.get_resume_button() != null and host_loading.get_abort_button() != null,
+		"pause-ui: loading/abort window keeps its two actions")
+	root.remove_child(host_loading)
+	host_loading.free()
 
 
 # --- 23 levels through the LAN session (test-only accelerated driver) --------

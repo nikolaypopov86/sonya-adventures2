@@ -635,7 +635,7 @@ func TestBuildInfoFilesAndCheckOutputsOnRepository(t *testing.T) {
 	}
 	// app_build_id is independent of the source path and of the host OS; it is
 	// built only from release constants and the content source label.
-	if strings.Contains(wantAppID, string(os.PathSeparator)) || !strings.HasPrefix(wantAppID, "0.6.0+protocol.3") {
+	if strings.Contains(wantAppID, string(os.PathSeparator)) || !strings.HasPrefix(wantAppID, "0.7.0+protocol.3") {
 		t.Fatalf("app_build_id %q is not the release identity", wantAppID)
 	}
 	// Serialized file parses back to the same value.

@@ -13,6 +13,9 @@ const ACTIONS: Array[StringName] = [
 var _suppressed: Dictionary = {}
 ## Actions considered held at the previous consume().
 var _previous: Dictionary = {}
+## While a modal network overlay is open the world must not receive gameplay
+## input (slider arrows, space/confirm, etc.).
+var _blocked: bool = false
 
 
 func reset() -> void:
@@ -23,7 +26,23 @@ func reset() -> void:
 			_suppressed[action] = true
 
 
+## Blocks or unblocks gameplay actions. Both edges reset the held state, so
+## opening and closing an overlay never leaks a pressed key into the world.
+func set_blocked(blocked: bool) -> void:
+	if _blocked == blocked:
+		return
+	_blocked = blocked
+	reset()
+
+
+func is_blocked() -> bool:
+	return _blocked
+
+
 func consume() -> Dictionary:
+	if _blocked:
+		_previous.clear()
+		return {"held": {}, "pressed": {}}
 	var held: Dictionary = {}
 	var pressed: Dictionary = {}
 	for action in ACTIONS:
@@ -45,6 +64,8 @@ func consume() -> Dictionary:
 
 
 func is_held(action: StringName) -> bool:
+	if _blocked:
+		return false
 	if _suppressed.has(action):
 		return false
 	return Input.is_action_pressed(action)
