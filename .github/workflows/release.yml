@@ -294,6 +294,10 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: ${{ github.workspace }}
+          # v4 keeps one subdirectory per artifact by default (linux/, windows/,
+          # macos/), which hides dist/ from the manifest step. Merge the contents
+          # of all artifacts into the workspace root instead.
+          merge-multiple: true
 
       - name: Compute version
         id: version
