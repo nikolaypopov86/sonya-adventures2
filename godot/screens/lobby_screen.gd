@@ -4,6 +4,7 @@ extends Control
 ## renders lobby_state and forwards actions to NetworkFlow (no game rules here).
 
 const UiKit := preload("res://screens/ui_kit.gd")
+const FruitSequenceViewScript := preload("res://screens/fruit_sequence_view.gd")
 
 const LOGICAL_WIDTH := 1440.0
 const LOGICAL_HEIGHT := 960.0
@@ -24,6 +25,8 @@ var role := "host"
 var _state: Dictionary = {}
 var _title_label: Label = null
 var _address_label: Label = null
+var _fruit_panel: PanelContainer = null
+var _fruit_view: HBoxContainer = null
 var _status_label: Label = null
 var _status_banner: PanelContainer = null
 var _warning_label: Label = null
@@ -185,6 +188,41 @@ func _build_roster_card() -> void:
 	_address_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	address_row.add_child(_address_label)
 
+	# Host-only confirmation block: every new lobby has its own ephemeral
+	# certificate, so this sequence changes when the lobby is recreated.
+	_fruit_panel = UiKit.make_card(18, UiKit.CARD_ALT, UiKit.INK, 3, 14.0, 7.0, Vector2(3.0, 3.0))
+	_fruit_panel.name = "FruitSequencePanel"
+	_fruit_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fruit_panel.visible = false
+	column.add_child(_fruit_panel)
+	var fruit_box := VBoxContainer.new()
+	fruit_box.name = "FruitSequenceBox"
+	fruit_box.add_theme_constant_override("separation", 1)
+	_fruit_panel.add_child(fruit_box)
+	var fruit_row := HBoxContainer.new()
+	fruit_row.name = "FruitSequenceRow"
+	fruit_row.add_theme_constant_override("separation", 8)
+	fruit_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	fruit_box.add_child(fruit_row)
+	var fruit_lock := UiKit.make_glyph("lock", UiKit.INK, 22.0)
+	fruit_lock.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fruit_row.add_child(fruit_lock)
+	var fruit_title := UiKit.make_label("Фрукты для сверки", 18, UiKit.INK, "bold", HORIZONTAL_ALIGNMENT_LEFT)
+	fruit_title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fruit_row.add_child(fruit_title)
+	_fruit_view = FruitSequenceViewScript.new()
+	_fruit_view.name = "FruitSequenceView"
+	_fruit_view.set_icon_size(48.0)
+	_fruit_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fruit_row.add_child(_fruit_view)
+	var fruit_hint := UiKit.make_label(
+		"Гость должен увидеть те же фрукты в том же порядке.", 15, UiKit.INK_SOFT,
+		"regular", HORIZONTAL_ALIGNMENT_LEFT
+	)
+	fruit_hint.name = "FruitSequenceHint"
+	fruit_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	fruit_box.add_child(fruit_hint)
+
 	var tags_row := HBoxContainer.new()
 	tags_row.name = "RosterTagsRow"
 	tags_row.add_theme_constant_override("separation", 8)
@@ -193,6 +231,7 @@ func _build_roster_card() -> void:
 	tags_row.add_child(UiKit.make_badge("до 4 игроков", "light", "users", 14))
 	tags_row.add_child(UiKit.make_badge("одна сеть", "mint", "network", 14))
 	tags_row.add_child(UiKit.make_badge("одна версия", "sun", "check", 14))
+	tags_row.add_child(UiKit.make_badge("защищено • DTLS", "mint", "lock", 14))
 
 	_warning_banner = UiKit.make_banner("", "warning", "warning")
 	_warning_banner.name = "DiscoveryWarning"
@@ -551,6 +590,21 @@ func apply_state(state: Dictionary) -> void:
 			_address_label.text = "Лобби хозяина: %s" % str(state.get("host_label", "Хозяин"))
 		if _warning_banner != null:
 			_warning_banner.visible = false
+	_update_fruit_sequence()
+
+
+func _update_fruit_sequence() -> void:
+	if _fruit_panel == null or _fruit_view == null:
+		return
+	var sequence: Array = []
+	if role == "host" and flow != null and flow.has_method("get_host_sequence"):
+		sequence = flow.get_host_sequence()
+	if role == "host" and typeof(sequence) == TYPE_ARRAY and sequence.size() == 6:
+		_fruit_view.set_sequence(sequence)
+		_fruit_panel.visible = true
+	else:
+		_fruit_view.set_sequence([])
+		_fruit_panel.visible = false
 
 
 func _set_host_hint(hint: String) -> void:
@@ -756,6 +810,14 @@ func get_status_text() -> String:
 
 func get_address_text() -> String:
 	return _address_label.text if _address_label != null else ""
+
+
+func get_fruit_panel():
+	return _fruit_panel
+
+
+func get_fruit_sequence_view():
+	return _fruit_view
 
 
 func get_start_button() -> Button:

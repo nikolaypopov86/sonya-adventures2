@@ -13,6 +13,8 @@ extends SceneTree
 ##
 ## Run: godot --headless --path godot --script res://tests/run_lan_e2e_checks.gd
 
+const LanSecurity := preload("res://net/lan_security.gd")
+
 const PORT := 45917
 const WATCHDOG_SECONDS := 120.0
 const HOST_NAME := "Александра-Мария"  # exactly 16 characters, valid hyphenated name
@@ -122,6 +124,10 @@ func _run() -> void:
 	if host_flow == null:
 		await _finish()
 		return
+	var first_host_cert: String = str(host_flow.get_host_identity_cert_pem())
+	var first_host_sequence: Array = host_flow.get_host_sequence()
+	_check(first_host_cert != "" and first_host_sequence.size() == 6,
+		"e2e: host has an ephemeral identity and a six-fruit sequence")
 	_check_eq(host_flow.get_phase(), "LOBBY", "e2e: host starts in LOBBY")
 	_check_eq(host_flow.get_session().get_connected_count(), 1, "e2e: host alone in the lobby")
 	_check_eq(str(host_flow._discovery_info().get("host_label", "")), HOST_NAME,
@@ -132,6 +138,14 @@ func _run() -> void:
 	_check(str(host_initial.get_address_text()).find(":%d" % PORT) >= 0, "e2e: host sees the port for manual connection")
 	_check(str(host_initial.get_player_row_text(1)).find(HOST_NAME) >= 0,
 		"e2e: host lobby row uses the chosen host name")
+	_check(host_initial.get_fruit_panel().visible, "e2e: host lobby shows the fruit confirmation block")
+	_check_eq(host_initial.get_fruit_sequence_view().get_sequence(), first_host_sequence,
+		"e2e: host lobby renders the sequence derived from the lobby certificate")
+	_check_eq(host_initial.get_fruit_sequence_view().get_visible_icon_count(), 6,
+		"e2e: host lobby renders six fruit icons")
+	_check_eq(host_initial.get_fruit_sequence_view().get_accessibility_text(),
+		"Фрукты для сверки: " + LanSecurity.sequence_names(first_host_sequence),
+		"e2e: host fruit sequence is available to screen readers by fruit names")
 
 	# --- guest opens the join screen and connects manually -----------------
 	entered = await _enter_network_mode(_guest_app, "join", GUEST_NAME)
@@ -152,6 +166,17 @@ func _run() -> void:
 	join_screen.get_port_field().text = str(PORT)
 	join_screen.get_connect_button().pressed.emit()
 	_check(guest_flow.get_mode() == "guest", "e2e: guest flow switches to guest mode when connecting")
+	ok = await _wait_until(func() -> bool: return join_screen.is_pairing_visible(), 6.0)
+	_check(ok, "e2e: guest receives the lobby identity and waits for fruit confirmation")
+	_check_eq(guest_flow.get_transport(), null, "e2e: guest has no ENet transport before confirmation")
+	_check_eq(join_screen.get_pairing_sequence(), first_host_sequence,
+		"e2e: host and guest see the same fruit sequence")
+	_check_eq(join_screen.get_pairing_sequence_view().get_visible_icon_count(), 6,
+		"e2e: guest pairing renders six fruit icons")
+	_check_eq(join_screen.get_pairing_sequence_view().get_accessibility_text(),
+		"Фрукты для сверки: " + LanSecurity.sequence_names(first_host_sequence),
+		"e2e: guest fruit sequence is available by fruit names")
+	join_screen.get_pairing_confirm_button().pressed.emit()
 	await process_frame
 	ok = await _wait_until(func() -> bool:
 		return _guest_app.get_screen_kind() == "lobby" and guest_flow.get_session() != null \
@@ -167,6 +192,7 @@ func _run() -> void:
 	_check(str(host_lobby.get_player_row_text(2)).find("Синяя") >= 0, "e2e: guest row shows the palette title")
 	var guest_lobby = _guest_app.get_current_screen()
 	_check(guest_lobby != null and guest_lobby.has_method("get_ready_button"), "e2e: guest sees the shared lobby screen")
+	_check(not guest_lobby.get_fruit_panel().visible, "e2e: guest lobby does not show the host confirmation sequence")
 	_check(str(guest_lobby.get_player_row_text(1)).find(HOST_NAME) >= 0,
 		"e2e: guest sees the chosen host name in the lobby")
 	_check(str(guest_lobby.get_player_row_text(2)).find("▶") >= 0 \
@@ -345,6 +371,11 @@ func _run() -> void:
 		ok = await _wait_until(func() -> bool: return _host_app.get_screen_kind() == "lobby", 4.0)
 		_check(ok, "e2e: the same port can be reused for a new lobby (sockets released)")
 		if ok:
+			var fresh_flow = _host_app.network_flow
+			_check(fresh_flow != null and fresh_flow.get_host_identity_cert_pem() != first_host_cert,
+				"e2e: a new lobby gets a new ephemeral certificate")
+			_check(fresh_flow != null and fresh_flow.get_host_sequence() != first_host_sequence,
+				"e2e: a new lobby gets a newly derived fruit sequence")
 			_host_app.open_main_menu()
 			await process_frame
 			await process_frame

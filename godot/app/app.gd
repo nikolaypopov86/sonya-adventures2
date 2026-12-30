@@ -1355,8 +1355,13 @@ func _open_network_mode(mode: String, player_name: String = "") -> void:
 			normalized_name
 		)
 		if not bool(res.get("ok", false)):
-			if str(res.get("error", "")) == "port_in_use":
+			var lobby_error := str(res.get("error", ""))
+			if lobby_error == "port_in_use":
 				_show_error_overlay("Порт %d занят. Измените порт для создания игры в настройках и попробуйте снова." % port)
+			elif lobby_error == "identity_port_busy":
+				_show_error_overlay("Порт 45455 занят. Закройте другую копию игры и попробуйте снова.")
+			elif lobby_error in ["encryption_unavailable", "lobby_identity_failed"]:
+				_show_error_overlay("Не удалось создать защищённое лобби. Попробуйте ещё раз.")
 			else:
 				_show_error_overlay("Не удалось создать лобби")
 			return

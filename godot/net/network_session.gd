@@ -303,13 +303,13 @@ func _normalize_local_info(local_info: Dictionary) -> Dictionary:
 	}
 
 
-func join(address: String, port: int) -> int:
+func join(address: String, port: int, security: Dictionary = {}) -> int:
 	if is_host or _transport == null:
 		return ERR_UNCONFIGURED
 	_joining = true
 	_join_sent_ms = _now_ms
 	_phase = "JOINING"
-	var err: int = int(_transport.join(address, port))
+	var err: int = int(_transport.join(address, port, security))
 	if err != OK:
 		_joining = false
 		_phase = PHASE_CLOSED

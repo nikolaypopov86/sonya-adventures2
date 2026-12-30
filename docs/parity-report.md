@@ -11,7 +11,7 @@
 | Правила партии, таймер, состояния, переходы | ✅ | Go unit-тесты (включая матрицу «состояние × команда»), `-race`, e2e через реальный sidecar |
 | Контент: 23 карты, счётчики, свойства, слои | ✅ | Golden-тесты конвертера, `sonya-convert -check`, Godot world-checks по всем картам |
 | Полный игровой цикл в Godot с Go sidecar | ✅ | `run_all.gd` (74 проверки), `run_core_checks.gd` (251), `run_world_checks.gd` (1217) |
-| UI: меню, настройки, HUD, миникарта, результат, сохранения | ✅ (вариант B «Стикербук Сони», визуально проверено скриншотами) | `docs/screenshots/*.png` (19 эталонов 1440×960), `run_ui_kit_checks.gd` (72), core/world/multiplayer checks; описание — [ui-stickerbook.md](ui-stickerbook.md) |
+| UI: меню, настройки, HUD, миникарта, результат, сохранения | ✅ (вариант B «Стикербук Сони», визуально проверено скриншотами) | `docs/screenshots/*.png` (21 эталон 1440×960), `run_ui_kit_checks.gd` (74), core/world/multiplayer checks; описание — [ui-stickerbook.md](ui-stickerbook.md) |
 | Сохранения одиночной игры | ✅ | `run_saves_checks.gd` (185): запись/чтение, версионные миниатюры и метаданные, имя и палитра, автосохранение входа в уровень и выхода, загрузка после свежего запуска, завершение и удаление; Go-тесты checkpoint и протокола v3 |
 | «Продолжить» (PausedRun) без потери состояния мира | ✅ | e2e: та же инстанция `GameWorld`, позиция/жизни/очки/предметы/стена/таймер сохраняются |
 | Отказ sidecar: пауза мира, ошибка, восстановление | ✅ | core checks (таймаут, очередь, kill), e2e (kill → overlay → новая игра на новом PID) |
@@ -40,7 +40,7 @@ run_multiplayer_checks.gd                       1105 passed, 0 failed
 run_lan_e2e_checks.gd                           96 passed, 0 failed
 run_lan_23levels_checks.gd                      225 passed, 0 failed
 run_all.gd                                      74 passed, 0 failed
-capture_screens.gd (windowed 1440x960)          19 screenshots (1440×960)
+capture_screens.gd (windowed 1440x960)          21 screenshots (1440×960)
 ```
 
 Покрытие Go: `internal/game` 94.8%, `internal/server` 94.9%. Единственные ERROR-строки в
@@ -317,7 +317,7 @@ Pymunk-тело игрока создавалось один раз по кад�
 
 ## 8. Скриншоты
 
-Актуальный набор — 17 файлов 1440×960 в стиле «Стикербук Сони»; описание, токены и
+Актуальный набор — 21 файл 1440×960 в стиле «Стикербук Сони»; описание, токены и
 таблица контраста — в [ui-stickerbook.md](ui-stickerbook.md). Прежние снимки для
 сравнения «до/после» сохранены в [screenshots/baseline/](screenshots/baseline/).
 На HiDPI-машине `capture_screens.gd` приводит кадр к 1440×960.
@@ -341,3 +341,7 @@ Pymunk-тело игрока создавалось один раз по кад�
 | [15_network_join.png](screenshots/15_network_join.png) | подключение: найденное лобби и ручной IPv4:port |
 | [16_network_pause_guest.png](screenshots/16_network_pause_guest.png) | общая пауза у гостя: «Остаться» / «Покинуть игру» |
 | [17_error_overlay.png](screenshots/17_error_overlay.png) | дружелюбный экран ошибки поверх затемнённого фона |
+| [18_save_select.png](screenshots/18_save_select.png) | выбор сохранения: шесть компактных карточек 3×2 с очками и сердечками |
+| [19_solo_name_dialog.png](screenshots/19_solo_name_dialog.png) | одиночный диалог имени кошки |
+| [20_network_pairing_guest.png](screenshots/20_network_pairing_guest.png) | сверка шести фруктов у гостя перед запуском защищённого DTLS-соединения |
+| [21_lobby_host_fruits.png](screenshots/21_lobby_host_fruits.png) | лобби хозяина с двумя игроками, блоком «Фрукты для сверки» и бейджем «защищено • DTLS» |

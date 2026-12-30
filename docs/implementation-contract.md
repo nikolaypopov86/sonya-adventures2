@@ -1,6 +1,7 @@
 # Implementation contract (internal, for parallel work)
 
-**Актуально для версии приложения 0.6.0** (sidecar protocol v3, `LAN_PROTOCOL = 1`).
+**Актуально для версии приложения 0.6.0 + шифрованный LAN** (sidecar protocol v3,
+`LAN_PROTOCOL = 2` с обязательным DTLS; см. ADR-005).
 Версии решений: 0.3.0 — LAN-кооператив и палитры, 0.4.0 — «Стикербук Сони»,
 0.5.0 — сохранения одиночной игры, 0.6.0 — актуализация настроек и версионирование
 документации.
@@ -826,7 +827,7 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
 Файлы `godot/net/` (plain scripts, без `class_name`, подключаются через `preload`).
 Контракт сообщений/схем — `docs/protocol.md` §8–§14.
 
-* `net_protocol.gd` — константы (`LAN_PROTOCOL=1`, `SNAPSHOT_SCHEMA=1`, каналы 0/1/2,
+* `net_protocol.gd` — константы (`LAN_PROTOCOL=2`, `SNAPSHOT_SCHEMA=1`, каналы 0/1/2,
   `MAX_MESSAGE_BYTES=16384`, `MAX_PLAYERS=4`, `MIN_PLAYERS=2`, порты 45454/45455,
   коды отказа, типы сообщений, `PALETTE_IDS`), `encode/decode` (ограничение размера,
   проверка UTF-8, объекта и `t`), `check_compat`, `build_snapshot`/`validate_snapshot`/
@@ -839,15 +840,26 @@ CharacterBody2D in a simple floor scene). Print PASS lines, exit 0/1, hard timeo
   время (`advance(delta_ms)` только двигает время; `poll()` — no-op), `latency_ms`,
   `jitter_ms`, `loss`, `duplicate`, `seed_value`; надёжные каналы 0/2 — FIFO без
   потерь/дублей, канал 1 — потери/дубли/джиттер/переупорядочивание по seeded RNG.
-  `host(port, max_clients)` где `max_clients` — число гостей; id гостей 2,3,4…;
+  `host(port, max_clients, security := {})` где `max_clients` — число гостей; id гостей 2,3,4…;
   `connection_failed("lobby_full"|"connection_refused")` на отказ.
-* `enet_transport.gd` — боевой адаптер на сыром `ENetMultiplayerPeer` (без
-  SceneMultiplayer/RPC, `multiplayer.multiplayer_peer` не назначается). Нужен `poll(delta)`;
-  порядок чтения: `get_packet_peer()`/`get_packet_channel()` до `get_packet()`. Канал 1 —
-  unreliable ordered, 0/2 — reliable. Закрытие хоста отключает гостей через
-  `disconnect_peer(id, false)` + короткие poll'ы, чтобы гости получили
-  `server_disconnected`. Сокеты localhost проверены в `run_net_checks.gd`.
-* `lan_discovery.gd` — responder/browser UDP 45455, TTL 3 с, интервал запроса 1 с,
+* `enet_transport.gd` — боевой адаптер на `ENetConnection`/`ENetPacketPeer` с
+  обязательным DTLS. Хост передаёт эфемерную identity `{key, cert}`, гость — закреплённый
+  `{cert_pem, sequence}`; оба поля обязательны: один сертификат лобби и шесть индексов,
+  совпадающих с выведенной из него последовательностью. Без security, неподходящего
+  сертификата или `sequence` метод возвращает ошибку. `poll(delta)`
+  опрашивает `service(0)` до `EVENT_NONE`; канал 0/2 — reliable, 1 — unreliable sequenced
+  (`flags = 0`, не `FLAG_UNSEQUENCED`). Peer id назначает транспорт; закрытие хоста
+  уведомляет гостей, а у клиента есть собственный таймаут DTLS. `client_unsafe()`
+  запрещён. Сокеты localhost и негативные сценарии проверены в `run_net_checks.gd`.
+* `lan_security.gd` — эфемерная идентичность, строгая проверка одного PEM/DER-сертификата,
+  SHA-256, последовательность из шести фруктов (зависит только от cert DER) и разбор
+  identity-пакетов. `parse_single_certificate()` возвращает нормализованный PEM, DER,
+  `X509Certificate` и последовательность; тот же `X509Certificate` передаётся в
+  `TLSOptions.client()`. `lan_identity_client.gd` — UDP-клиент сертификата с
+  nonce, ретраями/таймаутом/отменой.
+* `lan_discovery.gd` — responder/browser UDP 45455, TTL 3 с, интервал запроса 1 с;
+  на том же сокете — unicast-выдача сертификата лобби с rate limit, независимая от
+  broadcast-флага `enabled`;
   эфемерный порт браузера, `browser_targets` (по умолчанию `["255.255.255.255"]`),
   валидация записей, дедупликация по `address:port`. Публичные методы: `start_responder`,
   `set_enabled`, `set_lobby`, `disable_lobby`, `stop_responder`, `is_responder_active`,
@@ -978,9 +990,14 @@ localhost, имена в лобби/HUD/тегах/итогах, наследо�
   отдельным `ProcessSupervisor` + `SessionClient` хоста и `HostRulesAdapter`,
   `LanDiscovery` и `NetworkWorld`. Публичное API для экранов/тестов:
   `create_lobby(port := 45454, timer_enabled := false, discovery_port := 45455,
-  enable_discovery := true) -> Dictionary`, `join_game(address, port,
-  preferred_color := "orange") -> Dictionary`, `start_browser(discovery_port := 45455)`,
-  `stop_browser()`, `get_discovered_games()`, `get_local_addresses()`,
+  enable_discovery := true, player_name := "") -> Dictionary` (генерирует эфемерную
+  identity; без свободного 45455 лобби не открывается),
+  `begin_join(address, port, preferred_color := "orange", player_name := "",
+  identity_port := -1) -> Dictionary` (только получение сертификата),
+  `confirm_join() -> Dictionary` (запуск закреплённого DTLS после подтверждения),
+  `cancel_join()`, `has_pending_join()`, `start_browser(discovery_port := 45455)`,
+  `stop_browser()`, `get_discovered_games()`, `is_browser_active()`,
+  `get_host_sequence()`, `get_host_identity_cert_pem()`, `get_local_addresses()`,
   `get_discovery_warning()`, `get_lobby_state()`, `get_mode()`, `get_world()`,
   `get_session()`, `get_rules()`, `get_transport()`, `get_phase()`,
   `host_set_timer(enabled)`, `host_request_color(color_id)`, `host_start_match()`,
@@ -988,7 +1005,8 @@ localhost, имена в лобби/HUD/тегах/итогах, наследо�
   `host_abort_match(reason := "host_aborted")`, `host_disconnect()`,
   `guest_set_ready(ready)`, `guest_request_color(color_id)`, `guest_leave()`,
   `shutdown()`. Сигналы: `lobby_changed(state)`, `status_message(text)`,
-  `join_failed(code, message)`, `world_ready(world, level)`, `match_running()`,
+  `join_identity_ready(sequence, host_label, address, port)`, `join_failed(code, message)`,
+  `world_ready(world, level)`, `match_running()`,
   `paused_for_ui()`, `resumed_for_ui()`, `match_result_for_ui(kind, reason, players)`,
   `network_error(message)`, `flow_closed(reason)`, `discovered_games_changed(games)`.
   Оркестратор: лобби/цвета/готовность → `NetworkSession`; `start_match` → Go
@@ -1006,18 +1024,23 @@ localhost, имена в лобби/HUD/тегах/итогах, наследо�
     (`_get_local_info()`): `{protocol: LAN_PROTOCOL, app_build_id, content_fingerprint}`.
 * `godot/screens/lobby_screen.gd` — общий экран лобби для хоста и гостя
   (`var app`, `var flow`, `var role := "host"`): `apply_state(state)` показывает игроков
-  (подпись/цвет/готовность/метка хоста), адрес и порт (`get_address_text()`), статус и
+  (подпись/цвет/готовность/метка хоста), адрес и порт (`get_address_text()`), у хоста —
+  блок «Фрукты для сверки» (`FruitSequenceView`) из identity текущего лобби, статус и
   предупреждение об автодетекте; кнопки хоста «Начать игру»/«Закрыть лобби», переключатель
   таймера, выбор свободного цвета; для гостя «Готов»/«Не готов», цвет и «Выйти».
   Геттеры для тестов: `get_title_text()`, `get_status_text()`, `get_address_text()`,
   `get_start_button()`, `get_close_button()`, `get_ready_button()`, `get_leave_button()`,
-  `get_timer_toggle()`, `get_color_button(id)`, `gameplay()`.
+  `get_timer_toggle()`, `get_color_button(id)`, `get_fruit_panel()`,
+  `get_fruit_sequence_view()`, `gameplay()`.
 * `godot/screens/network_join.gd` — экран подключения гостя (`app`, `flow`): список
   найденных лобби (до 6 кнопок, `games_changed` → `_on_games_changed`), ручной ввод
-  IPv4+порта (`LineEdit`), кнопка «Подключиться», «Назад», статус ошибок/таймаута
-  (`_on_join_failed`). Геттеры: `get_status_text()`, `get_ip_field()`, `get_port_field()`,
+  IPv4+порта (`LineEdit`), кнопка «Подключиться», «Назад», статус ошибок/таймаута,
+  оверлей сверки фруктов (`join_identity_ready` → подтверждение/отмена; до подтверждения
+  ENet не создаётся; `_on_join_failed`). Геттеры: `get_status_text()`, `get_ip_field()`,
+  `get_port_field()`,
   `get_connect_button()`, `get_back_button()`, `get_game_buttons()`,
-  `get_list_label_text()`.
+  `get_list_label_text()`, `is_pairing_visible()`, `get_pairing_sequence_view()`,
+  `get_pairing_sequence()`, `get_pairing_confirm_button()`, `get_pairing_cancel_button()`.
 * Тесты: `godot/tests/run_rules_checks.gd` — `HostRulesAdapter` против фейкового
   `SessionClient` (FIFO, один запрос в полёте, приоритетный snapshot, очистка очереди,
   разбор гонок `invalid_state`/`invalid_params`, desync) и `SessionClient` v3 против
@@ -1116,12 +1139,13 @@ localhost, имена в лобби/HUD/тегах/итогах, наследо�
   mint 5,29:1; navy на sun 8,55:1; белый на violet 5,32:1; disabled.ink на
   disabled.bg 6,59:1. Состояния продублированы текстом/формой (`✓`, `▶`, «занят»,
   «ВЫ», «ГОТОВ», «НЕ ГОТОВ», «Вкл/Выкл»), а не только цветом. Постоянных анимаций нет.
-* **Проверки и эталоны.** `godot/tests/run_ui_kit_checks.gd` (72 проверки, входит в
+* **Проверки и эталоны.** `godot/tests/run_ui_kit_checks.gd` (74 проверки, входит в
   `tools/test.sh`) проверяет токены, WCAG-пары, шрифты, сгенерированные текстуры,
   стикер-компоненты, шесть палитр/стикеров, вписывание итогов для 4 игроков и размеры
-  19 PNG. `capture_screens.gd` снимает 19 эталонов 1440×960 (включая ошибку имени,
-  подключение, общую паузу, экран ошибки, сохранения и одиночный диалог имени) и на
-  HiDPI приводит кадр к 1440×960;
+  21 PNG. `capture_screens.gd` снимает 21 эталон 1440×960 (включая ошибку имени,
+  подключение, экран сверки фруктов и лобби хозяина с блоком «Фрукты для сверки»,
+  общую паузу, экран ошибки, сохранения и одиночный диалог имени) и на HiDPI
+  приводит кадр к 1440×960;
   скриншоты «до» — в `docs/screenshots/baseline/`.
 * **Границы.** Go-sidecar, правила, физика, LAN-протокол и состав HUD-данных не
   менялись. Ручной LAN-гейт M7 на физических ПК и плейтест с 5–8 участниками остаются

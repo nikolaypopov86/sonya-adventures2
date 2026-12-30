@@ -5,12 +5,14 @@ extends RefCounted
 ## cache. Everything here is pure: constants, message envelopes, validation of
 ## untrusted messages and the snapshot schema. No network, no Node, no state.
 ##
+## LAN protocol v2 is encrypted-only: peers must establish DTLS with the
+## pinned ephemeral lobby certificate before any of these messages are sent.
 ## Envelope: UTF-8 JSON object {"t": "<type>", ...fields}. Channels:
 ##   0 control  reliable ordered   handshake, lobby, match lifecycle
 ##   1 fast     unreliable ordered 60 Hz input_state / snapshot
 ##   2 event    reliable ordered   jump_request, game events, final result
 
-const LAN_PROTOCOL := 1
+const LAN_PROTOCOL := 2
 const SNAPSHOT_SCHEMA := 1
 
 const CH_CONTROL := 0

@@ -17,9 +17,10 @@ const LobbyScreenScript := preload("res://screens/lobby_screen.gd")
 const NetworkJoinScreenScript := preload("res://screens/network_join.gd")
 const NetworkPauseScreenScript := preload("res://screens/network_pause.gd")
 const ResultScreenScript := preload("res://screens/result_screen.gd")
+const NetworkFlowScript := preload("res://app/network_flow.gd")
 
 const WATCHDOG_SECONDS := 120.0
-const INFO := {"protocol": 1, "app_build_id": "0.6.0+protocol.3+test", "content_fingerprint": "test-fp"}
+const INFO := {"protocol": 2, "app_build_id": "0.6.0+protocol.3+test", "content_fingerprint": "test-fp"}
 const TEST_PORT := 45654
 
 var _passed := 0
@@ -427,6 +428,7 @@ func _run() -> void:
 	_test_session_23_levels()
 	_test_snapshot_sizes_and_budgets()
 	await _test_world_ui()
+	await _test_host_identity_port_required()
 	await process_frame
 	print("=== Multiplayer checks: %d passed, %d failed ===" % [_passed, _failed])
 	if _failed > 0:
@@ -438,6 +440,32 @@ func _run() -> void:
 
 
 # --- tests -----------------------------------------------------------------
+
+func _test_host_identity_port_required() -> void:
+	var blocker := PacketPeerUDP.new()
+	var identity_port := 0
+	for candidate in range(46851, 46861):
+		if blocker.bind(candidate, "0.0.0.0") == OK:
+			identity_port = candidate
+			break
+	if identity_port == 0:
+		_check(false, "host: could not reserve a test identity port")
+		return
+	var game_port := identity_port + 100
+	var flow = NetworkFlowScript.new()
+	flow.name = "HostIdentityPortTestFlow"
+	flow.auto_poll = false
+	root.add_child(flow)
+	var res: Dictionary = flow.create_lobby(game_port, false, identity_port, true, "Хозяин")
+	_check(not bool(res.get("ok", true)) and str(res.get("error", "")) == "identity_port_busy",
+		"host: a busy UDP 45455-equivalent port blocks lobby creation")
+	_check(flow.get_transport() == null and flow.get_host_sequence().is_empty(),
+		"host: failed encrypted-lobby creation releases transport and identity")
+	flow.shutdown()
+	flow.queue_free()
+	blocker.close()
+	await process_frame
+
 
 func _test_lobby_join_and_colors() -> void:
 	var rig := Rig.new()
@@ -575,7 +603,7 @@ func _test_player_names_in_session() -> void:
 	raw_t.hub = raw_rig.hub
 	_check_eq(int(raw_t.join("127.0.0.1", TEST_PORT)), OK, "names: raw guest transport connects")
 	var sent: bool = raw_t.send(1, NetProtocol.CH_CONTROL, NetProtocol.encode("join_request", {
-		"protocol": 1, "app_build_id": INFO["app_build_id"],
+		"protocol": 2, "app_build_id": INFO["app_build_id"],
 		"content_fingerprint": INFO["content_fingerprint"],
 		"preferred_color": "blue", "player_name": 12345,
 	}))
@@ -593,7 +621,7 @@ func _test_player_names_in_session() -> void:
 func _test_join_rejections() -> void:
 	# Wrong content fingerprint.
 	var rig := Rig.new()
-	var g := rig.add_guest("orange", {"protocol": 1, "app_build_id": INFO["app_build_id"], "content_fingerprint": "other"})
+	var g := rig.add_guest("orange", {"protocol": 2, "app_build_id": INFO["app_build_id"], "content_fingerprint": "other"})
 	rig.connect_guest(g)
 	rig.poll_all(250.0)
 	_check_eq(g["join_rejected"].size(), 1, "join: content mismatch is rejected")
@@ -602,7 +630,7 @@ func _test_join_rejections() -> void:
 
 	# Wrong build id.
 	rig = Rig.new()
-	g = rig.add_guest("orange", {"protocol": 1, "app_build_id": "other-build", "content_fingerprint": INFO["content_fingerprint"]})
+	g = rig.add_guest("orange", {"protocol": 2, "app_build_id": "other-build", "content_fingerprint": INFO["content_fingerprint"]})
 	rig.connect_guest(g)
 	rig.poll_all(250.0)
 	_check_eq(str(g["join_rejected"][0].get("code", "") if not g["join_rejected"].is_empty() else ""), "build_mismatch", "join: build_mismatch code")
@@ -610,7 +638,7 @@ func _test_join_rejections() -> void:
 
 	# Wrong protocol version.
 	rig = Rig.new()
-	g = rig.add_guest("orange", {"protocol": 2, "app_build_id": INFO["app_build_id"], "content_fingerprint": INFO["content_fingerprint"]})
+	g = rig.add_guest("orange", {"protocol": 1, "app_build_id": INFO["app_build_id"], "content_fingerprint": INFO["content_fingerprint"]})
 	rig.connect_guest(g)
 	rig.poll_all(250.0)
 	_check_eq(str(g["join_rejected"][0].get("code", "") if not g["join_rejected"].is_empty() else ""), "version_mismatch", "join: version_mismatch code")
@@ -626,7 +654,7 @@ func _test_join_rejections() -> void:
 
 	# Empty/missing compatibility fields are rejected, not accepted.
 	rig = Rig.new()
-	g = rig.add_guest("orange", {"protocol": 1, "app_build_id": "", "content_fingerprint": ""})
+	g = rig.add_guest("orange", {"protocol": 2, "app_build_id": "", "content_fingerprint": ""})
 	rig.connect_guest(g)
 	rig.poll_all(250.0)
 	_check_eq(g["joined"].size(), 0, "join: empty compatibility fields never enter the lobby")
@@ -1998,6 +2026,7 @@ class FakeFlow extends RefCounted:
 	signal status_message(text: String)
 	signal discovered_games_changed(games: Array)
 	signal join_failed(code: String, message: String)
+	signal join_identity_ready(sequence: Array, host_label: String, address: String, port: int)
 
 	var mode := "host"
 	var lobby_state: Dictionary = {}
@@ -2007,6 +2036,9 @@ class FakeFlow extends RefCounted:
 	var join_result := {"ok": true}
 	var last_join: Dictionary = {}
 	var _port := 45454
+	var _browser_active := false
+	var _pending := false
+	var host_sequence: Array = [0, 1, 2, 3, 4, 5]
 
 	func get_mode() -> String:
 		return mode
@@ -2055,24 +2087,55 @@ class FakeFlow extends RefCounted:
 
 	func start_browser() -> int:
 		calls.append(["start_browser"])
+		_browser_active = true
 		return OK
 
 	func stop_browser() -> void:
 		calls.append(["stop_browser"])
+		_browser_active = false
+
+	func is_browser_active() -> bool:
+		return _browser_active
 
 	func get_discovered_games() -> Array:
 		return games.duplicate(true)
 
-	func join_game(addr: String, port: int, pref: String, player_name: String = "") -> Dictionary:
-		calls.append(["join_game", addr, port, pref, player_name])
+	func begin_join(addr: String, port: int, pref: String, player_name: String = "") -> Dictionary:
+		calls.append(["begin_join", addr, port, pref, player_name])
 		last_join = {"address": addr, "port": port, "preferred": pref, "player_name": player_name}
+		var ok := bool(join_result.get("ok", true))
+		if ok:
+			_pending = true
 		return join_result
+
+	func confirm_join() -> Dictionary:
+		calls.append(["confirm_join"])
+		_pending = false
+		_browser_active = false
+		return {"ok": true}
+
+	func cancel_join() -> void:
+		calls.append(["cancel_join"])
+		_pending = false
+
+	func has_pending_join() -> bool:
+		return _pending
+
+	func get_host_sequence() -> Array:
+		return host_sequence.duplicate()
 
 	func has_call(name: String) -> bool:
 		for c in calls:
 			if str(c[0]) == name:
 				return true
 		return false
+
+	func call_count(name: String) -> int:
+		var count := 0
+		for c in calls:
+			if str(c[0]) == name:
+				count += 1
+		return count
 
 
 class FakeApp extends RefCounted:
@@ -2593,6 +2656,27 @@ func _test_lobby_ui() -> void:
 	_check_eq(screen.get_start_button().disabled, true, "lobby-ui: start is disabled with only the host")
 	_check(screen.get_hint_label_text().find("2 игрока") >= 0, "lobby-ui: hint asks for a second player")
 	_check(screen.get_address_text().find("192.168.1.5:45454") >= 0, "lobby-ui: host address and port are shown for manual entry")
+	_check(screen.get_fruit_panel().visible, "lobby-ui: host lobby shows the fruit confirmation block")
+	_check_eq(screen.get_fruit_sequence_view().get_sequence(), flow.host_sequence,
+		"lobby-ui: host fruit icons use the sequence from the lobby identity")
+	_check_eq(screen.get_fruit_sequence_view().get_visible_icon_count(), 6,
+		"lobby-ui: host fruit block renders six icons")
+	_check(screen.get_fruit_sequence_view().get_accessibility_text().find("яблоко") >= 0,
+		"lobby-ui: host fruit sequence has an accessible fruit-name alternative")
+	# Four player rows are the tallest roster: the fruit block must still fit
+	# inside the fixed-height roster card instead of overflowing the card.
+	flow.lobby_state = _lobby_state([
+		_lobby_player(1, "Хозяин", "orange", true, true),
+		_lobby_player(2, "Гость 2", "blue", true),
+		_lobby_player(3, "Гость 3", "green", true),
+		_lobby_player(4, "Гость 4", "gold", true),
+	])
+	flow.lobby_changed.emit(flow.lobby_state)
+	await process_frame
+	var roster_panel = screen.find_child("RosterPanel", true, false)
+	_check(roster_panel != null and screen.get_fruit_panel().get_global_rect().end.y \
+		<= roster_panel.get_global_rect().end.y,
+		"lobby-ui: host fruit block fits the roster card with four players")
 	root.remove_child(screen)
 	screen.free()
 
@@ -2609,6 +2693,7 @@ func _test_lobby_ui() -> void:
 	screen.flow = flow
 	root.add_child(screen)
 	await process_frame
+	_check(not screen.get_fruit_panel().visible, "lobby-ui: guest lobby does not display the host fruit sequence")
 	_check_eq(screen.get_ready_button().text, "Готов", "lobby-ui: guest ready button starts as Готов")
 	screen.get_ready_button().pressed.emit()
 	_check(flow.calls.has(["guest_set_ready", true]), "lobby-ui: ready button requests ready=true")
@@ -2680,21 +2765,62 @@ func _test_join_ui() -> void:
 	screen.get_ip_field().text = "999.1.1.1"
 	screen.get_port_field().text = "45454"
 	screen.get_connect_button().pressed.emit()
-	_check(not flow.has_call("join_game"), "join-ui: invalid IPv4 is rejected locally")
+	_check(not flow.has_call("begin_join"), "join-ui: invalid IPv4 is rejected locally")
 	_check(screen.get_status_text().find("IPv4") >= 0, "join-ui: invalid IPv4 gives a readable message")
 	screen.get_ip_field().text = "192.168.1.5"
 	screen.get_port_field().text = "70000"
 	screen.get_connect_button().pressed.emit()
-	_check(not flow.has_call("join_game") and screen.get_status_text().find("65535") >= 0, "join-ui: out-of-range port is rejected locally")
+	_check(not flow.has_call("begin_join") and screen.get_status_text().find("65535") >= 0, "join-ui: out-of-range port is rejected locally")
 	screen.get_port_field().text = "46000"
 	screen.get_connect_button().pressed.emit()
-	_check(flow.has_call("join_game"), "join-ui: valid manual address calls join_game")
+	_check(flow.has_call("begin_join"), "join-ui: valid manual address starts the identity request")
 	_check_eq(str(flow.last_join.get("address", "")), "192.168.1.5", "join-ui: manual address is passed")
 	_check_eq(int(flow.last_join.get("port", 0)), 46000, "join-ui: manual port is passed")
 	_check_eq(str(flow.last_join.get("preferred", "")), "blue", "join-ui: the preferred colour comes from App preferences")
 	_check_eq(str(flow.last_join.get("player_name", "")), "Анна", "join-ui: manual connect passes the character name")
 	_check_eq(screen.get_connect_button().disabled, true, "join-ui: connect button is disabled while connecting")
 	_check(screen.get_edit_name_button().disabled, "join-ui: the name cannot be edited while connecting")
+	# Identity arrives asynchronously; UI shows fruit confirmation before ENet.
+	var pair_seq: Array = [0, 1, 4, 6, 7, 10]
+	flow.join_identity_ready.emit(pair_seq, "Хозяин", "192.168.1.5", 46000)
+	await process_frame
+	await process_frame
+	_check(screen.is_pairing_visible(), "join-ui: pairing overlay opens when identity is received")
+	_check(not flow.has_call("confirm_join"), "join-ui: identity receipt alone does not start DTLS")
+	_check_eq(screen.get_pairing_sequence(), pair_seq, "join-ui: pairing shows the fetched fruit sequence")
+	_check_eq(screen.get_pairing_sequence_view().get_visible_icon_count(), 6, "join-ui: pairing renders six fruit icons")
+	var pairing_a11y: String = screen.get_pairing_sequence_view().get_accessibility_text()
+	_check(pairing_a11y.find("яблоко") >= 0 and pairing_a11y.find("киви") >= 0,
+		"join-ui: fruit sequence has an accessible names alternative")
+	_check(pairing_a11y.find("0") < 0 and pairing_a11y.find("1") < 0,
+		"join-ui: accessible alternative does not expose numeric fruit indices")
+	_check(str(screen.get_pairing_host_label().text).find("Хозяин") >= 0 \
+		and str(screen.get_pairing_host_label().text).find("192.168.1.5:46000") >= 0,
+		"join-ui: pairing names the host and address")
+	_check(screen.get_viewport().gui_get_focus_owner() == screen.get_pairing_cancel_button(),
+		"join-ui: pairing focuses Cancel by default")
+	screen.get_pairing_cancel_button().pressed.emit()
+	await process_frame
+	_check_eq(flow.call_count("cancel_join"), 1, "join-ui: Cancel aborts the pending identity without ENet")
+	_check(not screen.is_pairing_visible(), "join-ui: Cancel hides the pairing overlay")
+	_check(not screen.get_connect_button().disabled, "join-ui: Cancel re-enables Connect")
+	_check(screen.get_status_text().find("отменено") >= 0, "join-ui: Cancel reports a cancelled connection")
+	# Confirming starts DTLS; a transport failure returns to the join screen.
+	screen.get_connect_button().pressed.emit()
+	flow.join_identity_ready.emit(pair_seq, "Хозяин", "192.168.1.5", 46000)
+	await process_frame
+	screen.get_pairing_confirm_button().pressed.emit()
+	await process_frame
+	_check_eq(flow.call_count("confirm_join"), 1, "join-ui: confirm starts DTLS only after explicit click")
+	_check(not screen.is_pairing_visible(), "join-ui: confirm hides the pairing overlay")
+	_check(screen.get_connect_button().disabled, "join-ui: Connect remains disabled while DTLS connects")
+	_check(screen.get_status_text().find("защищённое") >= 0, "join-ui: confirm shows secure-connect progress")
+	flow.join_failed.emit("tls_handshake_failed", "x")
+	await process_frame
+	_check(not screen.get_connect_button().disabled, "join-ui: DTLS failure re-enables Connect")
+	_check(screen.get_status_text().find("защищённое соединение") >= 0,
+		"join-ui: DTLS failure is explained on the join screen")
+	_check(flow.is_browser_active(), "join-ui: browser is recreated after a confirmed-attempt failure")
 	# Rejection re-enables the button and explains why.
 	flow.join_failed.emit("lobby_full", "lobby is full")
 	_check_eq(screen.get_connect_button().disabled, false, "join-ui: rejection re-enables connect")
@@ -2704,6 +2830,15 @@ func _test_join_ui() -> void:
 	_check(screen.get_status_text().find("контент") >= 0, "join-ui: content mismatch is explained")
 	flow.join_failed.emit("join_timeout", "x")
 	_check(screen.get_status_text().find("5 с") >= 0 or screen.get_status_text().find("не отвечает") >= 0, "join-ui: handshake timeout message")
+	flow.join_failed.emit("identity_timeout", "x")
+	_check(screen.get_status_text().find("сертификат") >= 0 and screen.get_status_text().find("45455") >= 0,
+		"join-ui: identity timeout explains the lobby certificate and UDP 45455")
+	flow.join_failed.emit("identity_invalid", "x")
+	_check(screen.get_status_text().find("некорректный сертификат") >= 0,
+		"join-ui: invalid host certificate is explained")
+	flow.join_failed.emit("tls_handshake_failed", "x")
+	_check(screen.get_status_text().find("защищённое соединение") >= 0,
+		"join-ui: DTLS handshake failure is explained")
 	_check(NetworkJoinScreenScript.is_valid_ipv4("192.168.0.10") and NetworkJoinScreenScript.is_valid_ipv4("10.0.0.1"), "join-ui: IPv4 validator accepts valid addresses")
 	_check(not NetworkJoinScreenScript.is_valid_ipv4("") and not NetworkJoinScreenScript.is_valid_ipv4("1.2.3") and not NetworkJoinScreenScript.is_valid_ipv4("1.2.3.4.5") and not NetworkJoinScreenScript.is_valid_ipv4("a.b.c.d") and not NetworkJoinScreenScript.is_valid_ipv4("01.2.3.4") and not NetworkJoinScreenScript.is_valid_ipv4("256.1.1.1"), "join-ui: IPv4 validator rejects malformed addresses")
 	# Editing before connecting updates the visible name and the next join.
@@ -2715,9 +2850,18 @@ func _test_join_ui() -> void:
 	_check_eq(screen.get_name_label().text, "Ваше имя: Борис", "join-ui: the edited name is shown without leaving the screen")
 	# Selecting a discovered game joins directly.
 	screen.get_game_buttons()[1].pressed.emit()
-	_check(flow.has_call("join_game") and str(flow.last_join.get("address", "")) == "192.168.1.9" and int(flow.last_join.get("port", 0)) == 45455, "join-ui: selecting a discovered game joins its address and port")
+	_check(flow.has_call("begin_join") and str(flow.last_join.get("address", "")) == "192.168.1.9" and int(flow.last_join.get("port", 0)) == 45455, "join-ui: selecting a discovered game starts its identity request")
 	_check_eq(str(flow.last_join.get("player_name", "")), "Борис", "join-ui: discovered-game connect passes the edited name")
+	var cancels_before: int = flow.call_count("cancel_join")
 	screen.get_back_button().pressed.emit()
+	await process_frame
+	_check_eq(flow.call_count("cancel_join"), cancels_before + 1,
+		"join-ui: Back cancels a pending identity request instead of leaving")
+	_check_eq(fake_app.opened_preferences, 0, "join-ui: Back during a pending join stays on the screen")
+	_check(not flow.has_call("stop_browser"), "join-ui: cancel by Back keeps the discovery browser")
+	_check(not screen.get_connect_button().disabled, "join-ui: Back-cancel re-enables Connect")
+	screen.get_back_button().pressed.emit()
+	await process_frame
 	_check(flow.has_call("stop_browser"), "join-ui: back stops the discovery browser")
 	_check_eq(fake_app.opened_preferences, 1, "join-ui: back returns to preferences")
 	# Empty discovery list.

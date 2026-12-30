@@ -258,6 +258,14 @@ func _run() -> void:
 	join_screen.get_ip_field().text = "127.0.0.1"
 	join_screen.get_port_field().text = str(NETWORK_PORT)
 	join_screen.get_connect_button().pressed.emit()
+	var pairing_ok := await _wait_until(func() -> bool: return join_screen.is_pairing_visible(), 5.0)
+	if not pairing_ok:
+		print("FAIL: guest did not receive the lobby identity for confirmation")
+		await _finish(1)
+		return
+	await _wait(0.2)
+	await _capture("20_network_pairing_guest.png")
+	join_screen.get_pairing_confirm_button().pressed.emit()
 	var host_flow = _app.network_flow
 	var guest_flow = _guest_app.network_flow
 	var joined := await _wait_until(func() -> bool:
@@ -269,6 +277,15 @@ func _run() -> void:
 		return
 	await _wait_until(func() -> bool:
 		return _app.get_current_screen() != null and _app.get_current_screen().get_player_count() == 2, 4.0)
+	# The guest App renders above the host. Hide only its current screen so the
+	# reference also shows the host's two-player lobby with the fruit block.
+	var guest_lobby_screen = _guest_app.get_current_screen()
+	if guest_lobby_screen != null:
+		guest_lobby_screen.visible = false
+		await _wait(0.2)
+	await _capture("21_lobby_host_fruits.png")
+	if guest_lobby_screen != null and is_instance_valid(guest_lobby_screen):
+		guest_lobby_screen.visible = true
 	await _wait(0.4)
 	await _capture("11_lobby_named_guest.png")
 
