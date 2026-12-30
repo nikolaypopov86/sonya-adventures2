@@ -141,7 +141,9 @@ Linux/Windows в Docker), `--clean`, `--bump`, `--manifest-only`, `--skip-manife
 
 Стадии:
 
-* **`base`** — общее: Go 1.27.5 (`GOTOOLCHAIN=local`), Godot 4.8-stable
+* **`base`** — общее: Go 1.27.5 (`GOTOOLCHAIN=local`, `CGO_ENABLED=1` + `gcc`/
+  `libc6-dev`, чтобы работал `go test -race`; sidecar и кросс-сборки явно
+  переопределяют `CGO_ENABLED=0`), Godot 4.8-stable
   (headless-capable) и export templates 4.8 в
   `XDG_DATA_HOME=/opt/godot-data/godot/export_templates/4.8.stable`; appimagetool
   1.9.1 и linuxdeploy (AppImage type 2, `APPIMAGE_EXTRACT_AND_RUN=1`), `dpkg-deb`,

@@ -100,6 +100,7 @@ ARG RCEDIT_SHA256=3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
     GOTOOLCHAIN=local \
+    CGO_ENABLED=1 \
     GOCACHE=/opt/godot-data/go-cache \
     XDG_DATA_HOME=/opt/godot-data \
     XDG_CONFIG_HOME=/opt/godot-data/config \
@@ -117,9 +118,12 @@ ENV LANG=C.UTF-8 \
 # icon generator is Python-stdlib-only, so Pillow is not needed); desktop/
 # AppStream validators for smoke checks; Wine + xvfb for the Windows MSI path;
 # osslsigncode for Authenticode signing; gnupg for Linux .asc signatures.
+# gcc + libc6-dev are required for `go test -race` (cgo); the sidecar and
+# Windows cross-builds override CGO_ENABLED=0 explicitly in their scripts.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
     ca-certificates curl git unzip zip xz-utils zstd file binutils diffutils findutils \
+    gcc libc6-dev \
     fakeroot dpkg-dev desktop-file-utils appstream python3 \
     libx11-6 libxext6 libxrandr2 libxcursor1 libxinerama1 libxi6 libxrender1 \
     libxfixes3 libxtst6 libsm6 libice6 \
@@ -309,6 +313,8 @@ RUN set -eux; \
 # --- final sanity check of the wine stage -------------------------------------
 RUN set -eux; \
     go version; \
+    test "$(go env CGO_ENABLED)" = 1; \
+    gcc --version | head -n 1; \
     godot --version; \
     test -f "$XDG_DATA_HOME/godot/export_templates/$GODOT_TEMPLATES_DIR/linux_release.x86_64"; \
     test -f "$XDG_DATA_HOME/godot/export_templates/$GODOT_TEMPLATES_DIR/windows_release_x86_64.exe"; \
@@ -330,6 +336,8 @@ ARG GODOT_TEMPLATES_DIR=4.8.stable
 
 RUN set -eux; \
     go version; \
+    test "$(go env CGO_ENABLED)" = 1; \
+    gcc --version | head -n 1; \
     godot --version; \
     test -f "$XDG_DATA_HOME/godot/export_templates/$GODOT_TEMPLATES_DIR/linux_release.x86_64"; \
     test -f "$XDG_DATA_HOME/godot/export_templates/$GODOT_TEMPLATES_DIR/windows_release_x86_64.exe"; \

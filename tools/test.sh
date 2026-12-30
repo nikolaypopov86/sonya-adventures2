@@ -32,6 +32,10 @@ echo "== go vet"
 go vet ./...
 
 echo "== go test -race"
+if [ "$(go env CGO_ENABLED)" != "1" ]; then
+  echo "ERROR: go test -race requires cgo (CGO_ENABLED=1 and a C compiler such as gcc/clang)." >&2
+  exit 1
+fi
 go test -race ./...
 
 echo "== converter --check"
