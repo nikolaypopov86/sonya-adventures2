@@ -497,7 +497,7 @@ Get-FileHash .\sonya-adventures-*.msi -Algorithm SHA256
    `PYTHON=python`, `WIX_BIN=wix`, `GODOT_BIN`; подпись — при наличии
    `WINDOWS_CERT_*`. Это основной путь для MSI в CI (нативный WiX не зависит от
    Wine). Загружает `windows` artifact.
-3. **`macos`** (`macos-15`): скачивает Godot 4.8 для macOS arm64
+3. **`macos`** (`macos-15`): ставит Go 1.27.5 и Python 3.12 (`setup-go`/`setup-python` — для `tools/test.sh` и релизных скриптов), скачивает Godot 4.8 для macOS arm64
    (`Godot_v4.8-stable_macos.arm64.zip` — universal-редактора в релизе 4.8 нет,
    редактор arm64 экспортирует universal `.app` из шаблонов) и export templates
    4.8, импортирует сертификат в CI-keychain (если заданы `MACOS_CERT_P12_BASE64`,
