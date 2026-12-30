@@ -179,7 +179,12 @@ jobs:
 
   macos:
     if: ${{ github.event_name == 'push' || inputs.targets == 'all' || contains(inputs.targets, 'macos') }}
-    runs-on: macos-15
+    # macos-15 is the arm64 pool (long queues / unavailable on some accounts).
+    # macos-15-intel is a separate x64 standard runner; the x64 editor and the
+    # templates still export the universal arm64+x86_64 app. Override with the
+    # repository variable MACOS_RUNNER (e.g. macos-15, macos-26 or a
+    # self-hosted label) if needed.
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -202,10 +207,15 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/godot"
           # Godot 4.8 ships separate macOS editor archives (arm64 / x86_64);
-          # there is no *_macos.universal.zip asset. macos-15 is arm64, and the
-          # arm64 editor still exports the universal .app from the templates.
+          # there is no *_macos.universal.zip asset. Pick the editor matching
+          # the runner's architecture (Intel or Apple Silicon); either editor
+          # exports the universal .app from the export templates.
+          case "$(uname -m)" in
+            arm64|aarch64) EDITOR_ARCH="arm64" ;;
+            *) EDITOR_ARCH="x86_64" ;;
+          esac
           curl -fsSL -o "$RUNNER_TEMP/godot/godot.zip" \
-            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_macos.arm64.zip"
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_macos.${EDITOR_ARCH}.zip"
           unzip -q "$RUNNER_TEMP/godot/godot.zip" -d "$RUNNER_TEMP/godot"
           echo "GODOT_BIN=$RUNNER_TEMP/godot/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
           curl -fsSL -o "$RUNNER_TEMP/godot/templates.tpz" \
