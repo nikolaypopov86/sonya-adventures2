@@ -14,9 +14,7 @@
   <summary xml:lang="en">Arcade platformer about a cat named Sonya</summary>
   <description>
     <p>Помогите кошке Соне собирать монеты и фрукты, проходить уровни и беречь жизни в аркадном платформере.</p>
-  </description>
-  <description xml:lang="en">
-    <p>Help Sonya the cat collect coins and fruit, clear the levels and keep her hearts in this arcade platformer.</p>
+    <p xml:lang="en">Help Sonya the cat collect coins and fruit, clear the levels and keep her hearts in this arcade platformer.</p>
   </description>
   <launchable type="desktop-id">sonya-adventures.desktop</launchable>
   <provides>
@@ -25,6 +23,6 @@
   <url type="homepage">https://github.com/nikolaypopov86/sonya-adventures2</url>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="@VERSION@"/>
+    <release version="@VERSION@" date="2026-12-30"/>
   </releases>
 </component>

@@ -232,8 +232,17 @@ check_appdir() {
 
   # Top-level files used by appimagetool and the AppImage runtime.
   [ -f "$desktop" ] || die "top-level desktop entry missing: $desktop"
-  cmp -s "$desktop" "$root/usr/share/applications/sonya-adventures.desktop" \
-    || die "top-level desktop entry differs from usr/share/applications copy"
+  # appimagetool injects X-AppImage-* keys (for example X-AppImage-Version)
+  # into the top-level .desktop it packs; every other line must match the
+  # installed usr/share/applications copy.
+  local top_compared usr_compared
+  top_compared="$(grep -v '^X-AppImage-' "$desktop" || true)"
+  usr_compared="$(grep -v '^X-AppImage-' "$root/usr/share/applications/sonya-adventures.desktop" || true)"
+  [ "$top_compared" = "$usr_compared" ] \
+    || die "top-level desktop entry differs from usr/share/applications copy (ignoring X-AppImage-* keys)"
+  if command -v desktop-file-validate >/dev/null 2>&1; then
+    desktop-file-validate "$desktop" || die "desktop-file-validate failed for $desktop"
+  fi
   [ -s "$root/sonya-adventures.png" ] || die "top-level icon missing: $root/sonya-adventures.png"
   cmp -s "$root/sonya-adventures.png" \
     "$root/usr/share/icons/hicolor/256x256/apps/sonya-adventures.png" \
