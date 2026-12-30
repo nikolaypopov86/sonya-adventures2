@@ -556,6 +556,21 @@ Get-FileHash .\sonya-adventures-*.msi -Algorithm SHA256
   манифесте; не отключайте защиту ОС как «решение». Для macOS нужна Developer ID
   Application + Developer ID Installer, для Windows — Authenticode-сертификат и
   timestamp-сервер; нотаризация только на macOS (`notarytool`).
+* **Windows: «failed to start sidecar process».** `sonya-server.exe` лежит рядом с
+  `sonya-adventures.exe` в каталоге установки; `ProcessSupervisor` повторяет запуск
+  после короткой паузы (антивирус может сканировать только что установленный exe) и
+  при отказе Windows запускает копию из короткого временного каталога
+  (`%TEMP%\sonya-sidecar-<pid>`). Если ошибка осталась, Windows блокирует запуск
+  неподписанного `sonya-server.exe` (Defender/SmartScreen/Smart App Control,
+  корпоративная политика). Проверьте: файл существует в каталоге установки; в
+  «Свойствах» exe снят ли «Разблокировать»; «Безопасность Windows → Защита от вирусов
+  и угроз → Журнал защиты»; запуск `sonya-server.exe` из `cmd` (должен молча ждать
+  stdin). Решение для распространения — подписать сборку (`WINDOWS_CERT_*`), для
+  теста — разрешить файл в защитнике. В логе Godot
+  (`%APPDATA%\Godot\app_userdata\Приключения кошки Сони\logs\godot.log`) будет
+  строка `Could not create child process: ...`. Если задан неверный
+  `SONYA_SERVER_PATH`, приложение теперь сообщает «sonya-server binary not found:
+  <путь>».
 * **GitHub Actions: «The configuration 'macos-14-arm64-us-default' is not supported».**
   GitHub отключил раннер `macos-14`; workflow использует `macos-15` (arm64). Если
   метка снова устареет — замените `runs-on: macos-15` на актуальный образ macOS.

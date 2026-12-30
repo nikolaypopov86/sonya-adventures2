@@ -27,6 +27,7 @@ var _stderr_thread: Thread = null
 var _stopping: bool = false
 var _generation: int = 0
 var _exit_emitted: bool = false
+var _fallback_sidecar_dir: String = ""
 ## Set by the stdout reader once the child is known to be gone. After that the
 ## engine has already reaped it, so OS.is_process_running() must not be called
 ## again (it would just log an engine error).
@@ -81,10 +82,15 @@ func start() -> bool:
 	var path := find_server_path()
 	if path == "":
 		return _fail_start("sonya-server binary not found (set SONYA_SERVER_PATH or build godot/bin/sonya-server)")
-	var result: Dictionary = OS.execute_with_pipe(path, PackedStringArray(), false)
+	if not FileAccess.file_exists(path):
+		return _fail_start("sonya-server binary not found: %s (check SONYA_SERVER_PATH or reinstall)" % path)
+	var result: Dictionary = _spawn_sidecar(path)
 	var stdio = result.get("stdio", null)
 	if stdio == null:
-		return _fail_start("failed to start sidecar process: %s" % path)
+		var hint := ""
+		if OS.get_name() == "Windows":
+			hint = " (Windows refused to start the sidecar; an antivirus/endpoint policy may be blocking the unsigned sonya-server.exe — allow it or sign the build)"
+		return _fail_start("failed to start sidecar process: %s%s" % [path, hint])
 	_stdio = stdio
 	_stderr = result.get("stderr", null)
 	_pid = int(result.get("pid", -1))
@@ -128,6 +134,7 @@ func stop() -> void:
 	_stdio = null
 	_stderr = null
 	_pid = -1
+	_cleanup_fallback_sidecar()
 
 
 # ---------------------------------------------------------------------------
@@ -139,6 +146,60 @@ func _fail_start(message: String) -> bool:
 	last_error = message
 	start_failed.emit(message)
 	return false
+
+
+func _spawn_with_pipe(server_path: String) -> Dictionary:
+	return OS.execute_with_pipe(server_path, PackedStringArray(), false)
+
+
+## Starts the sidecar. On Windows some machines (antivirus scanning a freshly
+## installed exe, endpoint policy on the install folder, long/Unicode paths)
+## refuse to create a child process from the install directory: retry after a
+## short delay and then run a copy from a short temp folder. Returns the Godot
+## execute_with_pipe() dictionary (empty when no stdio could be created).
+func _spawn_sidecar(server_path: String) -> Dictionary:
+	var result: Dictionary = _spawn_with_pipe(server_path)
+	if result.get("stdio", null) != null:
+		return result
+	if OS.get_name() != "Windows":
+		return result
+	for attempt in range(2):
+		OS.delay_msec(250 * (attempt + 1))
+		result = _spawn_with_pipe(server_path)
+		if result.get("stdio", null) != null:
+			return result
+	var copy_path := _copy_sidecar_to_temp(server_path)
+	if copy_path != "":
+		result = _spawn_with_pipe(copy_path)
+	return result
+
+
+func _copy_sidecar_to_temp(server_path: String) -> String:
+	if _fallback_sidecar_dir == "":
+		_fallback_sidecar_dir = OS.get_temp_dir().path_join(
+			"sonya-sidecar-%d" % OS.get_process_id()
+		)
+	var dir := _fallback_sidecar_dir
+	if DirAccess.dir_exists_absolute(dir):
+		for existing in DirAccess.get_files_at(dir):
+			DirAccess.remove_absolute(dir.path_join(existing))
+	else:
+		if DirAccess.make_dir_recursive_absolute(dir) != OK and not DirAccess.dir_exists_absolute(dir):
+			return ""
+	var dest := dir.path_join(server_path.get_file())
+	if DirAccess.copy_absolute(server_path, dest) != OK:
+		return ""
+	return dest
+
+
+func _cleanup_fallback_sidecar() -> void:
+	if _fallback_sidecar_dir == "":
+		return
+	if DirAccess.dir_exists_absolute(_fallback_sidecar_dir):
+		for existing in DirAccess.get_files_at(_fallback_sidecar_dir):
+			DirAccess.remove_absolute(_fallback_sidecar_dir.path_join(existing))
+		DirAccess.remove_absolute(_fallback_sidecar_dir)
+	_fallback_sidecar_dir = ""
 
 
 func _kill_child() -> void:
