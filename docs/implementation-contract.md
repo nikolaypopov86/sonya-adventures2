@@ -1462,7 +1462,7 @@ Esc закрывает диалог/выходит. «Продолжить» в�
   (Docker-образ из `tools/release/docker/Dockerfile`), job `windows`
   (`windows-latest`, Go 1.27.5 + Python 3.12 + Godot 4.8/шаблоны + WiX 5.0.2,
   `release.sh --targets windows --skip-tests --skip-manifest`), job `macos`
-  (`macos-14`, установка Godot+шаблонов, нативная сборка), job `publish` (сводит
+  (`macos-15`, установка Godot+шаблонов, нативная сборка), job `publish` (сводит
   фрагменты, пишет манифест/checksums, публикует GitHub Release для тега).
   `tools/release.sh` на Windows Git Bash (MINGW/MSYS/CYGWIN) запускает
   `windows-msi.sh` нативно; Linux/Windows в Docker — для локальной macOS-сборки.

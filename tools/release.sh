@@ -206,15 +206,16 @@ mkdir -p "$DIST_DIR" "$MANIFEST_PARTS_DIR"
 
 build_in_docker() {
   local script_list="$1"
+  local target="${2:-linux}"
   require_cmd docker
   docker info >/dev/null 2>&1 || die "Docker daemon is not available (start Docker or pass --skip-docker)"
   local dockerfile="$ROOT/tools/release/docker/Dockerfile"
   [ -f "$dockerfile" ] || die "missing $dockerfile"
   local tag
-  tag="sonya-release-tools:$(sha256_file "$dockerfile" | cut -c1-12)"
+  tag="sonya-release-tools-${target}:$(sha256_file "$dockerfile" | cut -c1-12)"
   if ! docker image inspect "$tag" >/dev/null 2>&1; then
-    log "docker build $tag"
-    docker build -t "$tag" -f "$dockerfile" "$ROOT"
+    log "docker build --target $target $tag"
+    docker build --target "$target" -t "$tag" -f "$dockerfile" "$ROOT"
   fi
   local mounts=(-v "$ROOT:$ROOT" -w "$ROOT")
   case "$DIST_DIR" in
@@ -275,7 +276,7 @@ elif [ "$HOST_OS" = "MINGW64_NT" ] || [ "$HOST_OS" = "MINGW32_NT" ] || [ "${HOST
     if [ "$SKIP_DOCKER" = "1" ]; then
       warn "--skip-docker: skipping Linux artifacts"
     else
-      build_in_docker "bash tools/release/linux.sh"
+      build_in_docker "bash tools/release/linux.sh" linux
     fi
   fi
   if [ "$HAS_MACOS" = "1" ]; then
@@ -299,13 +300,14 @@ else
     if [ "$SKIP_DOCKER" = "1" ]; then
       warn "--skip-docker: skipping Linux/Windows artifacts"
     else
-      _cmd=""
-      [ "$HAS_LINUX" = "1" ] && _cmd="bash tools/release/linux.sh"
-      if [ "$HAS_WINDOWS" = "1" ]; then
-        [ -n "$_cmd" ] && _cmd="$_cmd && "
-        _cmd="${_cmd}bash tools/release/windows-msi.sh"
+      if [ "$HAS_LINUX" = "1" ]; then
+        # Default image stage: Linux tools only, no Wine/WiX.
+        build_in_docker "bash tools/release/linux.sh" linux
       fi
-      build_in_docker "$_cmd"
+      if [ "$HAS_WINDOWS" = "1" ]; then
+        # "wine" stage adds Wine + the WiX 5.0.2 CLI + rcedit.
+        build_in_docker "bash tools/release/windows-msi.sh" wine
+      fi
     fi
   fi
 fi

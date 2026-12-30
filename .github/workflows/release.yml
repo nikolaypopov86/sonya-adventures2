@@ -51,7 +51,7 @@ jobs:
       - name: Build pinned release image
         run: |
           TAG="sonya-release-tools:$(sha256sum tools/release/docker/Dockerfile | cut -c1-12)"
-          docker build -t "$TAG" -f tools/release/docker/Dockerfile .
+          docker build --target linux -t "$TAG" -f tools/release/docker/Dockerfile .
           echo "RELEASE_IMAGE=$TAG" >> "$GITHUB_ENV"
 
       - name: Build Linux artifacts in container
@@ -179,7 +179,7 @@ jobs:
 
   macos:
     if: ${{ github.event_name == 'push' || inputs.targets == 'all' || contains(inputs.targets, 'macos') }}
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 

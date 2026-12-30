@@ -133,49 +133,65 @@ Linux/Windows в Docker), `--clean`, `--bump`, `--manifest-only`, `--skip-manife
 
 ## 4. Docker-образ (Linux + Windows)
 
-`tools/release/docker/Dockerfile` — самодостаточный образ на фиксированном
+`tools/release/docker/Dockerfile` — многостадийный образ на фиксированном
 `debian:12-slim@sha256:…` (glibc 2.36 → совместимость с Debian 12, Ubuntu 22.04/24.04,
 свежими Fedora). Версии и SHA-256 скачиваемых инструментов зафиксированы в `ARG` и
 проверяются при сборке образа; сеть нужна только на этапе `docker build`, сама сборка
-офлайн. Установлено:
+офлайн.
 
-* Go 1.27.5 (`GOTOOLCHAIN=local`), Godot 4.8-stable (headless-capable) и export
-  templates 4.8 в `XDG_DATA_HOME=/opt/godot-data/godot/export_templates/4.8.stable`;
-* appimagetool 1.9.1 и linuxdeploy (AppImage type 2, `APPIMAGE_EXTRACT_AND_RUN=1`),
-  `dpkg-deb`, `fakeroot`, `desktop-file-utils`, `appstream`, `zip/unzip`, `xz`, `zstd`,
-  `file`, `binutils`, `gnupg`, `osslsigncode`, `python3`;
-* **WiX 5.0.2 (Windows CLI) под Wine 8.0**: официальный `wix-cli-x64.msi` ставится в
-  Wine-префикс `/opt/wineprefix`, обёртка `/usr/local/bin/wix` принимает Linux-пути и
-  конвертирует их через `winepath`; расширения `WixToolset.UI.wixext/5.0.2` и
-  `WixToolset.Util.wixext/5.0.2` предзакешированы в `WIX_EXTENSIONS=C:/wix-extensions`.
-  Причина: WiX 5.0.2 не умеет собирать MSI своим Linux-.NET-билдом (нужна Windows
-  `msi.dll`, wixtoolset/issues#7154/#9362). Обёртки `wix`/`rcedit` при запуске под
-  `--user uid:gid` и `HOME=/tmp` копируют префикс в принадлежащий пользователю
-  каталог кеша;
-* rcedit 2.0.0 (`/usr/local/bin/rcedit`) — для встраивания иконки/версии в PE, если
-  Godot не сделал это сам;
-* Wine + `xvfb` для запуска Windows-инструментов.
+Стадии:
+
+* **`base`** — общее: Go 1.27.5 (`GOTOOLCHAIN=local`), Godot 4.8-stable
+  (headless-capable) и export templates 4.8 в
+  `XDG_DATA_HOME=/opt/godot-data/godot/export_templates/4.8.stable`; appimagetool
+  1.9.1 и linuxdeploy (AppImage type 2, `APPIMAGE_EXTRACT_AND_RUN=1`), `dpkg-deb`,
+  `fakeroot`, `desktop-file-utils`, `appstream`, `zip/unzip`, `xz`, `zstd`, `file`,
+  `binutils`, `gnupg`, `osslsigncode`, `python3`. **Без Wine/WiX.**
+* **`linux`** — финальная стадия по умолчанию (`docker build -f Dockerfile .` или
+  `--target linux`): только инструменты для AppImage/`.deb` + sanity-check. Её
+  используют CI job `linux` и `tools/release.sh --targets linux`, поэтому проблемы
+  Wine/WiX не блокируют Linux-сборку.
+* **`wine`** (`--target wine`): `base` + Wine 8.0 (`wine`, `wine64`, `xvfb`, `xauth`) +
+  **WiX 5.0.2 (Windows CLI)** + **rcedit 2.0.0**. Официальный `wix-cli-x64.msi`
+  ставится в Wine-префикс `/opt/wineprefix`, обёртка `/usr/local/bin/wix` принимает
+  Linux-пути и конвертирует их через `winepath`; расширения
+  `WixToolset.UI.wixext/5.0.2` и `WixToolset.Util.wixext/5.0.2` предзакешированы в
+  `WIX_EXTENSIONS=C:/wix-extensions`. `rcedit` (`/usr/local/bin/rcedit`) встраивает
+  иконку/версию в PE, если Godot не сделал это сам. Причина Wine-стадии: WiX 5.0.2 не
+  умеет собирать MSI своим Linux-.NET-билдом (нужна Windows `msi.dll`,
+  wixtoolset/issues#7154/#9362). Обёртки `wix`/`rcedit` при запуске под
+  `--user uid:gid` и `HOME=/tmp` копируют префикс в принадлежащий пользователю каталог
+  кеша. Стадия нужна для локальной сборки MSI в Docker на macOS (`--targets all`); в CI
+  MSI собирается нативно на `windows-latest`.
+  **Важно:** `WINEDLLOVERRIDES=mscoree,mshtml=` ломает самораспаковывающийся .NET-хелпер
+  WiX 5 (`wix.exe` молча выходит с кодом 53). Override применяется только к
+  `wineboot`/`msiexec` при установке MSI в образ, а `wine-env.sh` его сбрасывает.
 
 Сборка и запуск:
 
 ```bash
-docker build -f tools/release/docker/Dockerfile -t sonya-adventures-release:4.8 .
+# Linux-инструменты (стадия по умолчанию, без Wine/WiX)
+docker build --target linux -f tools/release/docker/Dockerfile -t sonya-adventures-release:linux .
+
+# С Wine + WiX для MSI внутри Docker (локально на macOS)
+docker build --target wine -f tools/release/docker/Dockerfile -t sonya-adventures-release:wine .
 
 docker run --rm \
   -v "$PWD:/workspace" -w /workspace \
   --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -e GOCACHE=/tmp/gocache -e GOPATH=/tmp/go \
   -e RELEASE_SIGN=0 -e RELEASE_REQUIRE_SIGNING=0 \
-  sonya-adventures-release:4.8 \
-  bash tools/release.sh --targets linux,windows --skip-tests
+  sonya-adventures-release:linux \
+  bash tools/release.sh --targets linux --skip-tests
 
 docker run --rm -v "$PWD:/workspace" -w /workspace \
-  sonya-adventures-release:4.8 bash tools/release.sh --targets linux,windows --skip-manifest
+  sonya-adventures-release:wine bash tools/release.sh --targets linux,windows --skip-manifest
 ```
 
-`tools/release.sh` сам собирает образ (тег
-`sonya-release-tools:<12 символов SHA-256 Dockerfile>`) и запускает нужные скрипты в
-одном контейнере; ручные команды выше — для отладки.
+`tools/release.sh` сам собирает нужную стадию (тег
+`sonya-release-tools-<target>:<12 символов SHA-256 Dockerfile>`; для Linux — `--target
+linux`, для Windows — `--target wine`) и запускает скрипты в контейнере; ручные
+команды выше — для отладки.
 
 ## 5. Linux: AppImage и `.deb`
 
@@ -480,7 +496,7 @@ Get-FileHash .\sonya-adventures-*.msi -Algorithm SHA256
    `PYTHON=python`, `WIX_BIN=wix`, `GODOT_BIN`; подпись — при наличии
    `WINDOWS_CERT_*`. Это основной путь для MSI в CI (нативный WiX не зависит от
    Wine). Загружает `windows` artifact.
-3. **`macos`** (`macos-14`): скачивает Godot 4.8 universal и export templates
+3. **`macos`** (`macos-15`): скачивает Godot 4.8 universal и export templates
    4.8, импортирует сертификат в CI-keychain (если заданы `MACOS_CERT_P12_BASE64`,
    `MACOS_CERT_P12_PASSWORD`, `MACOS_KEYCHAIN_PASSWORD`), запускает
    `tools/release.sh --targets macos --skip-manifest` (переменные
@@ -524,7 +540,10 @@ Get-FileHash .\sonya-adventures-*.msi -Algorithm SHA256
   установленным WiX 5.0.2 (`dotnet tool install --global wix --version 5.0.2` или
   `wix-cli-x64.msi`), задав `WIX_BIN=wix.exe`; скрипт конвертирует пути
   (`winepath`/`cygpath`) и не требует правок. Обязательно проверьте MSI установкой на
-  чистой Windows VM.
+  чистой Windows VM. Если `wix --version` под Wine молча завершается с кодом 53 —
+  проверьте, что не выставлен `WINEDLLOVERRIDES=mscoree,mshtml=` (он отключает
+  загрузчик .NET, нужный самораспаковывающемуся WiX 5); в образе overlay применяется
+  только к `wineboot`/`msiexec`, а `wine-env.sh` сбрасывает переменную.
 * **ProductCode/UpgradeCode.** `ProductCode` новый на версию (GUID v5 от постоянного
   `UpgradeCode` + версии) и один и тот же в WiX и в `uninstall.exe`; `UpgradeCode`
   никогда не меняется. Если сомневаетесь в установленном `uninstall.exe` — сравните
@@ -534,6 +553,9 @@ Get-FileHash .\sonya-adventures-*.msi -Algorithm SHA256
   манифесте; не отключайте защиту ОС как «решение». Для macOS нужна Developer ID
   Application + Developer ID Installer, для Windows — Authenticode-сертификат и
   timestamp-сервер; нотаризация только на macOS (`notarytool`).
+* **GitHub Actions: «The configuration 'macos-14-arm64-us-default' is not supported».**
+  GitHub отключил раннер `macos-14`; workflow использует `macos-15` (arm64). Если
+  метка снова устареет — замените `runs-on: macos-15` на актуальный образ macOS.
 * **AppImage не запускается.** Нет FUSE — `./sonya-adventures-<v>-linux-x86_64.AppImage
   --appimage-extract-and-run` (переменная `APPIMAGE_EXTRACT_AND_RUN=1` уже
   выставляется в контейнере и smoke). Проверить `ldd` распакованного `usr/bin/...`;

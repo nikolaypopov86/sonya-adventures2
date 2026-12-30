@@ -28,20 +28,30 @@
 # image build time. Network access is needed only while building the image;
 # the release scripts themselves run offline (WiX extensions are pre-cached).
 #
+# Multi-stage image:
+#   default (last stage "linux")  Go, Godot + templates, appimagetool,
+#                                 linuxdeploy, python3, dpkg-deb, git/curl...
+#                                 NO Wine/WiX — used by CI linux job and
+#                                 `tools/release.sh --targets linux`.
+#   --target wine                 base + Wine + WiX 5.0.2 CLI + rcedit;
+#                                 used for building the Windows MSI in Docker
+#                                 (local macOS `tools/release.sh --targets all`).
+#                                 CI builds the MSI natively on windows-latest.
+#
 # What is installed where:
 #   go                      /usr/local/go/bin/go (1.27.5, GOTOOLCHAIN=local)
 #   godot                   /usr/local/bin/godot (4.8-stable, headless-capable)
 #   export templates        /opt/godot-data/godot/export_templates/4.8.stable
 #                           (XDG_DATA_HOME=/opt/godot-data, so HOME may be /tmp)
 #   appimagetool, linuxdeploy  /usr/local/bin (pinned AppImages, type 2)
-#   WiX 5.0.2 (Windows CLI) via Wine: /usr/local/bin/wix; the real wix.exe is
-#                           installed from the official wix-cli-x64.msi into
-#                           the Wine prefix (see note below)
+#   (stage "wine") WiX 5.0.2 (Windows CLI) via Wine: /usr/local/bin/wix; the
+#                           real wix.exe is installed from the official
+#                           wix-cli-x64.msi into the Wine prefix (see note below)
 #   WiX extensions          WixToolset.UI.wixext/5.0.2 and
 #                           WixToolset.Util.wixext/5.0.2 in the global cache at
 #                           WIX_EXTENSIONS=C:/wix-extensions (offline builds)
-#   rcedit 2.0.0            /opt/rcedit/rcedit-x64.exe, wrapper /usr/local/bin/rcedit
-#   wine / wine64 / winepath / wineboot   Debian 12 wine 8.0
+#   (stage "wine") rcedit 2.0.0  /opt/rcedit/rcedit-x64.exe, wrapper /usr/local/bin/rcedit
+#   (stage "wine") wine / wine64 / winepath / wineboot   Debian 12 wine 8.0
 #   osslsigncode, gnupg, dpkg-deb, fakeroot, desktop-file-utils, appstream,
 #   python3, file, binutils, zip/unzip, xz, zstd, git, curl
 #
@@ -52,7 +62,7 @@
 # Linux paths converted with winepath; tools/release/windows-msi.sh relies on
 # the /usr/local/bin/wix wrapper accepting Windows-style path arguments.
 
-FROM debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+FROM debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS base
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -98,7 +108,6 @@ ENV LANG=C.UTF-8 \
     WINEPREFIX=/opt/wineprefix \
     WINEARCH=win64 \
     WINEDEBUG=-all \
-    WINEDLLOVERRIDES=mscoree,mshtml= \
     WIX_EXTENSIONS=C:/wix-extensions \
     PATH=/usr/local/go/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -118,7 +127,6 @@ RUN apt-get update \
     libasound2 libpulse0 libfontconfig1 libfreetype6 libudev1 libdbus-1-3 \
     libwayland-client0 libwayland-cursor0 libwayland-egl1 libxkbcommon0 \
     libfuse2 patchelf gnupg \
-    wine wine64 xvfb xauth \
     osslsigncode \
  && rm -rf /var/lib/apt/lists/*
 
@@ -165,6 +173,27 @@ RUN set -eux; \
     chmod 0755 /opt/appimage-tools/linuxdeploy; \
     ln -sf /opt/appimage-tools/linuxdeploy /usr/local/bin/linuxdeploy
 
+# ===========================================================================
+# Stage "wine": additive Wine + WiX 5.0.2 CLI + rcedit toolchain for building
+# the Windows MSI inside the container (local macOS `tools/release.sh
+# --targets all`). The default final stage "linux" below does NOT include this
+# layer, so the Linux CI job never installs Wine/WiX.
+# ===========================================================================
+FROM base AS wine
+
+# ARG declarations are stage-scoped; redeclare what this stage uses.
+ARG GODOT_TEMPLATES_DIR=4.8.stable
+ARG WIX_CLI_MSI_URL=https://github.com/wixtoolset/wix/releases/download/v5.0.2/wix-cli-x64.msi
+ARG WIX_CLI_MSI_SHA256=097383b2773bdd3d76a6a2cd3f4de6357bae59172e1b6fa5ad87ce062074e8d0
+ARG WIX_EXTENSION_VERSION=5.0.2
+ARG RCEDIT_URL=https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe
+ARG RCEDIT_SHA256=3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends wine wine64 xvfb xauth; \
+    rm -rf /var/lib/apt/lists/*
+
 # --- Wine environment helper for the wix/rcedit wrappers ---------------------
 # Wine refuses a WINEPREFIX that is not owned by the calling uid. CI runs the
 # image as --user uid:gid, so the wrappers use /opt/wineprefix when it is
@@ -179,8 +208,13 @@ RUN cat > /usr/local/lib/sonya/wine-env.sh <<'WINE_ENV'
 : "${WINEPREFIX:=/opt/wineprefix}"
 export WINEPREFIX
 export WINEDEBUG="${WINEDEBUG:--all}"
-export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
 export WINEARCH="${WINEARCH:-win64}"
+# Do NOT default WINEDLLOVERRIDES to "mscoree,mshtml=": disabling mscoree
+# breaks the self-contained .NET WiX 5 CLI under Wine (wix.exe exits with
+# code 53 without printing anything). The override is only applied to
+# wineboot/msiexec in the image build below to silence the Mono/Gecko prompts.
+# Make sure an inherited override cannot break wix/rcedit either.
+unset WINEDLLOVERRIDES
 
 _wine_env_uid="$(id -u)"
 _wine_env_owner="$(stat -c %u "$WINEPREFIX" 2>/dev/null || printf 'none')"
@@ -241,10 +275,10 @@ RUN chmod 0644 /usr/local/lib/sonya/wine-env.sh && sh -n /usr/local/lib/sonya/wi
 # profile, so the extension cache survives a per-uid prefix copy.
 RUN set -eux; \
     mkdir -p "$WINEPREFIX" "$WINEPREFIX/drive_c/wix-extensions" /opt/rcedit; \
-    timeout 300 xvfb-run -a wineboot --init >/dev/null 2>&1 || true; \
+    WINEDLLOVERRIDES="mscoree,mshtml=" timeout 300 xvfb-run -a wineboot --init >/dev/null 2>&1 || true; \
     curl -fsSL -o /tmp/wix-cli-x64.msi "$WIX_CLI_MSI_URL"; \
     echo "$WIX_CLI_MSI_SHA256  /tmp/wix-cli-x64.msi" | sha256sum -c -; \
-    timeout 900 xvfb-run -a wine msiexec /i /tmp/wix-cli-x64.msi /qn /norestart; \
+    WINEDLLOVERRIDES="mscoree,mshtml=" timeout 900 xvfb-run -a wine msiexec /i /tmp/wix-cli-x64.msi /qn /norestart; \
     rm -f /tmp/wix-cli-x64.msi; \
     WIX_EXE_UNIX="$(find "$WINEPREFIX/drive_c" -type f -iname 'wix.exe' | head -n 1)"; \
     test -n "$WIX_EXE_UNIX"; \
@@ -272,7 +306,7 @@ RUN set -eux; \
     test -n "$(find "$WINEPREFIX/drive_c/wix-extensions" -iname '*WixToolset.UI.wixext*' -print -quit)"; \
     find "$WINEPREFIX/drive_c/wix-extensions" -maxdepth 8 | head -n 40
 
-# --- final sanity check of every pinned tool ---------------------------------
+# --- final sanity check of the wine stage -------------------------------------
 RUN set -eux; \
     go version; \
     godot --version; \
@@ -282,6 +316,25 @@ RUN set -eux; \
     linuxdeploy --version; \
     wix --version; \
     wine64 --version || wine --version; \
+    python3 --version; \
+    dpkg-deb --version | head -n 1
+
+# ===========================================================================
+# Default final stage "linux": Linux tools only (AppImage + .deb). No Wine,
+# no WiX, no rcedit. `docker build -f tools/release/docker/Dockerfile .`
+# builds this stage; use `--target wine` for the Windows-in-Docker toolchain.
+# ===========================================================================
+FROM base AS linux
+
+ARG GODOT_TEMPLATES_DIR=4.8.stable
+
+RUN set -eux; \
+    go version; \
+    godot --version; \
+    test -f "$XDG_DATA_HOME/godot/export_templates/$GODOT_TEMPLATES_DIR/linux_release.x86_64"; \
+    test -f "$XDG_DATA_HOME/godot/export_templates/$GODOT_TEMPLATES_DIR/windows_release_x86_64.exe"; \
+    appimagetool --version; \
+    linuxdeploy --version; \
     python3 --version; \
     dpkg-deb --version | head -n 1
 
