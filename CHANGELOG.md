@@ -109,7 +109,9 @@
   `publish` со сборкой манифеста и GitHub Release по тегу `v*`; ручной запуск).
 * **Документация.** Новый `docs/release-build.md` (артефакты, команды, Docker/CI,
   версии инструментов, секреты/подпись, манифест, smoke, чистые VM, troubleshooting);
-  README (раздел «Сборка и установка», папка данных, удаление, иконки, ограничения),
+  `docs/github-release.md` (краткий чек-лист подготовки GitHub-релиза: версия,
+  секреты, тег/ручной запуск, проверка манифеста), README (раздел «Сборка и
+  установка», папка данных, удаление, иконки, ограничения),
   `docs/runbook.md` (релиз, bootstrap, удаление, проверки),
   `docs/implementation-contract.md` (раздел 9: `DataDirStore`, `App`, мастер,
   `PreferencesScreen`, удалители, конвейер), `docs/ui-stickerbook.md` и

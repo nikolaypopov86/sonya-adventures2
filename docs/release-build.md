@@ -461,6 +461,8 @@ Get-FileHash .\sonya-adventures-*.msi -Algorithm SHA256
 
 ## 13. CI (`.github/workflows/release.yml`)
 
+Краткий пошаговый чек-лист публикации — [github-release.md](github-release.md).
+
 Триггеры: `workflow_dispatch` (inputs `targets`, `sign`, `require_signing`) и тег
 `v*`. Jobs (каждый запускается, если цель входит в `targets`; `publish` — только
 для `all`/пустого `targets` или тега):

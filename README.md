@@ -240,8 +240,9 @@ tools/release.sh                единая точка входа релиза:
 tools/release/                  common.sh, linux.sh, windows-msi.sh, macos.sh,
                                 Dockerfile, WiX-исходники, генератор иконок из paw.png
 tools/uninstaller/              Go-удалятель Windows, скрипты Linux/macOS
-.github/workflows/release.yml   CI: Linux/Windows в Docker, macOS нативно, публикация
+.github/workflows/release.yml   CI: linux (Docker), windows, macos jobs, публикация релиза
 docs/release-build.md           конвейер релиза, подпись, smoke-тесты, приёмка на VM
+docs/github-release.md          краткая инструкция: как подготовить релиз на GitHub
 paw.png, godot/icons/           единственный исходник иконки и сгенерированные
                                 .ico/.icns/hicolor PNG (check_icons.py ловит расхождения)
 ```
@@ -363,7 +364,8 @@ macOS-раннере (`codesign`, `pkgbuild`, `productbuild`, `hdiutil`, `notary
 Windows, Developer ID + notarization/staple для macOS и опциональная GPG-подпись для
 Linux. Ключи не печатаются в логах. CI — `.github/workflows/release.yml` (ручной
 запуск и тег `v<версия>`). Подробности, секреты, smoke-тесты и troubleshooting —
-[docs/release-build.md](docs/release-build.md).
+[docs/release-build.md](docs/release-build.md). Пошаговый чек-лист публикации
+релиза на GitHub — [docs/github-release.md](docs/github-release.md).
 
 **Где хранятся данные.** По умолчанию — прежний каталог `user://` игры, а путь к
 выбранной папке данных хранится отдельно в `bootstrap.json` (Windows
