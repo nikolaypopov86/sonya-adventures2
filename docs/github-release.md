@@ -105,6 +105,14 @@ python3 -m json.tool release-manifest.json | head -40
   (`dotnet tool`) и rcedit; проверьте лог шага установки и доступность сети.
 - **macOS job: export templates** — workflow скачивает Godot 4.8 и шаблоны;
   проверьте лог шага «Install Godot and export templates».
+- **Job `macos` не получает hosted-раннер** («The job was not acquired by Runner
+  of type hosted…»): GitHub периодически не выделяет macOS-раннеры. Workflow по
+  умолчанию использует x64-раннер `macos-15-intel`. Метку можно переопределить
+  переменной репозитория `MACOS_RUNNER` (Settings → Secrets and variables → Actions
+  → Variables): например `macos-26` или `self-hosted`. Для self-hosted: Settings →
+  Actions → Runners → New self-hosted runner (macOS), `./config.sh --url
+  https://github.com/<owner>/<repo> --token <T>`, `./run.sh`; на Mac нужны Go 1.27.5,
+  Godot 4.8 с export templates, Xcode CLT и Python 3. Затем `MACOS_RUNNER=self-hosted`.
 - **Тег уже указывает на старый коммит** — удалите тег (`git tag -d vX.Y.Z`,
   `git push origin :refs/tags/vX.Y.Z`) и создайте заново после исправления.
 

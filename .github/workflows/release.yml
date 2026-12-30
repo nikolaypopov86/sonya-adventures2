@@ -179,10 +179,12 @@ jobs:
 
   macos:
     if: ${{ github.event_name == 'push' || inputs.targets == 'all' || contains(inputs.targets, 'macos') }}
-    # macos-26 is the current arm64 standard runner image (macos-latest).
-    # Override with the repository variable MACOS_RUNNER (e.g. macos-15-intel,
-    # macos-15 or a self-hosted label) if needed.
-    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
+    # GitHub-hosted macOS arm64 runners (macos-15, macos-26) are often not
+    # acquired ("The job was not acquired by Runner of type hosted").
+    # macos-15-intel is a separate x64 standard-runner pool; its Godot editor
+    # still exports the universal arm64+x86_64 app. Override with the repository
+    # variable MACOS_RUNNER (e.g. a self-hosted runner label) if needed.
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
 
