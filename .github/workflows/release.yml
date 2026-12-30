@@ -179,12 +179,11 @@ jobs:
 
   macos:
     if: ${{ github.event_name == 'push' || inputs.targets == 'all' || contains(inputs.targets, 'macos') }}
-    # GitHub-hosted macOS runners (macos-15, macos-26, macos-15-intel) are often
-    # not acquired ("The job was not acquired by Runner of type hosted").
-    # Default to the repository's self-hosted runner (labels: self-hosted,
-    # macOS, ARM64); set the repository variable MACOS_RUNNER=macos-15-intel
-    # (or macos-26) to use a GitHub-hosted runner instead.
-    runs-on: ${{ vars.MACOS_RUNNER || 'self-hosted' }}
+    # macos-15-intel is a separate x64 GitHub-hosted standard-runner pool;
+    # its Godot editor (x86_64) still exports the universal arm64+x86_64 app.
+    # Override with the repository variable MACOS_RUNNER (e.g. macos-26,
+    # macos-15, or self-hosted) if needed.
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
 

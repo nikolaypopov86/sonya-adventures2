@@ -497,9 +497,10 @@ Get-FileHash .\sonya-adventures-*.msi -Algorithm SHA256
    `PYTHON=python`, `WIX_BIN=wix`, `GODOT_BIN`; подпись — при наличии
    `WINDOWS_CERT_*`. Это основной путь для MSI в CI (нативный WiX не зависит от
    Wine). Загружает `windows` artifact.
-3. **`macos`** (`self-hosted` по умолчанию — раннер репозитория; переопределяется
-   переменной репозитория `MACOS_RUNNER` — например `macos-15-intel`, `macos-26`,
-   `macos-15`): ставит Go 1.27.5 и Python 3.12 (`setup-go`/`setup-python`
+3. **`macos`** (`macos-15-intel` по умолчанию — отдельный x64 hosted-пул;
+   переопределяется переменной репозитория `MACOS_RUNNER` — например
+   `self-hosted`, `macos-26`, `macos-15`): ставит Go 1.27.5 и Python 3.12
+   (`setup-go`/`setup-python` только на GitHub-hosted)
    — для `tools/test.sh` и релизных скриптов), скачивает Godot 4.8 для macOS
    выбранной по `uname -m` архитектуры (`Godot_v4.8-stable_macos.x86_64.zip` или
    `..._macos.arm64.zip` — universal-редактора в релизе 4.8 нет, любой из них
@@ -576,19 +577,18 @@ Get-FileHash .\sonya-adventures-*.msi -Algorithm SHA256
   `SONYA_SERVER_PATH`, приложение теперь сообщает «sonya-server binary not found:
   <путь>».
 * **GitHub Actions: job `macos` не получает раннер («Waiting for a hosted runner»).**
-  `macos-14` отключён GitHub, а hosted-пулы macOS часто не выделяют раннер.
-  Workflow по умолчанию использует **self-hosted** раннер репозитория (labels
-  `self-hosted`, `macOS`, `ARM64`): он должен быть онлайн (`./run.sh` в
-  `~/actions-runner`), иначе job будет ждать. На машине раннера нужны Go 1.27.5,
-  Godot 4.8 + export templates 4.8 (workflow скачивает редактор/шаблоны сам),
-  Xcode CLT (lipo/codesign/pkgbuild/productbuild/hdiutil/ditto/pkgutil/plutil) и
-  Python 3; `setup-go`/`setup-python` выполняются только на GitHub-hosted, на
-  self-hosted их инструменты проверяются шагом «Check self-hosted toolchain»
-  (иначе `setup-python` падает на `mkdir /Users/runner: Permission denied`, т.к.
-  `AGENT_TOOLSDIRECTORY` на self-hosted не задан). Чтобы вернуться на
-  GitHub-hosted, задайте переменную репозитория `MACOS_RUNNER`
-  (Settings → Secrets and variables → Actions → Variables): `macos-15-intel`
-  (x64-пул), `macos-26` или `macos-15`. Отмените зависший job и перезапустите
+  `macos-14` отключён GitHub, а arm64-пул (`macos-15`, `macos-26`) часто не
+  выделяет раннер. Workflow по умолчанию использует `macos-15-intel` (отдельный
+  x64-пул; редактор Godot x86_64 экспортирует universal `.app`). Метку можно
+  переопределить переменной репозитория `MACOS_RUNNER` (Settings → Secrets and
+  variables → Actions → Variables): `macos-26`, `macos-15` или `self-hosted`.
+  Self-hosted раннер (labels `self-hosted`, `macOS`, `ARM64`) должен быть онлайн
+  (`./run.sh` в `~/actions-runner`); на его машине нужны Go 1.27.5, Python 3 и
+  Xcode CLT (lipo/codesign/pkgbuild/productbuild/hdiutil/ditto/pkgutil/plutil),
+  Godot 4.8 + export templates workflow скачивает сам. `setup-go`/`setup-python`
+  выполняются только на GitHub-hosted; на self-hosted их инструменты проверяет
+  шаг «Check self-hosted toolchain» (иначе `setup-python` падает на
+  `mkdir /Users/runner: Permission denied`, т.к. `AGENT_TOOLSDIRECTORY` не задан). Отмените зависший job и перезапустите
   workflow после изменения переменной/коммита; для тега пересоздайте тег на новом
   коммите (workflow берётся из коммита тега).
 * **AppImage не запускается.** Нет FUSE — `./sonya-adventures-<v>-linux-x86_64.AppImage
